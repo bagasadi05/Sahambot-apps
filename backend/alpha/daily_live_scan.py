@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 from datetime import datetime, timedelta, timezone
@@ -19,6 +20,22 @@ WIB_TZ = timezone(timedelta(hours=7))
 
 _ALERT_DEDUP_LOCK = threading.Lock()
 _SENT_ALERTS_BY_DAY: set[tuple[str, str]] = set()
+_FUND_META_KEYS = {"provider", "currency", "quarterly", "multiYear", "asOf", "ticker", "name", "sector"}
+
+
+def _has_real_fundamentals(fund: Any) -> bool:
+    """Return True iff fund came from a real provider (not fallback_empty) with >= 1 finite numeric metric."""
+    if not isinstance(fund, dict):
+        return False
+    provider = str(fund.get("provider") or "").strip().lower()
+    if provider in {"", "fallback_empty"}:
+        return False
+    for key, val in fund.items():
+        if key in _FUND_META_KEYS:
+            continue
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+            return True
+    return False
 
 
 def _send_alert_once_per_day(alert_key: str, message: str) -> bool:
@@ -67,14 +84,25 @@ def run_daily_live_scan(
         _send_alert_once_per_day("LIVE_SCAN_ERROR", f"[SahamBot ALERT] LIVE_SCAN_ERROR: {err_stats['detail']}")
         return err_stats
 
+    latest_ihsg_date = str(ihsg_bars[-1]["timestamp"])[:10]
+    prev_live_row = get_conn(db_path).execute(
+        "SELECT MAX(signal_date) AS d FROM signal_log WHERE source='LIVE' AND engine_version=?",
+        (engine_version,),
+    ).fetchone()
+    prev_live_date = str(prev_live_row["d"])[:10] if (prev_live_row and prev_live_row["d"]) else None
+    ihsg_advanced = bool(prev_live_date is None or latest_ihsg_date > prev_live_date)
+
     stats: dict[str, Any] = {
         "status": "OK",
         "engine_version": engine_version,
+        "latest_ihsg_date": latest_ihsg_date,
+        "ihsg_advanced": ihsg_advanced,
         "scanned": 0,
         "inserted": 0,
         "with_fundamentals": 0,
         "broker_snapshots_saved": 0,
         "paper_trades_opened": 0,
+        "skipped_stale_paper": 0,
         "refresh_ok": refresh_stats["ok"] if refresh_stats else None,
         "errors": [],
     }
@@ -87,20 +115,27 @@ def run_daily_live_scan(
         if not bars or len(bars) < 200:
             continue
         as_of = str(bars[-1]["timestamp"])[:10]
+        # Strictly slice IHSG bars <= as_of so stale/suspended tickers never see future IHSG bars
+        ihsg_for_ticker = [b for b in ihsg_bars if str(b["timestamp"])[:10] <= as_of]
+        if not ihsg_for_ticker:
+            continue
+        is_stale_ticker = as_of < latest_ihsg_date
+
         tail20 = bars[-20:]
         avt20 = sum(float(b["close"]) * float(b.get("volume") or 0) for b in tail20) / max(len(tail20), 1)
         try:
             fund = market_service.get_fundamentals_with_fallback(ticker)
-        except Exception:
+        except Exception as exc:
+            log.warning("Fundamentals fetch failed for %s: %s", ticker, exc)
             fund = None
-        if fund:
+        if _has_real_fundamentals(fund):
             stats["with_fundamentals"] += 1
 
         ctx = SignalContext(
             ticker_name=ticker,
             as_of=as_of,
             bars=bars,
-            ihsg_bars=ihsg_bars,
+            ihsg_bars=ihsg_for_ticker,
             avg_value_traded_20d=avt20,
             fund=fund,
         )
@@ -146,21 +181,24 @@ def run_daily_live_scan(
                                 )
                                 if cur_sb.rowcount > 0:
                                     stats["broker_snapshots_saved"] += 1
-                    except Exception:
-                        pass
-                # Auto-enroll BUY/ACCUMULATE LIVE signals into paper_portfolio (exit_partial forward-test)
+                    except Exception as exc:
+                        log.warning("Stockbit enrichment failed for %s: %s", ticker, exc)
+                # Auto-enroll non-stale BUY/ACCUMULATE LIVE signals into paper_portfolio (exit_partial forward-test)
                 if res.decision in {"BUY", "ACCUMULATE"}:
-                    with tx(db_path) as cx:
-                        cur_pp = cx.execute(
-                            """
-                            INSERT OR IGNORE INTO paper_portfolio
-                            (signal_id, ticker, engine_version, entry_date, entry_price, stop_loss, tp1, exit_rule, fill_assumption, status)
-                            VALUES (?,?,?,?,?,?,?,'exit_partial','NEXT_OPEN_PLUS_1_TICK','PENDING_FILL')
-                            """,
-                            (sig_id, ticker, engine_version, as_of, res.entry_ref, res.stop_loss, res.tp1),
-                        )
-                        if cur_pp.rowcount > 0:
-                            stats["paper_trades_opened"] += 1
+                    if is_stale_ticker:
+                        stats["skipped_stale_paper"] += 1
+                    else:
+                        with tx(db_path) as cx:
+                            cur_pp = cx.execute(
+                                """
+                                INSERT OR IGNORE INTO paper_portfolio
+                                (signal_id, ticker, engine_version, entry_date, entry_price, stop_loss, tp1, exit_rule, fill_assumption, status)
+                                VALUES (?,?,?,?,?,?,?,'exit_partial','NEXT_OPEN_PLUS_1_TICK','PENDING_FILL')
+                                """,
+                                (sig_id, ticker, engine_version, as_of, res.entry_ref, res.stop_loss, res.tp1),
+                            )
+                            if cur_pp.rowcount > 0:
+                                stats["paper_trades_opened"] += 1
         except Exception as exc:
             if len(stats["errors"]) < 30:
                 stats["errors"].append(f"{ticker}: {exc}")
@@ -172,9 +210,19 @@ def run_daily_live_scan(
     except Exception as exc:
         stats["errors"].append(f"outcomes: {exc}")
 
+    # Close matured paper_portfolio positions using exit_partial / SL / 20d time-stop
+    try:
+        from alpha.paper_fill_job import close_matured_paper_positions
+
+        close_stats = close_matured_paper_positions(db_path=db_path)
+        stats["paper_trades_closed"] = close_stats.get("closed", 0)
+    except Exception as exc:
+        stats["errors"].append(f"paper_close: {exc}")
+
     # Archive daily perishable IDX Research Warehouse data (ARA/ARB, foreign flow, weekly Friday catalysts)
     try:
         from alpha.warehouse import capture_daily_warehouse
+
         is_friday = datetime.now(WIB_TZ).weekday() == 4
         wh_stats = capture_daily_warehouse(
             tickers,
@@ -202,7 +250,7 @@ def run_daily_live_scan(
 
 
 def get_live_scan_status(db_path: Optional[Path | str] = None) -> dict[str, Any]:
-    """Return operational health of daily LIVE ingestion including 2-weekday silent-failure alert."""
+    """Return operational health of daily LIVE ingestion including holiday-aware stale/blind alerts."""
     init_db(db_path)
     conn = get_conn(db_path)
     last_run = conn.execute(
@@ -217,10 +265,17 @@ def get_live_scan_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
     ).fetchone()
     latest_live_date = latest_live_date_row["d"] if latest_live_date_row else None
 
+    latest_ihsg_row = conn.execute(
+        "SELECT MAX(date) AS d FROM prices WHERE ticker=?",
+        (IHSG_TICKER,),
+    ).fetchone()
+    latest_ihsg_date = latest_ihsg_row["d"] if latest_ihsg_row else None
+
     last_stats = json.loads(last_run["stats"]) if (last_run and last_run["stats"]) else {}
     error_count = len(last_stats.get("errors") or [])
 
-    # Check if > 2 calendar weekdays have elapsed since last successful LIVE_SCAN
+    # Check if > 2 calendar weekdays have elapsed since last successful LIVE_SCAN,
+    # avoiding false STALE_ALERT on IDX holidays when latest IHSG bar hasn't advanced.
     now_wib = datetime.now(WIB_TZ)
     stale_alert = False
     stale_reason = None
@@ -242,12 +297,18 @@ def get_live_scan_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
                 if cur.weekday() < 5:
                     missed_weekdays += 1
                 cur += timedelta(days=1)
-            if missed_weekdays >= 2:
+            # Suppress false STALE_ALERT during IDX holidays (up to ~9 weekdays) if IHSG bar hasn't advanced
+            ihsg_unchanged = bool(
+                latest_ihsg_date
+                and latest_live_date
+                and str(latest_ihsg_date)[:10] <= str(latest_live_date)[:10]
+            )
+            if missed_weekdays >= 2 and not (ihsg_unchanged and missed_weekdays < 10):
                 stale_alert = True
                 stale_reason = f"LIVE_SCAN tidak berjalan selama {missed_weekdays} hari bursa berturut-turut."
                 log.error("ALERT LIVE_SCAN STALE: %s", stale_reason)
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("Failed parsing last LIVE_SCAN timestamp: %s", exc)
 
     if stale_alert and stale_reason:
         _send_alert_once_per_day("STALE_ALERT", f"[SahamBot ALERT] {stale_reason}")
@@ -260,7 +321,11 @@ def get_live_scan_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
                 (latest_live_date,),
             ).fetchone()[0]
         )
-    broker_snapshot_alert = bool(live_count > 0 and latest_broker_snapshots == 0)
+
+    is_holiday_noop = bool(
+        last_stats.get("ihsg_advanced") is False and (last_stats.get("inserted") or 0) == 0
+    )
+    broker_snapshot_alert = bool(live_count > 0 and latest_broker_snapshots == 0 and not is_holiday_noop)
     broker_snapshot_reason = (
         f"LIVE scan berjalan tanpa data Stockbit (broker_snapshot=0 pada {latest_live_date}). Segera aktifkan token Stockbit di server."
         if broker_snapshot_alert
@@ -268,8 +333,18 @@ def get_live_scan_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
     )
     if broker_snapshot_alert:
         log.error("ALERT BROKER_SNAPSHOT_BLIND: %s", broker_snapshot_reason)
-        recent_runs = conn.execute("SELECT stats FROM run_log WHERE run_type='LIVE_SCAN' ORDER BY id DESC LIMIT 2").fetchall()
-        if len(recent_runs) >= 2 and all((json.loads(r["stats"] or "{}").get("broker_snapshots_saved") or 0) == 0 for r in recent_runs):
+        recent_rows = conn.execute(
+            "SELECT stats FROM run_log WHERE run_type='LIVE_SCAN' ORDER BY id DESC LIMIT 10"
+        ).fetchall()
+        trading_runs = []
+        for r in recent_rows:
+            st = json.loads(r["stats"] or "{}")
+            if st.get("ihsg_advanced") is False and (st.get("inserted") or 0) == 0:
+                continue
+            trading_runs.append(st)
+            if len(trading_runs) >= 2:
+                break
+        if len(trading_runs) >= 2 and all((st.get("broker_snapshots_saved") or 0) == 0 for st in trading_runs):
             _send_alert_once_per_day("BROKER_SNAPSHOT_BLIND", f"[SahamBot ALERT] {broker_snapshot_reason}")
 
     return {
@@ -279,6 +354,7 @@ def get_live_scan_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
         "brokerSnapshotAlert": broker_snapshot_alert,
         "brokerSnapshotReason": broker_snapshot_reason,
         "latestBrokerSnapshotCount": latest_broker_snapshots,
+        "latestIhsgDate": latest_ihsg_date,
         "lastRunType": last_run["run_type"] if last_run else None,
         "lastRunAtWib": last_run["finished_at"] if last_run else None,
         "latestLiveSignalDate": latest_live_date,
@@ -308,10 +384,6 @@ def main() -> None:
     print(json.dumps(res, ensure_ascii=False))
     status = get_live_scan_status()
     print(json.dumps(status, ensure_ascii=False))
-
-
-if __name__ == "__main__":
-    main()
 
 
 def register_freeze_and_prereg_contract(db_path: Optional[Path | str] = None) -> dict[str, Any]:
@@ -431,3 +503,7 @@ def send_alert_webhook(message: str) -> bool:
     except Exception as exc:
         log.warning("Webhook alert dispatch failed: %s", exc)
         return False
+
+
+if __name__ == "__main__":
+    main()

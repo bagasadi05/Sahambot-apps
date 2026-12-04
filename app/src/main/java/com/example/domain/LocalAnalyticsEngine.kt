@@ -170,7 +170,11 @@ object LocalAnalyticsEngine {
         }
         var avgGain = gainSum / period
         var avgLoss = lossSum / period
-        result[period] = if (avgLoss == 0.0) 100.0 else 100.0 - (100.0 / (1.0 + avgGain / avgLoss))
+        result[period] = when {
+            avgGain <= 1e-12 && avgLoss <= 1e-12 -> 50.0
+            avgLoss <= 1e-12 -> 100.0
+            else -> 100.0 - (100.0 / (1.0 + avgGain / avgLoss))
+        }
 
         for (i in (period + 1) until closes.size) {
             val diff = closes[i] - closes[i - 1]
@@ -178,7 +182,11 @@ object LocalAnalyticsEngine {
             val loss = if (diff < 0.0) -diff else 0.0
             avgGain = ((avgGain * (period - 1)) + gain) / period
             avgLoss = ((avgLoss * (period - 1)) + loss) / period
-            result[i] = if (avgLoss == 0.0) 100.0 else 100.0 - (100.0 / (1.0 + avgGain / avgLoss))
+            result[i] = when {
+                avgGain <= 1e-12 && avgLoss <= 1e-12 -> 50.0
+                avgLoss <= 1e-12 -> 100.0
+                else -> 100.0 - (100.0 / (1.0 + avgGain / avgLoss))
+            }
         }
         return result
     }
@@ -759,9 +767,14 @@ object LocalAnalyticsEngine {
         val obvLast = obv.lastOrNull() ?: 0.0
         val obvTrend = when {
             obvSma20 == null || abs(obvSma20) < 1e-6 -> "DATAR"
-            obvLast > obvSma20 * 1.01 -> "NAIK"
-            obvLast < obvSma20 * 0.99 -> "TURUN"
-            else -> "DATAR"
+            else -> {
+                val band = abs(obvSma20) * 0.01
+                when {
+                    obvLast > obvSma20 + band -> "NAIK"
+                    obvLast < obvSma20 - band -> "TURUN"
+                    else -> "DATAR"
+                }
+            }
         }
 
         val priceVsVwapPct = if (lastVwap20 != null && lastVwap20 > 0.0) {
@@ -1281,17 +1294,32 @@ object LocalAnalyticsEngine {
             BeiRoundingMode.FLOOR
         )
         val tp1Multiplier = when (tradingProfile) {
-            TradingProfile.DEFENSIVE -> 1.8
-            TradingProfile.SWING -> 1.6
-            TradingProfile.AGGRESSIVE -> 1.5
+            TradingProfile.DEFENSIVE -> 2.3
+            TradingProfile.SWING -> 2.0
+            TradingProfile.AGGRESSIVE -> 1.7
         }
-        val tp1Price = BeiPricing.roundToBeiFraction(entryPrice + tp1Multiplier * lastAtr, BeiRoundingMode.CEIL)
-        val tp2Price = BeiPricing.roundToBeiFraction(entryPrice + (tp1Multiplier + 0.7) * lastAtr, BeiRoundingMode.CEIL)
+        val buyCostAtEntry = entryPrice * (1.0 + BeiPricing.BUY_FEE_RATE)
+        val slProceedsAtSl = slPrice * (1.0 - BeiPricing.SELL_FEE_RATE)
+        val riskAtEntry = (buyCostAtEntry - slProceedsAtSl).coerceAtLeast(0.0)
+        val minTp1ForProfileNetRr = if (riskAtEntry > 0.0) {
+            (buyCostAtEntry + tradingProfile.minNetRiskReward * riskAtEntry) / (1.0 - BeiPricing.SELL_FEE_RATE)
+        } else {
+            entryPrice + tp1Multiplier * lastAtr
+        }
+        val tp1Price = BeiPricing.roundToBeiFraction(
+            max(entryPrice + tp1Multiplier * lastAtr, minTp1ForProfileNetRr),
+            BeiRoundingMode.CEIL
+        )
+        val tp2Price = BeiPricing.roundToBeiFraction(
+            max(tp1Price + 0.7 * lastAtr, entryPrice + (tp1Multiplier + 0.8) * lastAtr),
+            BeiRoundingMode.CEIL
+        )
         val bepPrice = BeiPricing.calculateBepPrice(entryPrice)
         val chandelierStop = computeChandelierExit(bars, lastAtr)
         val isFca = BeiPricing.isFcaBoard(board)
         val arbLimitPct = BeiPricing.arbLimitPctForPrice(entryPrice, isFca)
         val arbGapRisk = BeiPricing.isArbGapRisk(entryPrice, slPrice, isFca)
+        val netRrAtEntry = computeNetRrNow(entryPrice, slPrice, tp1Price)
         val netRrNow = computeNetRrNow(lastBar.close, slPrice, tp1Price)
 
         val distAtr = abs(lastBar.close - entryPrice) / lastAtr
@@ -1528,19 +1556,26 @@ object LocalAnalyticsEngine {
             bearPoints.add("Kualitas fundamental lemah (Piotroski F-Score $weakPiotroskiScore/9)")
         }
 
-        // Strict price-vs-zone gate & actual net R:R (computed from current close price)
+        // Strict price-vs-zone gate: evaluate setup net R:R at entryPrice while enforcing chase/TP1/SL bounds at current close
         val priceAboveEntryZone = entryPrice > 0.0 && lastBar.close > entryPrice * 1.02
         val priceAtOrAboveTp1 = tp1Price > 0.0 && lastBar.close >= tp1Price
-        val rrNowInsufficient = netRrNow < tradingProfile.minNetRiskReward
-        val priceVsZoneViolated = priceAboveEntryZone || priceAtOrAboveTp1 || rrNowInsufficient
+        val priceAtOrBelowSl = slPrice > 0.0 && lastBar.close <= slPrice
+        val rrSetupInsufficient = netRrAtEntry < tradingProfile.minNetRiskReward
+        val rrNowBroken = netRrNow <= 0.0
+        val priceVsZoneViolated = priceAboveEntryZone || priceAtOrAboveTp1 || priceAtOrBelowSl || rrSetupInsufficient || rrNowBroken
+        val effectiveNetRr = when {
+            priceAtOrAboveTp1 || priceAtOrBelowSl -> 0.0
+            priceAboveEntryZone -> netRrNow
+            else -> netRrAtEntry
+        }
 
         // Risk/Reward & Backtest Expectancy pillar
-        if (netRrNow >= tradingProfile.minNetRiskReward && !priceAboveEntryZone && !priceAtOrAboveTp1) {
+        if (!rrSetupInsufficient && !rrNowBroken && !priceAboveEntryZone && !priceAtOrAboveTp1 && !priceAtOrBelowSl) {
             pillarRisk += 22
-            bullPoints.add("R:R aktual bersih layak (${BeiPricing.formatDecimal(netRrNow)}x net fee BEI)")
-        } else if (netRrNow > 0.0) {
+            bullPoints.add("R:R rencana bersih layak (${BeiPricing.formatDecimal(effectiveNetRr)}x net fee BEI)")
+        } else if (effectiveNetRr > 0.0) {
             pillarRisk -= 16
-            warnings.add("R:R aktual bersih (${BeiPricing.formatDecimal(netRrNow)}x) di bawah standar profil ${tradingProfile.label} (${tradingProfile.minNetRiskReward}x)")
+            warnings.add("R:R aktual bersih (${BeiPricing.formatDecimal(effectiveNetRr)}x) di bawah standar profil ${tradingProfile.label} (${tradingProfile.minNetRiskReward}x)")
         } else {
             pillarRisk -= 25
         }
@@ -1549,6 +1584,8 @@ object LocalAnalyticsEngine {
             vetoReasons.add("Harga di atas zona beli / R:R aktual kurang dari batas profil")
             if (priceAtOrAboveTp1) {
                 warnings.add("Harga saat ini (${BeiPricing.formatPriceIdr(lastBar.close)}) sudah menyentuh/melewati TP1 (${BeiPricing.formatPriceIdr(tp1Price)})")
+            } else if (priceAtOrBelowSl) {
+                warnings.add("Harga saat ini (${BeiPricing.formatPriceIdr(lastBar.close)}) sudah menyentuh/di bawah Stop Loss (${BeiPricing.formatPriceIdr(slPrice)})")
             } else if (priceAboveEntryZone) {
                 warnings.add("Harga saat ini (${BeiPricing.formatPriceIdr(lastBar.close)}) >2% di atas zona beli (${BeiPricing.formatPriceIdr(entryPrice)})")
             }
@@ -1640,7 +1677,7 @@ object LocalAnalyticsEngine {
         if (defensiveCounterTrendBlocked) {
             warnings.add("Rezim pasar ${regimeStatus.uppercase(Locale.US)} — sinyal beli counter-trend ditahan")
         }
-        val rrOkForProfile = netRrNow >= tradingProfile.minNetRiskReward
+        val rrOkForProfile = !rrSetupInsufficient && !rrNowBroken
         val canEmitLayak = !vetoCapped &&
             !priceVsZoneViolated &&
             !rsiOverbought &&
@@ -1679,7 +1716,7 @@ object LocalAnalyticsEngine {
             stopLoss = slPrice,
             takeProfit1 = tp1Price,
             rsIhsg20d = rsIhsg20d,
-            netRiskReward = netRrNow,
+            netRiskReward = effectiveNetRr,
             candlePattern = candlePattern
         )
 
@@ -1720,7 +1757,7 @@ object LocalAnalyticsEngine {
                 tp2 = tp2Price,
                 bepAfterTp1 = bepPrice,
                 trailingStopChandelier = chandelierStop,
-                netRiskRewardRatio = netRrNow,
+                netRiskRewardRatio = effectiveNetRr,
                 arbLimitPct = arbLimitPct,
                 arbGapRisk = arbGapRisk,
                 entryFillOdds = EntryFillOddsDto(

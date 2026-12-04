@@ -34,6 +34,7 @@ object NineTypeAlertEvaluator {
     private val corporateActionPriority: List<CorporateActionTag> = listOf(
         CorporateActionTag.UMA_SUSPENSION,
         CorporateActionTag.RIGHTS_ISSUE_HMETD,
+        CorporateActionTag.RUPS,
         CorporateActionTag.INDEX_REBALANCING,
         CorporateActionTag.DIVIDEND,
         CorporateActionTag.BUYBACK_SPLIT
@@ -123,7 +124,7 @@ object NineTypeAlertEvaluator {
     }
 
     /**
-     * (2) SL_TP_BREACH: SL_BREACHED / TP1_REACHED / NORMAL.
+     * (2) SL_TP_BREACH: SL_BREACHED / TP1_REACHED / NORMAL / INVALID.
      */
     fun evaluateSlTpBreach(
         ticker: String,
@@ -140,11 +141,11 @@ object NineTypeAlertEvaluator {
                 statusKey = statusKey,
                 alertType = NineTypeAlertType.SL_TP_BREACH,
                 ticker = cleanTicker,
-                state = "NORMAL",
+                state = "INVALID",
                 isActionable = false,
                 notifyOnInitialBaseline = true,
-                title = "Posisi $cleanTicker: NORMAL",
-                body = "Harga terkini $cleanTicker belum tersedia."
+                title = "Posisi $cleanTicker: INVALID",
+                body = "Harga terkini $cleanTicker belum tersedia atau tidak valid."
             )
         }
 
@@ -205,7 +206,7 @@ object NineTypeAlertEvaluator {
 
     /**
      * (4) VCP_BREAKOUT: VCP squeeze + close > 10D prior high + vol >= 1.3x vol20.
-     * Deterministic states: "VCP_BREAKOUT", "VCP_SQUEEZE", "NONE".
+     * Deterministic states: "VCP_BREAKOUT", "VCP_SQUEEZE", "NONE", "UNKNOWN".
      */
     fun evaluateVcpBreakout(
         ticker: String,
@@ -220,7 +221,7 @@ object NineTypeAlertEvaluator {
                 statusKey = statusKey,
                 alertType = NineTypeAlertType.VCP_BREAKOUT,
                 ticker = cleanTicker,
-                state = "NONE",
+                state = "UNKNOWN",
                 isActionable = false,
                 notifyOnInitialBaseline = true,
                 title = "VCP Breakout $cleanTicker",
@@ -276,7 +277,7 @@ object NineTypeAlertEvaluator {
     }
 
     /**
-     * (5) RSI_DIVERGENCE: BULLISH_DIV / BEARISH_DIV / NONE from 14D RSI vs price pivots.
+     * (5) RSI_DIVERGENCE: BULLISH_DIV / BEARISH_DIV / NONE / UNKNOWN from 14D RSI vs price pivots.
      */
     fun evaluateRsiDivergence(
         ticker: String,
@@ -290,7 +291,7 @@ object NineTypeAlertEvaluator {
                 statusKey = statusKey,
                 alertType = NineTypeAlertType.RSI_DIVERGENCE,
                 ticker = cleanTicker,
-                state = "NONE",
+                state = "UNKNOWN",
                 isActionable = false,
                 notifyOnInitialBaseline = true,
                 title = "RSI Divergence $cleanTicker",
@@ -328,21 +329,23 @@ object NineTypeAlertEvaluator {
     }
 
     /**
-     * (6) MA_CROSS: GOLDEN_CROSS / DEATH_CROSS / NONE for SMA50 vs SMA200 or SMA20 vs SMA50.
+     * (6) MA_CROSS: GOLDEN_CROSS / DEATH_CROSS / NONE / UNKNOWN for SMA50 vs SMA200 or SMA20 vs SMA50.
+     * Uses distinct status keys (`MA_CROSS_50_200_<ticker>` vs `MA_CROSS_20_50_<ticker>`) and strict
+     * crossing inequalities to avoid touch-and-bounce false positives.
      */
     fun evaluateMaCross(
         ticker: String,
         bars: List<RawBar>
     ): EvaluatedAlertSignal {
         val cleanTicker = normalizeTicker(ticker)
-        val statusKey = "MA_CROSS_$cleanTicker"
+        val defaultStatusKey = "MA_CROSS_$cleanTicker"
 
         if (bars.size < 51) {
             return EvaluatedAlertSignal(
-                statusKey = statusKey,
+                statusKey = defaultStatusKey,
                 alertType = NineTypeAlertType.MA_CROSS,
                 ticker = cleanTicker,
-                state = "NONE",
+                state = "UNKNOWN",
                 isActionable = false,
                 notifyOnInitialBaseline = true,
                 title = "MA Cross $cleanTicker",
@@ -357,8 +360,20 @@ object NineTypeAlertEvaluator {
 
         var state = "NONE"
         var pairLabel = ""
+        var resolvedStatusKey = defaultStatusKey
         var fastVal = 0.0
         var slowVal = 0.0
+
+        fun priorSignBeforeEquality(fast: List<Double?>, slow: List<Double?>, fromIdx: Int): Int {
+            for (i in fromIdx downTo 0) {
+                val f = fast[i] ?: break
+                val s = slow[i] ?: break
+                val diff = f - s
+                if (diff > 1e-9) return 1
+                if (diff < -1e-9) return -1
+            }
+            return 0
+        }
 
         // Priority 1: Major institutional cross (SMA50 vs SMA200)
         if (closes.size >= 201) {
@@ -368,16 +383,19 @@ object NineTypeAlertEvaluator {
             val prev200 = sma200[prevIdx]
             val curr200 = sma200[lastIdx]
             if (prev50 != null && curr50 != null && prev200 != null && curr200 != null) {
+                val priorSign = priorSignBeforeEquality(sma50, sma200, prevIdx)
                 when {
-                    prev50 <= prev200 && curr50 > curr200 -> {
+                    prev50 <= prev200 && curr50 > curr200 && priorSign <= 0 -> {
                         state = "GOLDEN_CROSS"
                         pairLabel = "SMA50/SMA200"
+                        resolvedStatusKey = "MA_CROSS_50_200_$cleanTicker"
                         fastVal = curr50
                         slowVal = curr200
                     }
-                    prev50 >= prev200 && curr50 < curr200 -> {
+                    prev50 >= prev200 && curr50 < curr200 && priorSign >= 0 -> {
                         state = "DEATH_CROSS"
                         pairLabel = "SMA50/SMA200"
+                        resolvedStatusKey = "MA_CROSS_50_200_$cleanTicker"
                         fastVal = curr50
                         slowVal = curr200
                     }
@@ -393,16 +411,19 @@ object NineTypeAlertEvaluator {
             val prev50 = sma50[prevIdx]
             val curr50 = sma50[lastIdx]
             if (prev20 != null && curr20 != null && prev50 != null && curr50 != null) {
+                val priorSign = priorSignBeforeEquality(sma20, sma50, prevIdx)
                 when {
-                    prev20 <= prev50 && curr20 > curr50 -> {
+                    prev20 <= prev50 && curr20 > curr50 && priorSign <= 0 -> {
                         state = "GOLDEN_CROSS"
                         pairLabel = "SMA20/SMA50"
+                        resolvedStatusKey = "MA_CROSS_20_50_$cleanTicker"
                         fastVal = curr20
                         slowVal = curr50
                     }
-                    prev20 >= prev50 && curr20 < curr50 -> {
+                    prev20 >= prev50 && curr20 < curr50 && priorSign >= 0 -> {
                         state = "DEATH_CROSS"
                         pairLabel = "SMA20/SMA50"
+                        resolvedStatusKey = "MA_CROSS_20_50_$cleanTicker"
                         fastVal = curr20
                         slowVal = curr50
                     }
@@ -425,7 +446,7 @@ object NineTypeAlertEvaluator {
         }
 
         return EvaluatedAlertSignal(
-            statusKey = statusKey,
+            statusKey = resolvedStatusKey,
             alertType = NineTypeAlertType.MA_CROSS,
             ticker = cleanTicker,
             state = state,

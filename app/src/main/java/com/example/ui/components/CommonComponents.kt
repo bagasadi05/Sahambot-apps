@@ -172,9 +172,10 @@ private fun formatVerdictLabel(raw: String?): String {
     val normalized = raw?.uppercase()?.trim().orEmpty()
     return when {
         normalized.contains("STRONG") && normalized.contains("BUY") -> "Sangat Layak"
+        normalized.contains("ACCUM") -> "Akumulasi"
         normalized.contains("LAYAK") || normalized.contains("BUY") -> "Layak Beli"
         normalized.contains("TUNGGU") || normalized.contains("WAIT") || normalized.contains("HOLD") -> "Tunggu"
-        normalized.contains("HINDARI") || normalized.contains("SELL") -> "Hindari"
+        normalized.contains("HINDARI") || normalized.contains("AVOID") || normalized.contains("SELL") -> "Hindari"
         normalized.isEmpty() -> "—"
         else -> normalized.lowercase().replaceFirstChar { it.uppercase() }
     }
@@ -184,9 +185,9 @@ private fun formatVerdictLabel(raw: String?): String {
 fun VerdictChip(verdict: String?, modifier: Modifier = Modifier) {
     val normalized = verdict?.uppercase()?.trim().orEmpty()
     val (fg, bg) = when {
-        normalized.contains("LAYAK") || normalized.contains("BUY") -> EmeraldBullish to EmeraldSurface
+        normalized.contains("LAYAK") || normalized.contains("BUY") || normalized.contains("ACCUM") -> EmeraldBullish to EmeraldSurface
         normalized.contains("TUNGGU") || normalized.contains("WAIT") || normalized.contains("HOLD") -> WarmAmber to AmberSurface
-        normalized.contains("HINDARI") || normalized.contains("SELL") -> CoralBearish to CoralSurface
+        normalized.contains("HINDARI") || normalized.contains("AVOID") || normalized.contains("SELL") -> CoralBearish to CoralSurface
         else -> TextSecondary to ElevatedNavy
     }
     Surface(

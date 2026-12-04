@@ -16,8 +16,8 @@ import httpx
 logger = logging.getLogger("sahambot.gemini")
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
-FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+FALLBACK_GEMINI_MODEL = "gemini-2.5-flash-lite"
 DEFAULT_MAX_OUTPUT_TOKENS = 2048
 UNCONFIGURED_GEMINI_MESSAGE = "GEMINI_API_KEY belum diisi di environment server"
 _FALLBACK_STATUS_CODES = (404, 429, 503)
@@ -147,6 +147,15 @@ class GeminiRestClient:
             try:
                 resp = client.post(url, headers=headers, json=payload, timeout=self._timeout)
             except httpx.HTTPError as exc:
+                if idx + 1 < len(models_to_try):
+                    logger.warning(
+                        "Gemini model '%s' network error (%s); falling back to '%s'",
+                        model_name,
+                        exc,
+                        models_to_try[idx + 1],
+                    )
+                    last_error = GeminiApiError(f"Kesalahan jaringan ke Gemini API: {exc}")
+                    continue
                 raise GeminiApiError(f"Kesalahan jaringan ke Gemini API: {exc}") from exc
 
             if resp.status_code in _FALLBACK_STATUS_CODES and idx + 1 < len(models_to_try):
@@ -227,8 +236,8 @@ class GeminiRestClient:
         message: str,
         temperature: float = 0.35,
     ) -> Dict[str, str]:
-        """Multi-turn chat via Gemini REST API."""
-        contents: List[Dict[str, Any]] = []
+        """Multi-turn chat via Gemini REST API with strict turn-alternation normalization."""
+        raw_turns: List[tuple[str, str]] = []
         for turn in history or []:
             if isinstance(turn, dict):
                 raw_role = str(turn.get("role", "user")).strip().lower()
@@ -239,19 +248,29 @@ class GeminiRestClient:
             if not raw_text:
                 continue
             gemini_role = "model" if raw_role in ("model", "assistant") else "user"
-            contents.append(
-                {
-                    "role": gemini_role,
-                    "parts": [{"text": raw_text}],
-                }
-            )
+            raw_turns.append((gemini_role, raw_text))
 
-        contents.append(
-            {
-                "role": "user",
-                "parts": [{"text": message}],
-            }
-        )
+        msg_text = str(message).strip() if message is not None else ""
+        if msg_text:
+            raw_turns.append(("user", msg_text))
+
+        # Gemini REST API requires conversations to start with a "user" turn
+        while raw_turns and raw_turns[0][0] != "user":
+            raw_turns.pop(0)
+
+        # Merge consecutive same-role turns so roles strictly alternate user/model
+        merged_turns: List[tuple[str, str]] = []
+        for role, text in raw_turns:
+            if merged_turns and merged_turns[-1][0] == role:
+                prev_role, prev_text = merged_turns[-1]
+                merged_turns[-1] = (prev_role, f"{prev_text}\n\n{text}")
+            else:
+                merged_turns.append((role, text))
+
+        contents: List[Dict[str, Any]] = [
+            {"role": role, "parts": [{"text": text}]}
+            for role, text in merged_turns
+        ]
 
         payload: Dict[str, Any] = {
             "contents": contents,

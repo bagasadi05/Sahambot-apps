@@ -702,21 +702,23 @@ object InstitutionalQuantEngine {
         }
         val discountRate = (IDX_SBN_10Y_RATE + IDX_EQUITY_RISK_PREMIUM + leverageAdj).coerceIn(0.105, 0.155)
 
-        // Estimate sustainable earnings growth rate (%)
+        // Estimate sustainable earnings growth rate (%) — allow negative growth for declining companies
         val quarterlyGrowth = fundamental.quarterly.firstOrNull()?.netIncomeGrowthPct?.takeIf { it.isFinite() }
-        val impliedForwardGrowth = if (per != null && forwardPer != null && per > forwardPer) {
+        val impliedForwardGrowth = if (per != null && forwardPer != null && forwardPer > 0.0) {
             ((per / forwardPer) - 1.0) * 100.0
         } else null
         val payoutRatio = if (per != null && dy > 0.0) ((dy * per) / 100.0).coerceIn(0.0, 0.85) else 0.35
-        val sustainableGrowth = if (roe != null && roe > 0.0) roe * (1.0 - payoutRatio) else null
+        val sustainableGrowth = if (roe != null) {
+            if (roe >= 0.0) roe * (1.0 - payoutRatio) else roe
+        } else null
 
         val growthCandidates = listOfNotNull(
-            quarterlyGrowth?.coerceIn(2.0, 25.0),
-            impliedForwardGrowth?.coerceIn(2.0, 25.0),
-            sustainableGrowth?.coerceIn(3.0, 22.0)
+            quarterlyGrowth?.coerceIn(-15.0, 25.0),
+            impliedForwardGrowth?.coerceIn(-15.0, 25.0),
+            sustainableGrowth?.coerceIn(-15.0, 22.0)
         )
         val estimatedGrowthPct = if (growthCandidates.isNotEmpty()) {
-            growthCandidates.average().coerceIn(3.5, 22.0)
+            growthCandidates.average().coerceIn(-15.0, 22.0)
         } else {
             (sector.medianRoePct * 0.55).coerceIn(5.0, 15.0)
         }
@@ -960,7 +962,11 @@ object InstitutionalQuantEngine {
 
             val c = bars[i].close
             val sh = activeSwingHigh
-            if (sh != null && !highBroken && c > sh.price) {
+            val sl = activeSwingLow
+            val breaksHigh = sh != null && !highBroken && c > sh.price
+            val breaksLow = sl != null && !lowBroken && c < sl.price
+
+            if (breaksHigh && (!breaksLow || c >= bars[i].open)) {
                 val eventType = if (bias == MarketStructureBias.BEARISH) {
                     StructureEventType.CHOCH_BULLISH
                 } else {
@@ -971,16 +977,14 @@ object InstitutionalQuantEngine {
                         type = eventType,
                         index = i,
                         timestamp = bars[i].timestamp,
-                        brokenLevel = sh.price,
+                        brokenLevel = sh!!.price,
                         closePrice = BeiPricing.roundToBeiFraction(c)
                     )
                 )
                 bias = MarketStructureBias.BULLISH
                 highBroken = true
-            }
-
-            val sl = activeSwingLow
-            if (sl != null && !lowBroken && c < sl.price) {
+                if (breaksLow) lowBroken = true
+            } else if (breaksLow) {
                 val eventType = if (bias == MarketStructureBias.BULLISH) {
                     StructureEventType.CHOCH_BEARISH
                 } else {
@@ -991,12 +995,13 @@ object InstitutionalQuantEngine {
                         type = eventType,
                         index = i,
                         timestamp = bars[i].timestamp,
-                        brokenLevel = sl.price,
+                        brokenLevel = sl!!.price,
                         closePrice = BeiPricing.roundToBeiFraction(c)
                     )
                 )
                 bias = MarketStructureBias.BEARISH
                 lowBroken = true
+                if (breaksHigh) highBroken = true
             }
         }
 

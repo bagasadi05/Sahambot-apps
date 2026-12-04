@@ -188,15 +188,24 @@ class ScreenerDetailViewModel(
         ): Boolean = size > MAX_AI_SESSION_CACHE
     }
 
+    private var hasTriggeredInitialLoad = false
+
     private fun configureProxyIfChanged(settings: UserSettings) {
         val key = ProxyConfigKey(
             mode = settings.dataSourceMode,
-            baseUrl = settings.baseUrl,
-            apiKey = settings.apiKey
+            baseUrl = settings.baseUrl.trim(),
+            apiKey = settings.apiKey.trim()
         )
         if (key != lastProxyConfig) {
             lastProxyConfig = key
-            configureProxyIfChanged(settings)
+            geminiAnalyzer.configureServerProxy(settings.dataSourceMode, settings.baseUrl, settings.apiKey)
+        }
+    }
+
+    fun ensureInitialDataLoaded() {
+        if (!hasTriggeredInitialLoad) {
+            hasTriggeredInitialLoad = true
+            refreshAllMarketData(forceRefresh = false)
         }
     }
 
@@ -210,22 +219,33 @@ class ScreenerDetailViewModel(
                     dataSourceMode = prefs.dataSourceMode
                 )
             }
-            refreshAllMarketData(forceRefresh = false)
+            if (!prefs.appLockEnabled) {
+                hasTriggeredInitialLoad = true
+                refreshAllMarketData(forceRefresh = false)
+            }
 
-            // Automatically react when DataSourceMode, server URL, TradingProfile, or syariahOnlyDefault changes
+            // Automatically react when DataSourceMode, server URL/API key, TradingProfile, or syariahOnlyDefault changes
             var lastProfile = prefs.tradingProfile
             var lastSyariahPref = prefs.syariahOnlyDefault
+            var lastBaseUrl = prefs.baseUrl.trim()
+            var lastApiKey = prefs.apiKey.trim()
             repository.settingsFlow
                 .collect { settings ->
-                    geminiAnalyzer.configureServerProxy(settings.dataSourceMode, settings.baseUrl, settings.apiKey)
+                    configureProxyIfChanged(settings)
                     val mode = settings.dataSourceMode
                     val profile = settings.tradingProfile
                     val syariahPref = settings.syariahOnlyDefault
+                    val trimmedBaseUrl = settings.baseUrl.trim()
+                    val trimmedApiKey = settings.apiKey.trim()
                     val modeChanged = _screenerState.value.dataSourceMode != mode
                     val profileChanged = lastProfile != profile
                     val syariahPrefChanged = lastSyariahPref != syariahPref
+                    val serverConfigChanged = mode == DataSourceMode.SAHAM_BOT_SERVER &&
+                        (lastBaseUrl != trimmedBaseUrl || lastApiKey != trimmedApiKey)
                     lastProfile = profile
                     lastSyariahPref = syariahPref
+                    lastBaseUrl = trimmedBaseUrl
+                    lastApiKey = trimmedApiKey
 
                     if (syariahPrefChanged && _screenerState.value.syariahOnly != syariahPref) {
                         var needsStandaloneReload = false
@@ -237,7 +257,7 @@ class ScreenerDetailViewModel(
                             val updated = state.copy(syariahOnly = syariahPref)
                             updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
                         }
-                        if (!modeChanged && !profileChanged) {
+                        if (!modeChanged && !profileChanged && !serverConfigChanged && hasTriggeredInitialLoad) {
                             if (mode == DataSourceMode.SAHAM_BOT_SERVER) {
                                 refreshScreener(forceRefresh = false)
                             } else if (needsStandaloneReload) {
@@ -246,7 +266,7 @@ class ScreenerDetailViewModel(
                         }
                     }
 
-                    if (modeChanged || profileChanged) {
+                    if (modeChanged || profileChanged || serverConfigChanged) {
                         _screenerState.update { it.copy(dataSourceMode = mode, aiBriefingState = AiUiState.Idle) }
                         if (profileChanged) {
                             val selectedTicker = _detailState.value.selectedTicker
@@ -275,7 +295,10 @@ class ScreenerDetailViewModel(
                                 )
                             }
                         }
-                        refreshAllMarketData(forceRefresh = false)
+                        if (hasTriggeredInitialLoad || !settings.appLockEnabled) {
+                            hasTriggeredInitialLoad = true
+                            refreshAllMarketData(forceRefresh = serverConfigChanged)
+                        }
                     }
                 }
         }
@@ -844,6 +867,9 @@ class ScreenerDetailViewModel(
                     }
                 }
             } catch (e: CancellationException) {
+                aiSessionCache[ticker]?.let { cached ->
+                    aiSessionCache[ticker] = cached.copy(chatSession = null)
+                }
                 throw e
             } catch (e: Exception) {
                 // Reset chatSession to null so the SDK never retains a broken unpaired user turn (prevents HTTP 400 on next message)

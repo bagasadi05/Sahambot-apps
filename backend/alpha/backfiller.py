@@ -190,7 +190,11 @@ def backfill_outcomes(
         "SELECT * FROM signal_log WHERE outcome_status IN ('PENDING', 'PARTIAL') ORDER BY signal_date ASC"
     ).fetchall()
 
-    ihsg_bars = load_cached(IHSG_TICKER, db_path=db_path) or get_ohlcv(IHSG_TICKER, db_path=db_path)
+    required_bars = max(20, int(min_bars_for_outcome))
+    ihsg_bars = (
+        load_cached(IHSG_TICKER, db_path=db_path, min_bars=required_bars)
+        or get_ohlcv(IHSG_TICKER, db_path=db_path)
+    )
     ihsg_by_date: dict[str, int] = {}
     if ihsg_bars:
         ihsg_by_date = {str(b["timestamp"])[:10]: i for i, b in enumerate(ihsg_bars)}
@@ -201,7 +205,10 @@ def backfill_outcomes(
     for row in pending:
         ticker = row["ticker"]
         if ticker not in price_cache:
-            bars = load_cached(ticker, db_path=db_path) or get_ohlcv(ticker, db_path=db_path)
+            bars = (
+                load_cached(ticker, db_path=db_path, min_bars=required_bars)
+                or get_ohlcv(ticker, db_path=db_path)
+            )
             price_cache[ticker] = bars or []
         bars_full = price_cache[ticker]
         if not bars_full:
@@ -211,7 +218,17 @@ def backfill_outcomes(
         as_of = str(row["signal_date"])[:10]
         # Strictly after signal_date — zero peeking
         future = [b for b in bars_full if str(b["timestamp"])[:10] > as_of]
-        if len(future) < min_bars_for_outcome:
+        if len(future) < required_bars:
+            stats["skipped"] += 1
+            continue
+
+        n_fut = len(future)
+        has_60 = n_fut >= 60
+        if (
+            str(row["outcome_status"] or "").upper() == "PARTIAL"
+            and row["outcome_20d"] is not None
+            and not has_60
+        ):
             stats["skipped"] += 1
             continue
 
@@ -220,10 +237,8 @@ def backfill_outcomes(
             stats["skipped"] += 1
             continue
 
-        n_fut = len(future)
         o5 = ((float(future[min(4, n_fut - 1)]["close"]) / entry) - 1.0) * 100.0
         o20 = ((float(future[19]["close"]) / entry) - 1.0) * 100.0
-        has_60 = n_fut >= 60
         o60 = ((float(future[59]["close"]) / entry) - 1.0) * 100.0 if has_60 else None
 
         # MFE / MAE over 20 trading days using intraday high/low (not close)
@@ -233,7 +248,11 @@ def backfill_outcomes(
 
         # Conservative SL vs TP1 replay over 20d window (same-bar hit => sl_first=1)
         sl = float(row["stop_loss"]) if row["stop_loss"] is not None else entry * 0.95
-        tp1 = float(row["tp1"]) if row["tp1"] is not None else entry * 1.08
+        tp1 = (
+            float(row["tp1"])
+            if (row["tp1"] is not None and float(row["tp1"]) > entry)
+            else entry * 1.08
+        )
         sl_hit = 0
         tp1_hit = 0
         sl_first: Optional[int] = None
@@ -253,7 +272,8 @@ def backfill_outcomes(
                     sl_first = 0
         entry_hit = 1 if (sl_hit or tp1_hit) else 0
 
-        # Excess return vs IHSG over the exact same 20 trading days
+        # Excess return vs IHSG aligned to exact future[19]["timestamp"]
+        # (falling back to base_idx + 20 only if exact date is absent in IHSG bars)
         ihsg_ret_20d: Optional[float] = None
         excess_20d: Optional[float] = None
         if ihsg_bars:
@@ -262,11 +282,16 @@ def backfill_outcomes(
                 # fallback: last IHSG bar <= as_of
                 prev_idxs = [i for i, b in enumerate(ihsg_bars) if str(b["timestamp"])[:10] <= as_of]
                 base_idx = prev_idxs[-1] if prev_idxs else None
-            if base_idx is not None and base_idx + 20 < len(ihsg_bars):
-                ihsg_base = float(ihsg_bars[base_idx]["close"])
-                if ihsg_base > 0:
-                    ihsg_ret_20d = ((float(ihsg_bars[base_idx + 20]["close"]) / ihsg_base) - 1.0) * 100.0
-                    excess_20d = o20 - ihsg_ret_20d
+            if base_idx is not None:
+                target_date_20d = str(future[19]["timestamp"])[:10]
+                end_idx = ihsg_by_date.get(target_date_20d)
+                if end_idx is None and base_idx + 20 < len(ihsg_bars):
+                    end_idx = base_idx + 20
+                if end_idx is not None and end_idx > base_idx:
+                    ihsg_base = float(ihsg_bars[base_idx]["close"])
+                    if ihsg_base > 0:
+                        ihsg_ret_20d = ((float(ihsg_bars[end_idx]["close"]) / ihsg_base) - 1.0) * 100.0
+                        excess_20d = o20 - ihsg_ret_20d
 
         new_status = "DONE" if has_60 else "PARTIAL"
         with tx(db_path) as cx:

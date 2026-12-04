@@ -9,6 +9,7 @@ import com.google.firebase.appcheck.AppCheckProviderFactory
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "AppCheckInit"
@@ -18,23 +19,39 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 private const val DEBUG_FACTORY_CLASS = "com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory"
+internal const val APP_CHECK_CLOUD_COOLDOWN_MS = 10L * 60L * 1000L
 
 private val providerInstalled = AtomicBoolean(false)
-private val cloudAttestationDegraded = AtomicBoolean(false)
+private val degradedUntilEpochMs = AtomicLong(0L)
 private val degradedReasonRef = AtomicReference<String?>(null)
 
-internal fun markAppCheckCloudDegraded(reason: String) {
-    cloudAttestationDegraded.set(true)
+internal fun markAppCheckCloudDegraded(
+    reason: String,
+    cooldownMs: Long = APP_CHECK_CLOUD_COOLDOWN_MS,
+    nowMillis: Long = System.currentTimeMillis()
+) {
+    val safeCooldown = cooldownMs.coerceAtLeast(1_000L)
+    degradedUntilEpochMs.set(nowMillis + safeCooldown)
     degradedReasonRef.set(reason.take(180))
-    Log.w(TAG, "Firebase App Check cloud attestation unavailable ($reason); Quant-AI On-Device fallback active.")
+    Log.w(TAG, "Firebase App Check cloud attestation unavailable ($reason); Quant-AI On-Device fallback active for ${safeCooldown / 1000}s.")
 }
 
 internal fun clearAppCheckCloudDegraded() {
-    cloudAttestationDegraded.set(false)
+    degradedUntilEpochMs.set(0L)
     degradedReasonRef.set(null)
 }
 
-internal fun isAppCheckCloudDegraded(): Boolean = cloudAttestationDegraded.get()
+internal fun isAppCheckCloudDegraded(nowMillis: Long = System.currentTimeMillis()): Boolean {
+    val until = degradedUntilEpochMs.get()
+    if (until <= 0L) return false
+    if (nowMillis >= until) {
+        if (degradedUntilEpochMs.compareAndSet(until, 0L)) {
+            degradedReasonRef.set(null)
+        }
+        return false
+    }
+    return true
+}
 
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
@@ -106,7 +123,7 @@ data class AppCheckStatus(
 )
 
 fun getAppCheckStatus(context: Context): AppCheckStatus {
-    if (cloudAttestationDegraded.get()) {
+    if (isAppCheckCloudDegraded()) {
         return AppCheckStatus(
             modeLabel = "Quant-AI On-Device (Aktif)",
             isConfigured = true,

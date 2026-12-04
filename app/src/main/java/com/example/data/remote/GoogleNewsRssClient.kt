@@ -132,13 +132,15 @@ class GoogleNewsRssClient(
         private fun parseRfc822Date(raw: String): Long? {
             if (raw.isBlank()) return null
             val patterns = listOf(
-                "EEE, dd MMM yyyy HH:mm:ss Z",
-                "EEE, dd MMM yyyy HH:mm:ss zzz",
-                "yyyy-MM-dd'T'HH:mm:ss'Z'"
+                "EEE, dd MMM yyyy HH:mm:ss Z" to null,
+                "EEE, dd MMM yyyy HH:mm:ss zzz" to null,
+                "yyyy-MM-dd'T'HH:mm:ss'Z'" to java.util.TimeZone.getTimeZone("UTC")
             )
-            for (p in patterns) {
+            for ((p, tz) in patterns) {
                 val parsed = runCatching {
-                    SimpleDateFormat(p, Locale.US).parse(raw.trim())?.time
+                    SimpleDateFormat(p, Locale.US).apply {
+                        if (tz != null) timeZone = tz
+                    }.parse(raw.trim())?.time
                 }.getOrNull()
                 if (parsed != null) return parsed
             }

@@ -279,8 +279,9 @@ class NineTypeAlertEvaluatorTest {
             stopLoss = 5_850.0,
             takeProfit1 = 6_500.0
         )
-        assertEquals("NORMAL", invalidPrice.state)
+        assertEquals("INVALID", invalidPrice.state)
         assertFalse(invalidPrice.isActionable)
+        assertFalse(NineTypeAlertEvaluator.shouldPersistState("SL_BREACHED", invalidPrice))
     }
 
     // =========================================================================
@@ -328,8 +329,9 @@ class NineTypeAlertEvaluatorTest {
         val sig = NineTypeAlertEvaluator.evaluateVcpBreakout("BBCA", shortBars)
         assertEquals(NineTypeAlertType.VCP_BREAKOUT, sig.alertType)
         assertEquals("VCP_BREAKOUT_BBCA", sig.statusKey)
-        assertEquals("NONE", sig.state)
+        assertEquals("UNKNOWN", sig.state)
         assertFalse(sig.isActionable)
+        assertFalse(NineTypeAlertEvaluator.shouldPersistState("VCP_BREAKOUT", sig))
     }
 
     @Test
@@ -389,8 +391,9 @@ class NineTypeAlertEvaluatorTest {
     @Test
     fun evaluateRsiDivergence_shortHistoryAndFlatSeriesReturnNone() {
         val shortSig = NineTypeAlertEvaluator.evaluateRsiDivergence("BBNI", barsFromCloses(List(20) { 4500.0 }))
-        assertEquals("NONE", shortSig.state)
+        assertEquals("UNKNOWN", shortSig.state)
         assertFalse(shortSig.isActionable)
+        assertFalse(NineTypeAlertEvaluator.shouldPersistState("BULLISH_DIV", shortSig))
 
         val flatSig = NineTypeAlertEvaluator.evaluateRsiDivergence("BBNI", barsFromCloses(List(40) { 4500.0 }))
         assertEquals("NONE", flatSig.state)
@@ -455,8 +458,9 @@ class NineTypeAlertEvaluatorTest {
     @Test
     fun evaluateMaCross_shortHistoryAndFlatReturnsNone() {
         val shortSig = NineTypeAlertEvaluator.evaluateMaCross("UNTR", barsFromCloses(List(50) { 25_000.0 }))
-        assertEquals("NONE", shortSig.state)
+        assertEquals("UNKNOWN", shortSig.state)
         assertFalse(shortSig.isActionable)
+        assertFalse(NineTypeAlertEvaluator.shouldPersistState("GOLDEN_CROSS", shortSig))
 
         val flatSig = NineTypeAlertEvaluator.evaluateMaCross("UNTR", barsFromCloses(List(60) { 25_000.0 }))
         assertEquals("NONE", flatSig.state)
@@ -470,7 +474,7 @@ class NineTypeAlertEvaluatorTest {
         val goldenCloses = List(60) { 100.0 } + listOf(150.0)
         val goldenSig = NineTypeAlertEvaluator.evaluateMaCross("ADRO.JK", barsFromCloses(goldenCloses))
         assertEquals(NineTypeAlertType.MA_CROSS, goldenSig.alertType)
-        assertEquals("MA_CROSS_ADRO", goldenSig.statusKey)
+        assertEquals("MA_CROSS_20_50_ADRO", goldenSig.statusKey)
         assertEquals("GOLDEN_CROSS", goldenSig.state)
         assertTrue(goldenSig.isActionable)
         assertTrue(goldenSig.title.contains("SMA20/SMA50"))
@@ -478,6 +482,7 @@ class NineTypeAlertEvaluatorTest {
         // Final bar drops to 50.0 -> SMA20 = 97.5 < SMA50 = 99.0 => DEATH_CROSS (SMA20/SMA50).
         val deathCloses = List(60) { 100.0 } + listOf(50.0)
         val deathSig = NineTypeAlertEvaluator.evaluateMaCross("ADRO", barsFromCloses(deathCloses))
+        assertEquals("MA_CROSS_20_50_ADRO", deathSig.statusKey)
         assertEquals("DEATH_CROSS", deathSig.state)
         assertTrue(deathSig.isActionable)
         assertTrue(deathSig.title.contains("SMA20/SMA50"))
@@ -489,6 +494,7 @@ class NineTypeAlertEvaluatorTest {
         // Final bar (idx 205) jumps to 200.0 -> SMA50 = 102.0 > SMA200 = 100.5 => GOLDEN_CROSS (SMA50/SMA200).
         val majorGolden = List(205) { 100.0 } + listOf(200.0)
         val goldenSig = NineTypeAlertEvaluator.evaluateMaCross("BBCA", barsFromCloses(majorGolden))
+        assertEquals("MA_CROSS_50_200_BBCA", goldenSig.statusKey)
         assertEquals("GOLDEN_CROSS", goldenSig.state)
         assertTrue(goldenSig.isActionable)
         assertTrue(goldenSig.title.contains("SMA50/SMA200"))
@@ -496,6 +502,7 @@ class NineTypeAlertEvaluatorTest {
         // Final bar drops to 10.0 -> SMA50 = 98.2 < SMA200 = 99.55 => DEATH_CROSS (SMA50/SMA200).
         val majorDeath = List(205) { 100.0 } + listOf(10.0)
         val deathSig = NineTypeAlertEvaluator.evaluateMaCross("BBCA", barsFromCloses(majorDeath))
+        assertEquals("MA_CROSS_50_200_BBCA", deathSig.statusKey)
         assertEquals("DEATH_CROSS", deathSig.state)
         assertTrue(deathSig.isActionable)
         assertTrue(deathSig.title.contains("SMA50/SMA200"))

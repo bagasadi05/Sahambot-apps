@@ -58,6 +58,8 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarmAmber
+import java.util.Locale
+import kotlin.math.floor
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -70,7 +72,10 @@ fun BeiLotCalculatorSheet(
     initialTp1: Double,
     onDismiss: () -> Unit,
     onSaveOrderToPortfolio: (lots: Int, entry: Double, sl: Double, tp1: Double, validity: String) -> Unit,
-    onSavePositionWithStatus: ((lots: Int, entry: Double, sl: Double, tp1: Double, validity: String, status: String) -> Unit)? = null
+    onSavePositionWithStatus: ((lots: Int, entry: Double, sl: Double, tp1: Double, validity: String, status: String) -> Unit)? = null,
+    freeBalanceIdr: Double = 0.0,
+    maxPositionCapPct: Double = 0.25,
+    isFca: Boolean = false
 ) {
     var capitalStr by remember { mutableStateOf(defaultCapitalIdr.toLong().toString()) }
     var riskPctStr by remember { mutableStateOf(defaultRiskPct.toString()) }
@@ -92,14 +97,69 @@ fun BeiLotCalculatorSheet(
     var orderValidity by remember { mutableStateOf("DAY") }
     var orderStatus by remember { mutableStateOf("OPEN") }
 
-    val plan = remember(capitalStr, riskPctStr, entryStr, slStr, tp1Str) {
-        BeiPricing.calculateLotPlan(
-            capitalIdr = capitalStr.toDoubleOrNull() ?: 0.0,
+    val capitalVal = capitalStr.toDoubleOrNull() ?: 0.0
+    val capBudget = if (maxPositionCapPct in 0.01..1.0) capitalVal * maxPositionCapPct else capitalVal
+    val effectivePositionBudget = if (freeBalanceIdr > 0.0) minOf(capBudget, freeBalanceIdr) else capBudget
+
+    val plan = remember(capitalStr, riskPctStr, entryStr, slStr, tp1Str, freeBalanceIdr, maxPositionCapPct, isFca) {
+        val basePlan = BeiPricing.calculateLotPlan(
+            capitalIdr = capitalVal,
             maxRiskPct = riskPctStr.toDoubleOrNull() ?: 0.0,
             rawEntry = entryStr.toDoubleOrNull() ?: 0.0,
             rawStopLoss = slStr.toDoubleOrNull() ?: 0.0,
-            rawTp1 = tp1Str.toDoubleOrNull() ?: 0.0
+            rawTp1 = tp1Str.toDoubleOrNull() ?: 0.0,
+            isFca = isFca
         )
+        if (basePlan.roundedEntry <= 0.0 || basePlan.recommendedLots <= 0 || effectivePositionBudget <= 0.0) {
+            basePlan
+        } else {
+            val costPerLotWithFee = basePlan.roundedEntry * BeiPricing.SHARES_PER_LOT * (1.0 + BeiPricing.BUY_FEE_RATE)
+            val cappedAffordableLots = floor(effectivePositionBudget / costPerLotWithFee).toInt().coerceAtLeast(0)
+            if (cappedAffordableLots >= basePlan.recommendedLots) {
+                basePlan
+            } else {
+                val shares = cappedAffordableLots * BeiPricing.SHARES_PER_LOT
+                val grossCapital = shares * basePlan.roundedEntry
+                val buyFee = grossCapital * BeiPricing.BUY_FEE_RATE
+                val totalCash = grossCapital + buyFee
+                val slProceedsNet = shares * basePlan.roundedStopLoss * (1.0 - BeiPricing.SELL_FEE_RATE)
+                val maxLossNet = (totalCash - slProceedsNet).coerceAtLeast(0.0)
+                val tpProceedsNet = shares * basePlan.roundedTp1 * (1.0 - BeiPricing.SELL_FEE_RATE)
+                val targetProfitNet = tpProceedsNet - totalCash
+                val rr = if (maxLossNet > 0.0 && targetProfitNet > 0.0) targetProfitNet / maxLossNet else 0.0
+                val strategy = when {
+                    cappedAffordableLots <= 0 -> ScalingStrategy.INSUFFICIENT_CAPITAL
+                    cappedAffordableLots == 1 -> ScalingStrategy.SINGLE_BULLET
+                    else -> ScalingStrategy.SCALING_40_60
+                }
+                val tranche1 = when (strategy) {
+                    ScalingStrategy.SCALING_40_60 -> floor(cappedAffordableLots * 0.4).toInt().coerceAtLeast(1)
+                    ScalingStrategy.SINGLE_BULLET -> 1
+                    ScalingStrategy.INSUFFICIENT_CAPITAL -> 0
+                }
+                val tranche2 = (cappedAffordableLots - tranche1).coerceAtLeast(0)
+                val capPctInt = (maxPositionCapPct * 100.0).toInt()
+                val capError = if (cappedAffordableLots == 0 && basePlan.validationError == null) {
+                    "Batas alokasi posisi ($capPctInt% modal / saldo tersedia ${BeiPricing.formatIdr(effectivePositionBudget)}) tidak cukup untuk minimal 1 lot"
+                } else {
+                    basePlan.validationError
+                }
+                basePlan.copy(
+                    recommendedLots = cappedAffordableLots,
+                    affordableLots = minOf(basePlan.affordableLots, cappedAffordableLots),
+                    tranche1Lots = tranche1,
+                    tranche2Lots = tranche2,
+                    strategy = strategy,
+                    grossCapitalUsedIdr = grossCapital,
+                    buyFeeIdr = buyFee,
+                    totalCashRequiredIdr = totalCash,
+                    maxLossNetIdr = maxLossNet,
+                    targetProfitNetIdr = targetProfitNet,
+                    riskRewardRatio = rr,
+                    validationError = capError
+                )
+            }
+        }
     }
 
     ModalBottomSheet(
@@ -168,7 +228,7 @@ fun BeiLotCalculatorSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Preset Monte Carlo (v1 + exit_partial)",
+                    text = "Preset Monte Carlo (Strategi Exit Parsial 50%)",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     fontWeight = FontWeight.SemiBold
@@ -298,9 +358,24 @@ fun BeiLotCalculatorSheet(
             }
 
             if (plan.arbGapRisk) {
+                val arbLimitPct = BeiPricing.arbLimitPctForPrice(
+                    price = if (plan.roundedEntry > 0.0) plan.roundedEntry else initialEntry.coerceAtLeast(1000.0),
+                    isFca = isFca
+                )
+                val arbPctInt = arbLimitPct.toInt()
+                val slDistPct = if (plan.roundedEntry > 0.0 && plan.roundedStopLoss > 0.0) {
+                    ((plan.roundedEntry - plan.roundedStopLoss) / plan.roundedEntry) * 100.0
+                } else 0.0
+                val boardLabel = if (isFca) "Papan FCA ($arbPctInt%)" else "ARB BEI $arbPctInt%"
                 WarningBanner(
-                    title = "Peringatan ARB Asimetris 7%",
-                    message = "Jarak Entry ke Stop Loss melebihi 7%. Risiko gap ARB dapat melampaui batas rugi rencana Anda.",
+                    title = if (isFca) "Peringatan Risiko Gap Papan FCA $arbPctInt%" else "Peringatan Risiko Gap ARB $arbPctInt%",
+                    message = String.format(
+                        Locale.US,
+                        "Jarak Entry ke Stop Loss (%.1f%%) mendekati batas %s (ambang %.1f%%). Risiko gap dapat melampaui batas rugi rencana Anda.",
+                        slDistPct,
+                        boardLabel,
+                        arbLimitPct * 0.75
+                    ),
                     isCritical = true
                 )
             }
@@ -325,6 +400,14 @@ fun BeiLotCalculatorSheet(
                 ) {
                     CalcRow("Entry / SL / TP1 (BEI)", "${plan.roundedEntry.toInt()} / ${plan.roundedStopLoss.toInt()} / ${plan.roundedTp1.toInt()}")
                     CalcRow("Harga BEP (+0,40%)", BeiPricing.formatPriceIdr(plan.bepPrice), valueColor = WarmAmber)
+                    if (effectivePositionBudget > 0.0 && (freeBalanceIdr > 0.0 || maxPositionCapPct < 1.0)) {
+                        val capLabel = if (freeBalanceIdr > 0.0) {
+                            "Batas Posisi (${(maxPositionCapPct * 100).toInt()}% / Saldo)"
+                        } else {
+                            "Batas Posisi Maks (${(maxPositionCapPct * 100).toInt()}%)"
+                        }
+                        CalcRow(capLabel, BeiPricing.formatIdr(effectivePositionBudget), valueColor = TextSecondary)
+                    }
                     CalcRow(
                         "Rekomendasi Lot",
                         "${plan.recommendedLots} lot (${plan.recommendedLots * 100} lbr)",
@@ -339,7 +422,7 @@ fun BeiLotCalculatorSheet(
                     CalcRow("Dana + Fee Beli (0,15%)", BeiPricing.formatIdr(plan.totalCashRequiredIdr))
                     CalcRow("Estimasi Rugi Maks (Net)", "-${BeiPricing.formatIdr(plan.maxLossNetIdr)}", valueColor = CoralBearish)
                     CalcRow("Estimasi Untung TP1 (Net)", BeiPricing.formatIdr(plan.targetProfitNetIdr), valueColor = EmeraldBullish)
-                    CalcRow("Risk : Reward Net", String.format("1 : %.2f", plan.riskRewardRatio))
+                    CalcRow("Risk : Reward Net", String.format(Locale.US, "1 : %.2f", plan.riskRewardRatio))
                 }
             }
 

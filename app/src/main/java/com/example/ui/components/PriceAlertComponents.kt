@@ -828,8 +828,9 @@ private fun PriceAlertRowCard(
                 }
             }
 
-            if (isTriggered && alert.triggeredAt != null) {
-                val timeStr = formatAlertTimeWib(alert.triggeredAt)
+            val triggeredAt = alert.triggeredAt
+            if (!alert.isActive && triggeredAt != null) {
+                val timeStr = formatAlertTimeWib(triggeredAt)
                 val hitPriceStr = BeiPricing.formatPriceIdr(alert.triggeredPrice ?: alert.targetPrice)
                 Surface(
                     color = EmeraldBullish.copy(alpha = 0.12f),
@@ -901,7 +902,7 @@ private fun PriceAlertRowCard(
 }
 
 private fun formatAlertTimeWib(millis: Long): String {
-    val sdf = SimpleDateFormat("dd MMM HH:mm 'WIB'", Locale("id", "ID"))
+    val sdf = SimpleDateFormat("dd MMM HH:mm 'WIB'", Locale.forLanguageTag("id-ID"))
     sdf.timeZone = TimeZone.getTimeZone("Asia/Jakarta")
     return sdf.format(Date(millis))
 }

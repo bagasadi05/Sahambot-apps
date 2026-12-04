@@ -68,6 +68,8 @@ object DynamicServerClient {
 
     private var cachedKey: Pair<String, String>? = null
     private var cachedApi: SahamBotApi? = null
+    private var cachedDirectKey: Pair<String, String>? = null
+    private var cachedDirectApi: SahamBotApi? = null
 
     fun configureFailover(backupBaseUrl: String, backupApiKey: String = "") {
         failoverBaseUrl = normalizeBaseUrl(backupBaseUrl)
@@ -76,7 +78,8 @@ object DynamicServerClient {
 
     internal fun buildFailoverInterceptor(
         backupUrlProvider: () -> String?,
-        backupKeyProvider: () -> String
+        backupKeyProvider: () -> String,
+        primaryBaseUrlProvider: () -> String? = { null }
     ): Interceptor = Interceptor { chain ->
         val originalRequest = chain.request()
         val isIdempotentMethod = originalRequest.method.equals("GET", ignoreCase = true) ||
@@ -92,7 +95,19 @@ object DynamicServerClient {
         fun buildBackupRequest(): okhttp3.Request {
             val target = backupHttpUrl!!
             val targetPrefix = target.encodedPath.trimEnd('/')
-            val origPath = originalRequest.url.encodedPath
+            val primaryPrefix = primaryBaseUrlProvider()
+                ?.let { normalizeBaseUrl(it) }
+                ?.toHttpUrlOrNull()
+                ?.encodedPath
+                ?.trimEnd('/')
+                .orEmpty()
+            val rawOrigPath = originalRequest.url.encodedPath
+            val origPath = when {
+                primaryPrefix.isNotEmpty() && rawOrigPath == primaryPrefix -> "/"
+                primaryPrefix.isNotEmpty() && rawOrigPath.startsWith("$primaryPrefix/") ->
+                    rawOrigPath.removePrefix(primaryPrefix)
+                else -> rawOrigPath
+            }
             val combinedPath = when {
                 targetPrefix.isEmpty() -> origPath
                 origPath == targetPrefix || origPath.startsWith("$targetPrefix/") -> origPath
@@ -111,8 +126,6 @@ object DynamicServerClient {
             val bKey = backupKeyProvider().trim()
             if (bKey.isNotEmpty()) {
                 reqBuilder.header("X-API-Key", bKey)
-            } else {
-                reqBuilder.removeHeader("X-API-Key")
             }
             return reqBuilder.build()
         }
@@ -148,17 +161,11 @@ object DynamicServerClient {
         return parsed.toString()
     }
 
-    @Synchronized
-    fun getApi(baseUrl: String, apiKey: String): SahamBotApi {
-        val normalized = normalizeBaseUrl(baseUrl)
-            ?: throw ApiDiagnosticException("URL server tidak valid. Contoh: https://api.domain.com atau http://100.x.x.x:8000")
-        val cleanKey = apiKey.trim()
-        val key = normalized to cleanKey
-        val existing = cachedApi
-        if (cachedKey == key && existing != null) {
-            return existing
-        }
-
+    private fun buildApiInternal(
+        normalized: String,
+        cleanKey: String,
+        enableFailover: Boolean
+    ): SahamBotApi {
         val authInterceptor = Interceptor { chain ->
             val requestBuilder = chain.request().newBuilder()
                 .header("Accept", "application/json")
@@ -180,14 +187,17 @@ object DynamicServerClient {
             }
         }
 
-        val failoverInterceptor = buildFailoverInterceptor(
-            backupUrlProvider = { failoverBaseUrl },
-            backupKeyProvider = { failoverApiKey }
-        )
-
-        val okHttp = baseOkHttpClient.newBuilder()
+        val okHttpBuilder = baseOkHttpClient.newBuilder()
             .addInterceptor(authInterceptor)
-            .addInterceptor(failoverInterceptor)
+        if (enableFailover) {
+            val failoverInterceptor = buildFailoverInterceptor(
+                backupUrlProvider = { failoverBaseUrl },
+                backupKeyProvider = { failoverApiKey },
+                primaryBaseUrlProvider = { normalized }
+            )
+            okHttpBuilder.addInterceptor(failoverInterceptor)
+        }
+        val okHttp = okHttpBuilder
             .addInterceptor(coldStartRetryInterceptor)
             .addInterceptor(logging)
             .build()
@@ -198,9 +208,44 @@ object DynamicServerClient {
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
 
-        val created = retrofit.create(SahamBotApi::class.java)
+        return retrofit.create(SahamBotApi::class.java)
+    }
+
+    @Synchronized
+    fun getApi(baseUrl: String, apiKey: String): SahamBotApi {
+        val normalized = normalizeBaseUrl(baseUrl)
+            ?: throw ApiDiagnosticException("URL server tidak valid. Contoh: https://api.domain.com atau http://100.x.x.x:8000")
+        val cleanKey = apiKey.trim()
+        val key = normalized to cleanKey
+        val existing = cachedApi
+        if (cachedKey == key && existing != null) {
+            return existing
+        }
+
+        val created = buildApiInternal(normalized, cleanKey, enableFailover = true)
         cachedKey = key
         cachedApi = created
+        return created
+    }
+
+    /**
+     * Direct non-failover API client for health checks so a broken primary URL never
+     * falsely reports Connected by silently failing over to a backup server.
+     */
+    @Synchronized
+    fun getApiDirect(baseUrl: String, apiKey: String): SahamBotApi {
+        val normalized = normalizeBaseUrl(baseUrl)
+            ?: throw ApiDiagnosticException("URL server tidak valid. Contoh: https://api.domain.com atau http://100.x.x.x:8000")
+        val cleanKey = apiKey.trim()
+        val key = normalized to cleanKey
+        val existing = cachedDirectApi
+        if (cachedDirectKey == key && existing != null) {
+            return existing
+        }
+
+        val created = buildApiInternal(normalized, cleanKey, enableFailover = false)
+        cachedDirectKey = key
+        cachedDirectApi = created
         return created
     }
 

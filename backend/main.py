@@ -7,7 +7,7 @@ FCM device registration, and scheduled cron push notifications.
 
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
 import hmac
 import logging
 import os
@@ -58,6 +58,8 @@ _HISTORY_LIST_KW = {"max_length": 50} if _PYDANTIC_V2 else {"max_items": 50}
 
 _TICKER_RE = re.compile(r"^[A-Za-z0-9^.\-]{2,12}$")
 _VALID_PERIODS = {"1mo", "3mo", "6mo", "1y", "2y", "5y"}
+_VALID_ADMIN_PERIODS = {"1mo", "3mo", "6mo", "1y", "2y", "3y", "5y", "10y", "max"}
+_MAX_ADMIN_TICKERS = 200
 _VALID_INTERVALS = {"1d", "1wk", "1mo", "60m", "15m"}
 
 
@@ -697,46 +699,126 @@ def _is_trusted_proxy(host: Optional[str]) -> bool:
     return False
 
 
+_URL_QUERY_RE = re.compile(r"(https?://[^\s'\"\)\]]+?)\?[^\s'\"\)\]]+")
+_SECRET_KV_RE = re.compile(
+    r"(?i)(\b(?:api_token|api_key|apikey|access_token|refresh_token|token|secret|password|x-goog-api-key|x-api-key)\s*[:=]\s*)([^\s&;,\"'\)\]]+)"
+)
+_GOOGLE_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z\-_]{10,}\b")
+
+
+def _safe_int_env(
+    name: str,
+    default: int,
+    *,
+    minimum: Optional[int] = None,
+    maximum: Optional[int] = None,
+) -> int:
+    """Safely parse an integer environment variable with optional min/max clamping."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        val = default
+    else:
+        try:
+            val = int(raw.strip())
+        except ValueError:
+            logger.warning("Invalid integer env %s=%r; using default %d", name, raw, default)
+            val = default
+    if minimum is not None:
+        val = max(minimum, val)
+    if maximum is not None:
+        val = min(maximum, val)
+    return val
+
+
+def _sanitize_error_detail(exc: BaseException | str, max_len: int = 160) -> str:
+    """Strip URL query strings, tokens/secrets, and stack traces from error strings."""
+    raw = str(exc or "").strip()
+    if not raw:
+        return "upstream error"
+    first_line = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")
+    if first_line.lower().startswith("traceback (most recent call last)"):
+        return "internal upstream error"
+    text = redact_token(first_line)
+    text = _URL_QUERY_RE.sub(r"\1", text)
+    text = _SECRET_KV_RE.sub(r"\1[REDACTED]", text)
+    text = _GOOGLE_KEY_RE.sub("[REDACTED]", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > max_len:
+        text = text[: max_len - 3].rstrip() + "..."
+    return text or "upstream error"
+
+
+def _validate_admin_tickers(raw_tickers: List[str], max_count: int = _MAX_ADMIN_TICKERS) -> List[str]:
+    """Validate and deduplicate admin request tickers, enforcing a hard cap."""
+    if len(raw_tickers) > max_count:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Maksimal {max_count} ticker per permintaan (diterima {len(raw_tickers)})",
+        )
+    validated: List[str] = []
+    seen: set[str] = set()
+    for raw in raw_tickers:
+        norm = _validate_ticker(raw)
+        if norm not in seen:
+            seen.add(norm)
+            validated.append(norm)
+    return validated
+
+
 def _extract_client_ip(request: Request) -> str:
-    """Extract client IP, trusting X-Forwarded-For ONLY when request.client.host is a trusted proxy."""
+    """Extract client IP, walking X-Forwarded-For from RIGHT to LEFT when peer is a trusted proxy.
+
+    Returns the rightmost IP that is NOT in trusted proxies (falling back to leftmost only if all
+    entries in X-Forwarded-For are trusted proxies), preventing leftmost header spoofing.
+    """
     peer_host = (request.client.host if request.client else None) or "unknown"
     if _is_trusted_proxy(peer_host):
         xff = request.headers.get("x-forwarded-for") or request.headers.get("X-Forwarded-For")
         if xff:
-            first_ip = xff.split(",")[0].strip()
-            if first_ip:
-                return first_ip
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                for ip in reversed(parts):
+                    if not _is_trusted_proxy(ip):
+                        return ip
+                return parts[0]
     return peer_host
 
 
 class _SlidingWindowRateLimiter:
-    """Thread-safe sliding-window rate limiter keyed by client identifier with stale bucket eviction."""
+    """Thread-safe sliding-window rate limiter keyed by client identifier with bounded buckets."""
 
-    def __init__(self, window_seconds: float = 60.0, evict_interval_checks: int = 100) -> None:
+    def __init__(
+        self,
+        window_seconds: float = 60.0,
+        evict_interval_checks: int = 100,
+        max_buckets: int = 10_000,
+    ) -> None:
         self._window = float(window_seconds)
         self._evict_interval = max(1, int(evict_interval_checks))
+        self._max_buckets = max(1, int(max_buckets))
         self._lock = threading.Lock()
-        self._buckets: Dict[str, deque[float]] = {}
+        self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
         self._checks = 0
         self._last_evict = time.monotonic()
+
+    def _evict_stale_locked(self, cutoff: float, now: float) -> int:
+        stale_keys: list[str] = []
+        for k, bucket in self._buckets.items():
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if not bucket:
+                stale_keys.append(k)
+        for k in stale_keys:
+            del self._buckets[k]
+        self._last_evict = now
+        return len(stale_keys)
 
     def evict_stale(self, now: Optional[float] = None) -> int:
         """Remove stale empty buckets whose timestamps have all expired."""
         ts = time.monotonic() if now is None else float(now)
         cutoff = ts - self._window
-        removed = 0
         with self._lock:
-            stale_keys: list[str] = []
-            for k, bucket in self._buckets.items():
-                while bucket and bucket[0] <= cutoff:
-                    bucket.popleft()
-                if not bucket:
-                    stale_keys.append(k)
-            for k in stale_keys:
-                del self._buckets[k]
-                removed += 1
-            self._last_evict = ts
-        return removed
+            return self._evict_stale_locked(cutoff, ts)
 
     def check(self, key: str, limit: int) -> bool:
         if limit <= 0:
@@ -745,25 +827,110 @@ class _SlidingWindowRateLimiter:
         cutoff = now - self._window
         with self._lock:
             self._checks += 1
+            evicted = False
             if self._checks >= self._evict_interval or (now - self._last_evict) >= self._window:
                 self._checks = 0
-                stale_keys = []
-                for k, b in self._buckets.items():
-                    while b and b[0] <= cutoff:
-                        b.popleft()
-                    if not b:
-                        stale_keys.append(k)
-                for k in stale_keys:
-                    del self._buckets[k]
-                self._last_evict = now
+                self._evict_stale_locked(cutoff, now)
+                evicted = True
 
-            bucket = self._buckets.setdefault(key, deque())
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                if len(self._buckets) >= self._max_buckets:
+                    if not evicted:
+                        self._evict_stale_locked(cutoff, now)
+                    while len(self._buckets) >= self._max_buckets:
+                        self._buckets.popitem(last=False)
+                bucket = deque()
+                self._buckets[key] = bucket
+            else:
+                self._buckets.move_to_end(key)
+
             while bucket and bucket[0] <= cutoff:
                 bucket.popleft()
             if len(bucket) >= limit:
                 return False
             bucket.append(now)
             return True
+
+
+class _LiveScanSchedulerState:
+    """Deterministic scheduler state for daily paper-fill and live-scan loops."""
+
+    def __init__(self, max_daily_retries: int = 3, base_backoff_sec: float = 600.0) -> None:
+        self.max_daily_retries = max(1, int(max_daily_retries))
+        self.base_backoff_sec = max(1.0, float(base_backoff_sec))
+        self.last_done_day: Optional[str] = None
+        self.last_fill_day: Optional[str] = None
+        self.scan_fail_day: Optional[str] = None
+        self.scan_fail_count: int = 0
+        self.scan_next_retry_mono: float = 0.0
+
+    def step(
+        self,
+        now_w,
+        mono_now: float,
+        *,
+        run_paper_fills,
+        get_status_fn,
+        run_scan_fn,
+    ) -> None:
+        today_s = now_w.strftime("%Y-%m-%d")
+        if self.scan_fail_day != today_s:
+            self.scan_fail_day = today_s
+            self.scan_fail_count = 0
+            self.scan_next_retry_mono = 0.0
+
+        after_open = now_w.weekday() < 5 and (now_w.hour > 9 or (now_w.hour == 9 and now_w.minute >= 10))
+        if after_open and self.last_fill_day != today_s:
+            try:
+                fill_res = run_paper_fills()
+                waiting = int(fill_res.get("waiting", 0)) if isinstance(fill_res, dict) else 0
+                before_1130 = now_w.hour < 11 or (now_w.hour == 11 and now_w.minute < 30)
+                if not (waiting > 0 and before_1130):
+                    self.last_fill_day = today_s
+            except Exception as exc:
+                logger.error("Scheduled PAPER_FILL error: %s", _sanitize_error_detail(exc))
+
+        after_close = now_w.weekday() < 5 and (now_w.hour > 17 or (now_w.hour == 17 and now_w.minute >= 30))
+        if after_close and self.last_done_day != today_s:
+            if self.scan_fail_count >= self.max_daily_retries:
+                self.last_done_day = today_s
+                return
+            if mono_now < self.scan_next_retry_mono:
+                return
+            try:
+                st = get_status_fn()
+                if (st.get("lastRunAtWib") or "")[:10] != today_s or st.get("lastRunType") != "LIVE_SCAN":
+                    scan_res = run_scan_fn()
+                    if isinstance(scan_res, dict) and scan_res.get("status") == "OK":
+                        self.last_done_day = today_s
+                        self.scan_fail_count = 0
+                        self.scan_next_retry_mono = 0.0
+                    else:
+                        self._record_scan_failure(today_s, mono_now, f"non-OK status: {scan_res}")
+                else:
+                    self.last_done_day = today_s
+            except Exception as exc:
+                self._record_scan_failure(today_s, mono_now, _sanitize_error_detail(exc))
+
+    def _record_scan_failure(self, today_s: str, mono_now: float, reason: str) -> None:
+        self.scan_fail_count += 1
+        backoff = self.base_backoff_sec * (2 ** (self.scan_fail_count - 1))
+        self.scan_next_retry_mono = mono_now + backoff
+        logger.error(
+            "Scheduled LIVE_SCAN error (attempt %d/%d for %s): %s",
+            self.scan_fail_count,
+            self.max_daily_retries,
+            today_s,
+            reason,
+        )
+        if self.scan_fail_count >= self.max_daily_retries:
+            logger.error(
+                "Scheduled LIVE_SCAN reached max daily retries (%d) for %s; pausing until next day",
+                self.max_daily_retries,
+                today_s,
+            )
+            self.last_done_day = today_s
 
 
 class AlphaRefreshRequest(BaseModel):
@@ -811,6 +978,8 @@ def create_app(
     app.state.gemini_client = ai_client
     app.state.stockbit_provider = sb_provider
     prewarm_enabled = os.getenv("PREWARM_ENABLED", "false").strip().lower() == "true"
+    prewarm_lock = threading.Lock()
+    app.state.prewarm_lock = prewarm_lock
     app.state.prewarm_state = {
         "enabled": prewarm_enabled,
         "lastRunWib": None,
@@ -819,12 +988,11 @@ def create_app(
         "lastError": None,
     }
     if prewarm_enabled and service is None:
-        import threading as _threading
         from datetime import datetime as _dt, timedelta as _td, timezone as _tz
         _WIB_TZ = _tz(_td(hours=7))
 
         def _prewarm_loop() -> None:
-            interval = max(120, int(os.getenv("PREWARM_INTERVAL_SECONDS", "600")))
+            interval = _safe_int_env("PREWARM_INTERVAL_SECONDS", 600, minimum=120)
             first_run = True
             while True:
                 try:
@@ -837,65 +1005,54 @@ def create_app(
                         t0 = time.monotonic()
                         market_service.get_regime()
                         scr = market_service.get_screener(syariah_only=True, signal="ALL", query="", bypass_cache=True)
-                        app.state.prewarm_state.update({
-                            "lastRunWib": now_wib_iso(),
-                            "lastCount": len(scr.get("items") or []),
-                            "lastDurationSec": round(time.monotonic() - t0, 2),
-                            "lastError": None,
-                        })
+                        with prewarm_lock:
+                            app.state.prewarm_state.update({
+                                "lastRunWib": now_wib_iso(),
+                                "lastCount": len(scr.get("items") or []),
+                                "lastDurationSec": round(time.monotonic() - t0, 2),
+                                "lastError": None,
+                            })
                         first_run = False
                 except Exception as exc:
-                    app.state.prewarm_state["lastError"] = str(exc)[:200]
+                    with prewarm_lock:
+                        app.state.prewarm_state["lastError"] = _sanitize_error_detail(exc)
                 time.sleep(interval)
 
-        _threading.Thread(target=_prewarm_loop, name="sahambot-prewarm", daemon=True).start()
+        threading.Thread(target=_prewarm_loop, name="sahambot-prewarm", daemon=True).start()
 
     live_scan_enabled = os.getenv("LIVE_SCAN_ENABLED", "false").strip().lower() == "true"
     if live_scan_enabled and service is None:
-        import threading as _threading_live
         from datetime import datetime as _dt_live, timedelta as _td_live, timezone as _tz_live
         _WIB_LIVE = _tz_live(_td_live(hours=7))
 
         def _live_scan_loop() -> None:
             from alpha.daily_live_scan import get_live_scan_status, run_daily_live_scan
             from alpha.paper_fill_job import process_pending_paper_fills
-            last_done_day: Optional[str] = None
-            last_fill_day: Optional[str] = None
+
+            scheduler = _LiveScanSchedulerState(max_daily_retries=3, base_backoff_sec=600.0)
+
+            def _do_scan():
+                scan_lim = _safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1)
+                tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:scan_lim]
+                return run_daily_live_scan(
+                    tickers_live,
+                    market_service,
+                    engine_version="v1",
+                    refresh_first=True,
+                    stockbit_provider=sb_provider,
+                )
+
             while True:
-                now_w = _dt_live.now(_WIB_LIVE)
-                today_s = now_w.strftime("%Y-%m-%d")
-                after_open = now_w.weekday() < 5 and (now_w.hour > 9 or (now_w.hour == 9 and now_w.minute >= 10))
-                if after_open and last_fill_day != today_s:
-                    try:
-                        process_pending_paper_fills()
-                        last_fill_day = today_s
-                    except Exception as exc:
-                        logger.error("Scheduled PAPER_FILL error: %s", exc)
-                after_close = now_w.weekday() < 5 and (now_w.hour > 17 or (now_w.hour == 17 and now_w.minute >= 30))
-                if after_close and last_done_day != today_s:
-                    try:
-                        st = get_live_scan_status()
-                        if (st.get("lastRunAtWib") or "")[:10] != today_s or st.get("lastRunType") != "LIVE_SCAN":
-                            scan_lim = max(1, int(os.getenv("LIVE_SCAN_LIMIT", "120")))
-                            tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:scan_lim]
-                            scan_res = run_daily_live_scan(
-                                tickers_live,
-                                market_service,
-                                engine_version="v1",
-                                refresh_first=True,
-                                stockbit_provider=sb_provider,
-                            )
-                            if isinstance(scan_res, dict) and scan_res.get("status") == "OK":
-                                last_done_day = today_s
-                            else:
-                                logger.error("Scheduled LIVE_SCAN returned non-OK status: %s", scan_res)
-                        else:
-                            last_done_day = today_s
-                    except Exception as exc:
-                        logger.error("Scheduled LIVE_SCAN error: %s", exc)
+                scheduler.step(
+                    _dt_live.now(_WIB_LIVE),
+                    time.monotonic(),
+                    run_paper_fills=process_pending_paper_fills,
+                    get_status_fn=get_live_scan_status,
+                    run_scan_fn=_do_scan,
+                )
                 time.sleep(300)
 
-        _threading_live.Thread(target=_live_scan_loop, name="sahambot-live-scan", daemon=True).start()
+        threading.Thread(target=_live_scan_loop, name="sahambot-live-scan", daemon=True).start()
 
     def get_service() -> IDXMarketDataService:
         return app.state.market_service
@@ -919,6 +1076,29 @@ def create_app(
     app.state.stockbit_rate_limiter = stockbit_rate_limiter
     app.state.screener_rate_limiter = screener_rate_limiter
 
+    admin_job_locks: Dict[str, threading.Lock] = {
+        "refresh-data": threading.Lock(),
+        "backfill": threading.Lock(),
+        "backfill-outcomes": threading.Lock(),
+        "live-scan": threading.Lock(),
+    }
+    app.state.admin_job_locks = admin_job_locks
+
+    def _acquire_admin_job(job_name: str) -> threading.Lock:
+        lock = admin_job_locks[job_name]
+        if not lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Job admin '{job_name}' sedang berjalan. Coba lagi setelah selesai.",
+            )
+        return lock
+
+    def _run_locked_admin_job(lock: threading.Lock, fn, *args, **kwargs) -> None:
+        try:
+            fn(*args, **kwargs)
+        finally:
+            lock.release()
+
     def verify_api_key(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")) -> None:
         expected = (
             api_key.strip()
@@ -939,11 +1119,24 @@ def create_app(
                 detail="Invalid or missing X-API-Key",
             )
 
+    def verify_admin_key(
+        x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+        x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+    ) -> None:
+        """Require SAHAMBOT_ADMIN_API_KEY when configured; fall back to verify_api_key otherwise."""
+        admin_expected = os.getenv("SAHAMBOT_ADMIN_API_KEY", "").strip()
+        if admin_expected:
+            provided = (x_admin_key or x_api_key or "").strip()
+            if not provided or not hmac.compare_digest(provided, admin_expected):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid or missing admin API key",
+                )
+            return
+        verify_api_key(x_api_key=x_api_key)
+
     def enforce_api_rate_limit(request: Request) -> None:
-        try:
-            limit = int(os.getenv("API_RATE_LIMIT_PER_MIN", "120"))
-        except ValueError:
-            limit = 120
+        limit = _safe_int_env("API_RATE_LIMIT_PER_MIN", 120)
         client_ip = _extract_client_ip(request)
         if not api_rate_limiter.check(client_ip, limit):
             raise HTTPException(
@@ -952,10 +1145,7 @@ def create_app(
             )
 
     def enforce_ai_rate_limit(request: Request) -> None:
-        try:
-            limit = int(os.getenv("AI_RATE_LIMIT_PER_MIN", "20"))
-        except ValueError:
-            limit = 20
+        limit = _safe_int_env("AI_RATE_LIMIT_PER_MIN", 20)
         client_ip = _extract_client_ip(request)
         if not ai_rate_limiter.check(client_ip, limit):
             raise HTTPException(
@@ -964,10 +1154,7 @@ def create_app(
             )
 
     def enforce_stockbit_rate_limit(request: Request) -> None:
-        try:
-            limit = int(os.getenv("STOCKBIT_RATE_LIMIT_PER_MIN", "30"))
-        except ValueError:
-            limit = 30
+        limit = _safe_int_env("STOCKBIT_RATE_LIMIT_PER_MIN", 30)
         client_ip = _extract_client_ip(request)
         if not stockbit_rate_limiter.check(client_ip, limit):
             raise HTTPException(
@@ -976,10 +1163,7 @@ def create_app(
             )
 
     def enforce_screener_rate_limit(request: Request) -> None:
-        try:
-            limit = int(os.getenv("SCREENER_RATE_LIMIT_PER_MIN", "20"))
-        except ValueError:
-            limit = 20
+        limit = _safe_int_env("SCREENER_RATE_LIMIT_PER_MIN", 20)
         client_ip = _extract_client_ip(request)
         if not screener_rate_limiter.check(client_ip, limit):
             raise HTTPException(
@@ -993,6 +1177,10 @@ def create_app(
         gemini: GeminiRestClient = Depends(get_gemini),
     ) -> dict:
         """Friendly root endpoint for Render, UptimeRobot, and browser GET/HEAD checks."""
+        with prewarm_lock:
+            prewarm_snapshot = dict(getattr(app.state, "prewarm_state", {}))
+        if prewarm_snapshot.get("lastError"):
+            prewarm_snapshot["lastError"] = _sanitize_error_detail(str(prewarm_snapshot["lastError"]))
         return {
             "status": "ok",
             "service": SERVICE_NAME,
@@ -1005,7 +1193,7 @@ def create_app(
             "registeredDevices": fcm.token_store.count(),
             "geminiConfigured": gemini.is_configured(),
             "geminiModel": gemini.model,
-            "prewarm": dict(getattr(app.state, "prewarm_state", {})),
+            "prewarm": prewarm_snapshot,
         }
 
     @app.api_route("/health", methods=["GET", "HEAD"], response_model=HealthResponse, tags=["Health"])
@@ -1047,7 +1235,10 @@ def create_app(
             return RegimeResponse(**svc.get_regime())
         except Exception as exc:
             logger.exception("Failed to compute market regime")
-            raise HTTPException(status_code=502, detail=f"Gagal mengambil data regime IHSG: {exc}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal mengambil data regime IHSG: {_sanitize_error_detail(exc)}",
+            )
 
     @app.get(
         "/api/screener",
@@ -1065,7 +1256,10 @@ def create_app(
             return ScreenerResponse(**svc.get_screener(syariah_only=syariah_only, signal=signal, query=q))
         except Exception as exc:
             logger.exception("Screener failed")
-            raise HTTPException(status_code=502, detail=f"Gagal memproses screener: {exc}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal memproses screener: {_sanitize_error_detail(exc)}",
+            )
 
     @app.get(
         "/api/briefing",
@@ -1081,7 +1275,10 @@ def create_app(
             return svc.get_daily_briefing(syariah_only=syariah_only, top_n=top_n)
         except Exception as exc:
             logger.exception("Daily briefing failed")
-            raise HTTPException(status_code=502, detail=f"Gagal menyusun briefing harian: {exc}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal menyusun briefing harian: {_sanitize_error_detail(exc)}",
+            )
 
     @app.get(
         "/api/stocks/{ticker}/detail",
@@ -1104,7 +1301,10 @@ def create_app(
             return StockDetailResponse(**svc.get_stock_detail(norm, period=period, interval=interval))
         except Exception as exc:
             logger.exception("Failed stock detail for %s", norm)
-            raise HTTPException(status_code=502, detail=f"Gagal mengambil detail saham {norm}: {exc}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal mengambil detail saham {norm}: {_sanitize_error_detail(exc)}",
+            )
 
     @app.get(
         "/api/tracker/report",
@@ -1163,7 +1363,10 @@ def create_app(
             return CorporateActionsResponse(**svc.get_corporate_actions(norm))
         except Exception as exc:
             logger.exception("Failed corporate actions for %s", norm)
-            raise HTTPException(status_code=502, detail=f"Gagal mengambil aksi korporasi {norm}: {exc}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal mengambil aksi korporasi {norm}: {_sanitize_error_detail(exc)}",
+            )
 
     @app.get(
         "/api/v1/fundamentals/multi-year/{ticker}",
@@ -1180,7 +1383,10 @@ def create_app(
             return MultiYearFundamentalsResponse(**svc.get_multi_year_fundamentals(norm))
         except Exception as exc:
             logger.exception("Failed multi-year fundamentals for %s", norm)
-            raise HTTPException(status_code=502, detail=f"Gagal mengambil fundamental multi-tahun {norm}: {exc}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal mengambil fundamental multi-tahun {norm}: {_sanitize_error_detail(exc)}",
+            )
 
     @app.post(
         "/api/devices/register",
@@ -1227,7 +1433,7 @@ def create_app(
     @app.post(
         "/api/cron/morning-brief",
         response_model=CronPushResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
         tags=["Cron Push"],
     )
     def cron_morning_brief(
@@ -1238,7 +1444,10 @@ def create_app(
             title, body, regime_status = _compose_morning_brief(svc)
         except Exception as exc:
             logger.exception("Failed composing morning brief")
-            raise HTTPException(status_code=502, detail=f"Gagal menyusun morning brief: {exc}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal menyusun morning brief: {_sanitize_error_detail(exc)}",
+            )
 
         as_of = now_wib_iso()
         res = fcm.send_to_all(
@@ -1263,7 +1472,7 @@ def create_app(
     @app.post(
         "/api/cron/closing-brief",
         response_model=CronPushResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
         tags=["Cron Push"],
     )
     def cron_closing_brief(
@@ -1274,7 +1483,10 @@ def create_app(
             title, body, regime_status = _compose_closing_brief(svc)
         except Exception as exc:
             logger.exception("Failed composing closing brief")
-            raise HTTPException(status_code=502, detail=f"Gagal menyusun closing brief: {exc}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal menyusun closing brief: {_sanitize_error_detail(exc)}",
+            )
 
         as_of = now_wib_iso()
         res = fcm.send_to_all(
@@ -1299,7 +1511,7 @@ def create_app(
     @app.post(
         "/api/cron/test-push",
         response_model=CronPushResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
         tags=["Cron Push"],
     )
     def cron_test_push(
@@ -1360,16 +1572,16 @@ def create_app(
                 detail=str(exc),
             )
         except GeminiApiError as exc:
-            logger.warning("Gemini generate failed: %s", exc)
+            logger.warning("Gemini generate failed: %s", _sanitize_error_detail(exc))
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gagal memanggil Gemini API: {exc}",
+                detail=f"Gagal memanggil Gemini API: {_sanitize_error_detail(exc)}",
             )
         except Exception as exc:
             logger.exception("Unexpected error during Gemini generate")
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gagal memanggil Gemini API: {exc}",
+                detail=f"Gagal memanggil Gemini API: {_sanitize_error_detail(exc)}",
             )
         return AiGenerateResponse(
             status="ok",
@@ -1412,16 +1624,16 @@ def create_app(
                 detail=str(exc),
             )
         except GeminiApiError as exc:
-            logger.warning("Gemini chat failed: %s", exc)
+            logger.warning("Gemini chat failed: %s", _sanitize_error_detail(exc))
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gagal memanggil Gemini API: {exc}",
+                detail=f"Gagal memanggil Gemini API: {_sanitize_error_detail(exc)}",
             )
         except Exception as exc:
             logger.exception("Unexpected error during Gemini chat")
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gagal memanggil Gemini API: {exc}",
+                detail=f"Gagal memanggil Gemini API: {_sanitize_error_detail(exc)}",
             )
         return AiChatResponse(
             status="ok",
@@ -1474,6 +1686,11 @@ def create_app(
         response.headers["Cache-Control"] = "no-store"
         server_mode = is_server_session_mode()
         dev_id = normalize_device_id(x_device_id)
+        if server_mode and not dev_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Header X-Device-Id wajib diisi saat STOCKBIT_SERVER_SESSION_MODE=true",
+            )
         explicit_refresh = (
             x_stockbit_refresh_token
             or (body.refreshToken if body is not None else None)
@@ -1507,15 +1724,14 @@ def create_app(
                 message=f"Gagal memperbarui sesi Stockbit ({err or 'REFRESH_FAILED'}).",
             )
         if server_mode:
-            if dev_id:
-                sb.set_device_session(
-                    dev_id,
-                    access_token=refreshed["accessToken"],
-                    refresh_token=refreshed.get("refreshToken") or raw_refresh,
-                    expires_at=refreshed.get("expiresAt"),
-                )
+            sb.set_device_session(
+                dev_id,
+                access_token=refreshed["accessToken"],
+                refresh_token=refreshed.get("refreshToken") or raw_refresh,
+                expires_at=refreshed.get("expiresAt"),
+            )
             st = sb.get_status(
-                header_token=None if dev_id else refreshed["accessToken"],
+                header_token=None,
                 device_id=dev_id,
                 allow_refresh=False,
             )
@@ -1590,8 +1806,21 @@ def create_app(
         x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
         sb: StockbitProvider = Depends(get_stockbit),
     ) -> StockbitStatusResponse:
-        if is_server_session_mode() and normalize_device_id(x_device_id):
-            return StockbitStatusResponse(**sb.clear_device_session(x_device_id or ""))
+        if is_server_session_mode():
+            dev_id = normalize_device_id(x_device_id)
+            if not dev_id:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Header X-Device-Id wajib diisi saat STOCKBIT_SERVER_SESSION_MODE=true",
+                )
+            return StockbitStatusResponse(**sb.clear_device_session(dev_id))
+        if os.getenv("ALLOW_SHARED_STOCKBIT_TOKEN", "").strip().lower() != "true":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Penghapusan token Stockbit global dinonaktifkan (ALLOW_SHARED_STOCKBIT_TOKEN != 'true')."
+                ),
+            )
         return StockbitStatusResponse(**sb.clear_runtime_token())
 
     @app.get(

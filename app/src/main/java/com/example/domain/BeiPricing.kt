@@ -87,7 +87,8 @@ object BeiPricing {
 
     fun calculateBepPrice(entryPrice: Double): Double {
         if (!entryPrice.isFinite() || entryPrice <= 0.0) return 0.0
-        return roundToBeiFraction(entryPrice * (1.0 + BEP_BUFFER_RATE), BeiRoundingMode.CEIL)
+        val exactBep = entryPrice * (1.0 + BUY_FEE_RATE) / (1.0 - SELL_FEE_RATE)
+        return roundToBeiFraction(exactBep, BeiRoundingMode.CEIL)
     }
 
     fun isFcaBoard(board: String?): Boolean {
@@ -144,12 +145,37 @@ object BeiPricing {
         rawTp1: Double,
         isFca: Boolean = false
     ): LotPlanResult {
+        if (!capitalIdr.isFinite() || !maxRiskPct.isFinite() ||
+            !rawEntry.isFinite() || !rawStopLoss.isFinite() || !rawTp1.isFinite()
+        ) {
+            return LotPlanResult(
+                roundedEntry = 0.0,
+                roundedStopLoss = 0.0,
+                roundedTp1 = 0.0,
+                bepPrice = 0.0,
+                recommendedLots = 0,
+                affordableLots = 0,
+                riskBasedLots = 0,
+                tranche1Lots = 0,
+                tranche2Lots = 0,
+                strategy = ScalingStrategy.INSUFFICIENT_CAPITAL,
+                grossCapitalUsedIdr = 0.0,
+                buyFeeIdr = 0.0,
+                totalCashRequiredIdr = 0.0,
+                maxLossNetIdr = 0.0,
+                targetProfitNetIdr = 0.0,
+                riskRewardRatio = 0.0,
+                arbGapRisk = false,
+                validationError = "Input kalkulator lot harus berupa angka valid"
+            )
+        }
+
         val entry = roundToBeiFraction(rawEntry, BeiRoundingMode.NEAREST)
         val stopLoss = roundToBeiFraction(rawStopLoss, BeiRoundingMode.FLOOR)
         val tp1 = roundToBeiFraction(rawTp1, BeiRoundingMode.CEIL)
         val bep = calculateBepPrice(entry)
 
-        if (capitalIdr <= 0.0 || maxRiskPct <= 0.0 || entry <= 0.0) {
+        if (capitalIdr <= 0.0 || maxRiskPct <= 0.0 || entry <= 0.0 || rawStopLoss <= 0.0 || stopLoss <= 0.0) {
             return LotPlanResult(
                 roundedEntry = entry,
                 roundedStopLoss = stopLoss,
@@ -168,7 +194,7 @@ object BeiPricing {
                 targetProfitNetIdr = 0.0,
                 riskRewardRatio = 0.0,
                 arbGapRisk = false,
-                validationError = "Modal, risiko, dan harga entry harus lebih dari 0"
+                validationError = "Modal, risiko, harga entry, dan Stop Loss harus lebih dari 0"
             )
         }
 
@@ -237,6 +263,13 @@ object BeiPricing {
             targetProfitNet / maxLossNet
         } else 0.0
 
+        val validationMessage = when {
+            affordableLots == 0 -> "Modal tidak cukup untuk minimal 1 lot"
+            riskBasedLots == 0 ->
+                "Risiko 1 lot (${formatIdr(maxLossNet)}) melebihi batas risiko ${formatPercent(maxRiskPct, signed = false)} modal (${formatIdr(maxRiskIdr)})"
+            else -> null
+        }
+
         return LotPlanResult(
             roundedEntry = entry,
             roundedStopLoss = stopLoss,
@@ -255,7 +288,7 @@ object BeiPricing {
             targetProfitNetIdr = targetProfitNet,
             riskRewardRatio = rr,
             arbGapRisk = isArbGapRisk(entry, stopLoss, isFca),
-            validationError = if (affordableLots == 0) "Modal tidak cukup untuk minimal 1 lot" else null
+            validationError = validationMessage
         )
     }
 

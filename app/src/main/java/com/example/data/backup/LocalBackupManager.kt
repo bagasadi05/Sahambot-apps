@@ -38,11 +38,13 @@ data class BackupAppSettings(
     val experienceMode: String = ExperienceMode.PEMULA.name,
     val baseUrl: String = "",
     val apiKey: String = "",
+    val backupBaseUrl: String = "",
     val defaultCapitalIdr: Double = 2_500_000.0,
+    val freeBalanceIdr: Double = 0.0,
     val defaultRiskPct: Double = 1.0,
     val syariahOnlyDefault: Boolean = true,
     val tradingProfile: String = TradingProfile.SWING.name,
-    val themeMode: String = AppThemeMode.LIGHT.name,
+    val themeMode: String = AppThemeMode.DARK.name,
     val hasCompletedOnboarding: Boolean = false,
     val hidePortfolioBalance: Boolean = false,
     val appLockEnabled: Boolean = false,
@@ -61,7 +63,9 @@ data class BackupAppSettings(
             experienceMode = settings.experienceMode.name,
             baseUrl = settings.baseUrl,
             apiKey = "",
+            backupBaseUrl = settings.backupBaseUrl,
             defaultCapitalIdr = settings.defaultCapitalIdr,
+            freeBalanceIdr = settings.freeBalanceIdr,
             defaultRiskPct = settings.defaultRiskPct,
             syariahOnlyDefault = settings.syariahOnlyDefault,
             tradingProfile = settings.tradingProfile.name,
@@ -139,7 +143,15 @@ data class BackupRealizedTradeItem(
     val buyDateWib: String,
     val sellDateWib: String,
     val notes: String = "",
-    val closedAt: Long = System.currentTimeMillis()
+    val closedAt: Long = System.currentTimeMillis(),
+    val signalPrice: Double? = null,
+    val slippagePct: Double? = null,
+    val maePct: Double? = null,
+    val mfePct: Double? = null,
+    val rMultiple: Double? = null,
+    val alphaVsIhsgPct: Double? = null,
+    val initialStopLoss: Double? = null,
+    val thesisSummary: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -166,7 +178,9 @@ data class BackupPriceAlertItem(
     val triggeredAt: Long? = null,
     val triggeredPrice: Double? = null,
     val notes: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val alertType: String = "PRICE_TARGET",
+    val lastKnownState: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -248,7 +262,15 @@ object LocalBackupManager {
                     buyDateWib = it.buyDateWib,
                     sellDateWib = it.sellDateWib,
                     notes = it.notes,
-                    closedAt = it.closedAt
+                    closedAt = it.closedAt,
+                    signalPrice = it.signalPrice,
+                    slippagePct = it.slippagePct,
+                    maePct = it.maePct,
+                    mfePct = it.mfePct,
+                    rMultiple = it.rMultiple,
+                    alphaVsIhsgPct = it.alphaVsIhsgPct,
+                    initialStopLoss = it.initialStopLoss,
+                    thesisSummary = it.thesisSummary
                 )
             },
             dividends = dividends.map {
@@ -275,7 +297,9 @@ object LocalBackupManager {
                     triggeredAt = it.triggeredAt,
                     triggeredPrice = it.triggeredPrice,
                     notes = it.notes,
-                    createdAt = it.createdAt
+                    createdAt = it.createdAt,
+                    alertType = it.alertType,
+                    lastKnownState = it.lastKnownState
                 )
             },
             syariahOverrides = syariahOverrides.map {
@@ -367,7 +391,7 @@ object LocalBackupManager {
     suspend fun writeTextToUri(context: Context, uri: Uri, content: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                context.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
                     OutputStreamWriter(stream, Charsets.UTF_8).use { writer ->
                         writer.write(content)
                         writer.flush()
@@ -385,9 +409,19 @@ object LocalBackupManager {
             }
         }
 
-    private fun csvCell(raw: String): String {
-        val clean = raw.replace("\"", "\"\"")
-        return if (clean.contains(",") || clean.contains("\"") || clean.contains("\n")) "\"$clean\"" else clean
+    internal fun csvCell(raw: String): String {
+        val trimmedFirst = raw.trimStart().firstOrNull()
+        val needsNeutralize = raw.isNotEmpty() && (
+            raw[0] in charArrayOf('=', '+', '-', '@', '\t', '\r') ||
+                (trimmedFirst != null && trimmedFirst in charArrayOf('=', '+', '-', '@'))
+            )
+        val safe = if (needsNeutralize) "'$raw" else raw
+        val clean = safe.replace("\"", "\"\"")
+        return if (clean.contains(",") || clean.contains("\"") || clean.contains("\n") || clean.contains("\r")) {
+            "\"$clean\""
+        } else {
+            clean
+        }
     }
 
     private fun currentWibStamp(): String {

@@ -547,13 +547,16 @@ class TestStockbitFastApiEndpoints(unittest.TestCase):
             self.assertTrue(dp["valid"])
             self.assertTrue(dp["ephemeral"])
             self.assertEqual(dp["source"], "runtime")
+            # DELETE /api/stockbit/token clears RAM token while ALLOW_SHARED_STOCKBIT_TOKEN=true
+            r_del = self.client.delete("/api/stockbit/token", headers=self.auth_headers)
+            self.assertEqual(r_del.status_code, 200)
+            self.assertFalse(r_del.json()["configured"])
         finally:
             os.environ.pop("ALLOW_SHARED_STOCKBIT_TOKEN", None)
 
-        # DELETE /api/stockbit/token clears RAM token
-        r_del = self.client.delete("/api/stockbit/token", headers=self.auth_headers)
-        self.assertEqual(r_del.status_code, 200)
-        self.assertFalse(r_del.json()["configured"])
+        # DELETE /api/stockbit/token is also guarded by ALLOW_SHARED_STOCKBIT_TOKEN (default false -> 403)
+        r_del_forbidden = self.client.delete("/api/stockbit/token", headers=self.auth_headers)
+        self.assertEqual(r_del_forbidden.status_code, 403)
 
     def test_stockbit_enrichment_always_200_missing_expired_and_live(self) -> None:
         # Missing token -> HTTP 200, available=False
@@ -1308,6 +1311,70 @@ class TestStockbitV18SessionIsolation(unittest.TestCase):
             self.assertEqual(r_del.status_code, 200)
             self.assertFalse(r_del.json()["configured"])
             provider.close()
+
+    def test_parse_strict_number_three_decimal_ratio_not_thousands(self) -> None:
+        self.assertEqual(_parse_strict_number("1.250"), 1.25)
+        self.assertEqual(_parse_strict_number("12.345"), 12.345)
+        self.assertEqual(_parse_strict_number("0.750x"), 0.75)
+        # Explicit IDR/Rp prefix and multi-dot Indonesian thousands remain supported
+        self.assertEqual(_parse_strict_number("Rp 4.500"), 4500.0)
+        self.assertEqual(_parse_strict_number("1.250.000"), 1250000.0)
+        self.assertEqual(_parse_strict_number("1.500,25"), 1500.25)
+
+    def test_server_session_refresh_without_device_id_returns_422_without_burning_token(self) -> None:
+        import tempfile
+
+        refresh_calls = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal refresh_calls
+            if request.url.path == "/login/refresh":
+                refresh_calls += 1
+                return httpx.Response(
+                    200,
+                    json={"access_token": self.rotated_access, "refresh_token": self.rotated_refresh},
+                )
+            return httpx.Response(404)
+
+        os.environ["STOCKBIT_SERVER_SESSION_MODE"] = "true"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "sb_sessions_422.db")
+            provider = StockbitProvider(
+                cache=TTLCache(default_ttl=900.0),
+                http_client=httpx.Client(transport=httpx.MockTransport(handler), base_url="https://exodus.stockbit.com"),
+                min_interval_sec=0.0,
+                clock=lambda: self.now,
+                mono_clock=lambda: self.mono,
+                session_sqlite_path=db_path,
+            )
+            try:
+                app = create_app(stockbit_provider=provider, api_key="test-key")
+                client = TestClient(app)
+                auth = {"X-API-Key": "test-key"}
+
+                # Even when an explicit refresh token is passed in header or body,
+                # missing X-Device-Id in server-session mode MUST fail with 422 BEFORE hitting /login/refresh
+                r_hdr = client.post(
+                    "/api/stockbit/refresh",
+                    headers={**auth, "X-Stockbit-Refresh-Token": self.refresh_tok},
+                )
+                self.assertEqual(r_hdr.status_code, 422)
+                self.assertEqual(refresh_calls, 0)
+
+                r_body = client.post(
+                    "/api/stockbit/refresh",
+                    headers=auth,
+                    json={"refreshToken": self.refresh_tok},
+                )
+                self.assertEqual(r_body.status_code, 422)
+                self.assertEqual(refresh_calls, 0)
+
+                # DELETE /api/stockbit/token without X-Device-Id in server-session mode -> 422
+                r_del_no_dev = client.delete("/api/stockbit/token", headers=auth)
+                self.assertEqual(r_del_no_dev.status_code, 422)
+            finally:
+                provider.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,7 +23,9 @@ data class CloudSyncSnapshot(
     val realizedTrades: List<RealizedTradeEntity> = emptyList(),
     val dividends: List<DividendEntity> = emptyList(),
     val priceAlerts: List<PriceAlertEntity> = emptyList(),
-    val syariahOverrides: List<SyariahOverrideEntity> = emptyList()
+    val syariahOverrides: List<SyariahOverrideEntity> = emptyList(),
+    val positionUpdatedAtMillis: Map<String, Long> = emptyMap(),
+    val alertUpdatedAtMillis: Map<String, Long> = emptyMap()
 )
 
 data class CloudSyncResult(
@@ -104,9 +106,19 @@ class CloudSyncRepository(
                 .map { it.toEntity() }
 
             currentPath = "users/$uid/positions"
-            val positions = userDoc.collection("positions").get().await()
+            val cloudPositions = userDoc.collection("positions").get().await()
                 .toObjects(CloudPositionItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .map { it.toEntity() }
+            val positionUpdatedAtMillis = HashMap<String, Long>(cloudPositions.size)
+            val positions = cloudPositions.map { cloudItem ->
+                val entity = cloudItem.toEntity()
+                val remoteUpdatedMs = cloudItem.updatedAt?.toDate()?.time
+                    ?: cloudItem.createdAt?.toDate()?.time
+                    ?: 0L
+                if (remoteUpdatedMs > 0L) {
+                    positionUpdatedAtMillis["${entity.ticker}_${entity.createdAt}"] = remoteUpdatedMs
+                }
+                entity
+            }
 
             currentPath = "users/$uid/realized_trades"
             val realized = userDoc.collection("realized_trades").get().await()
@@ -119,9 +131,19 @@ class CloudSyncRepository(
                 .map { it.toEntity() }
 
             currentPath = "users/$uid/price_alerts"
-            val alerts = userDoc.collection("price_alerts").get().await()
+            val cloudAlerts = userDoc.collection("price_alerts").get().await()
                 .toObjects(CloudPriceAlertItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .map { it.toEntity() }
+            val alertUpdatedAtMillis = HashMap<String, Long>(cloudAlerts.size)
+            val alerts = cloudAlerts.map { cloudItem ->
+                val entity = cloudItem.toEntity()
+                val remoteUpdatedMs = cloudItem.updatedAt?.toDate()?.time
+                    ?: cloudItem.createdAt?.toDate()?.time
+                    ?: 0L
+                if (remoteUpdatedMs > 0L) {
+                    alertUpdatedAtMillis["${entity.ticker}_${entity.createdAt}"] = remoteUpdatedMs
+                }
+                entity
+            }
 
             currentPath = "users/$uid/syariah_overrides"
             val overrides = userDoc.collection("syariah_overrides").get().await()
@@ -135,7 +157,9 @@ class CloudSyncRepository(
                     realizedTrades = realized,
                     dividends = dividends,
                     priceAlerts = alerts,
-                    syariahOverrides = overrides
+                    syariahOverrides = overrides,
+                    positionUpdatedAtMillis = positionUpdatedAtMillis,
+                    alertUpdatedAtMillis = alertUpdatedAtMillis
                 )
             )
         } catch (e: CancellationException) {
@@ -185,7 +209,14 @@ class CloudSyncRepository(
                 val ref = userDoc.collection("realized_trades").document(docId)
                 currentPath = ref.path
                 val snap = ref.get().await()
-                if (!snap.exists()) {
+                if (snap.exists()) {
+                    val remoteNotes = snap.getString("notes").orEmpty()
+                    val localNotes = item.notes.take(400)
+                    if (remoteNotes != localNotes) {
+                        ref.update(CloudPayloadBuilder.realizedTradeUpdateMap(item)).await()
+                        count++
+                    }
+                } else {
                     ref.set(CloudPayloadBuilder.realizedTradeCreateMap(uid, item)).await()
                     count++
                 }
@@ -196,7 +227,20 @@ class CloudSyncRepository(
                 val ref = userDoc.collection("dividends").document(docId)
                 currentPath = ref.path
                 val snap = ref.get().await()
-                if (!snap.exists()) {
+                if (snap.exists()) {
+                    val updateMap = CloudPayloadBuilder.dividendUpdateMap(item)
+                    val changed = (snap.getLong("lots")?.toInt() != (updateMap["lots"] as Int)) ||
+                        (snap.getDouble("dividendPerShare") != (updateMap["dividendPerShare"] as Double)) ||
+                        (snap.getDouble("grossAmountIdr") != (updateMap["grossAmountIdr"] as Double)) ||
+                        (snap.getDouble("taxPct") != (updateMap["taxPct"] as Double)) ||
+                        (snap.getDouble("netAmountIdr") != (updateMap["netAmountIdr"] as Double)) ||
+                        (snap.getString("payDateWib") != (updateMap["payDateWib"] as String)) ||
+                        (snap.getString("notes").orEmpty() != (updateMap["notes"] as String))
+                    if (changed) {
+                        ref.update(updateMap).await()
+                        count++
+                    }
+                } else {
                     ref.set(CloudPayloadBuilder.dividendCreateMap(uid, item)).await()
                     count++
                 }

@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "watchlist")
@@ -16,7 +17,13 @@ data class WatchlistEntity(
     val addedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "portfolio_positions")
+@Entity(
+    tableName = "portfolio_positions",
+    indices = [
+        Index(value = ["ticker"], name = "index_portfolio_positions_ticker"),
+        Index(value = ["status"], name = "index_portfolio_positions_status")
+    ]
+)
 data class PortfolioPositionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ticker: String,
@@ -58,7 +65,13 @@ data class CachedRegimeEntity(
     val cachedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "backtest_runs")
+@Entity(
+    tableName = "backtest_runs",
+    indices = [
+        Index(value = ["strategyProfile"], name = "index_backtest_runs_strategyProfile"),
+        Index(value = ["ticker", "strategyProfile"], name = "index_backtest_runs_ticker_strategyProfile")
+    ]
+)
 data class BacktestRunEntity(
     @PrimaryKey val runId: String,
     val ticker: String,
@@ -76,7 +89,14 @@ data class BacktestRunEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "backtest_trades")
+@Entity(
+    tableName = "backtest_trades",
+    indices = [
+        Index(value = ["runId"], name = "index_backtest_trades_runId"),
+        Index(value = ["strategyProfile"], name = "index_backtest_trades_strategyProfile"),
+        Index(value = ["ticker", "strategyProfile"], name = "index_backtest_trades_ticker_strategyProfile")
+    ]
+)
 data class BacktestTradeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val runId: String,
@@ -100,7 +120,13 @@ data class BacktestTradeEntity(
  * PRICE_TARGET, SL_TP_BREACH, VERDICT_CHANGE, VCP_BREAKOUT, RSI_DIVERGENCE,
  * MA_CROSS, REGIME_SHIFT, CORPORATE_ACTION_NEWS, DIVIDEND_EX_DATE
  */
-@Entity(tableName = "price_alerts")
+@Entity(
+    tableName = "price_alerts",
+    indices = [
+        Index(value = ["ticker"], name = "index_price_alerts_ticker"),
+        Index(value = ["isActive"], name = "index_price_alerts_isActive")
+    ]
+)
 data class PriceAlertEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ticker: String,
@@ -117,7 +143,13 @@ data class PriceAlertEntity(
     val lastKnownState: String = ""
 )
 
-@Entity(tableName = "realized_trades")
+@Entity(
+    tableName = "realized_trades",
+    indices = [
+        Index(value = ["ticker"], name = "index_realized_trades_ticker"),
+        Index(value = ["closedAt"], name = "index_realized_trades_closedAt")
+    ]
+)
 data class RealizedTradeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ticker: String,
@@ -145,7 +177,13 @@ data class RealizedTradeEntity(
     val thesisSummary: String = ""
 )
 
-@Entity(tableName = "dividends")
+@Entity(
+    tableName = "dividends",
+    indices = [
+        Index(value = ["ticker"], name = "index_dividends_ticker"),
+        Index(value = ["payDateWib"], name = "index_dividends_payDateWib")
+    ]
+)
 data class DividendEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ticker: String,
@@ -174,7 +212,13 @@ data class SyariahOverrideEntity(
  * Scorecard Sinyal Live (/jejak) — menyimpan snapshot sinyal harian untuk dievaluasi otomatis
  * setelah 20 hari bursa XIDX (Win Rate Live, return 20H, Live IC & Newey-West t_hac).
  */
-@Entity(tableName = "signal_history")
+@Entity(
+    tableName = "signal_history",
+    indices = [
+        Index(value = ["evaluatedAfter20d", "signalDateWib"], name = "index_signal_history_evaluatedAfter20d_signalDateWib"),
+        Index(value = ["ticker"], name = "index_signal_history_ticker")
+    ]
+)
 data class SignalHistoryEntity(
     /** Composite key: "${ticker}_${signalDateWib}" (maks 1 entri/emiten/hari) */
     @PrimaryKey val signalKey: String,
@@ -196,7 +240,13 @@ data class SignalHistoryEntity(
 /**
  * Riwayat perubahan status alert (9 jenis kondisi) agar notifikasi hanya terpicu saat status berubah.
  */
-@Entity(tableName = "alert_status_log")
+@Entity(
+    tableName = "alert_status_log",
+    indices = [
+        Index(value = ["ticker"], name = "index_alert_status_log_ticker"),
+        Index(value = ["updatedAt"], name = "index_alert_status_log_updatedAt")
+    ]
+)
 data class AlertStatusLogEntity(
     @PrimaryKey val statusKey: String,
     val alertType: String,

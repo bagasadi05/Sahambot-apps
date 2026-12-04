@@ -540,8 +540,8 @@ data class StockbitBrokerRowDto(
     val code: String = "",
     val lots: Double = 0.0,
     val value: Double = 0.0,
-    val avgPrice: Double = 0.0,
-    val type: String = ""
+    val avgPrice: Double? = null,
+    val type: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -551,8 +551,8 @@ data class StockbitBandarDto(
     val top1AccDist: String? = null,
     val top3AccDist: String? = null,
     val top5AccDist: String? = null,
-    val totalBuyer: Int = 0,
-    val totalSeller: Int = 0,
+    val totalBuyer: Int? = null,
+    val totalSeller: Int? = null,
     val average: Double? = null,
     val netForeignValue: Double? = null,
     val brokersBuy: List<StockbitBrokerRowDto> = emptyList(),

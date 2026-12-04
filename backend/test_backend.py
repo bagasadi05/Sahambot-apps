@@ -1320,7 +1320,7 @@ class TestGeminiAiProxyEndpoints(unittest.TestCase):
 
         def fallback_handler(request: httpx.Request) -> httpx.Response:
             fallback_urls.append(str(request.url))
-            if "gemini-3.8-flash" in str(request.url):
+            if f"{DEFAULT_GEMINI_MODEL}:generateContent" in str(request.url):
                 return httpx.Response(404, json={"error": {"code": 404, "message": "Model not found"}})
             return httpx.Response(
                 200,
@@ -1339,8 +1339,8 @@ class TestGeminiAiProxyEndpoints(unittest.TestCase):
         self.assertEqual(fb_res.json()["model"], FALLBACK_GEMINI_MODEL)
         self.assertEqual(fb_res.json()["text"], '{"ok": true}')
         self.assertEqual(len(fallback_urls), 2)
-        self.assertIn("gemini-3.8-flash:generateContent", fallback_urls[0])
-        self.assertIn("gemini-3.5-flash-lite:generateContent", fallback_urls[1])
+        self.assertIn(f"{DEFAULT_GEMINI_MODEL}:generateContent", fallback_urls[0])
+        self.assertIn(f"{FALLBACK_GEMINI_MODEL}:generateContent", fallback_urls[1])
         fb_http.close()
 
     def test_ai_chat_mocked_multi_turn(self) -> None:
@@ -1394,7 +1394,7 @@ class TestGeminiAiProxyEndpoints(unittest.TestCase):
 
         self.assertEqual(len(captured), 1)
         url, key_hdr, req_body = captured[0]
-        self.assertIn("gemini-3.8-flash:generateContent", url)
+        self.assertIn(f"{DEFAULT_GEMINI_MODEL}:generateContent", url)
         self.assertEqual(key_hdr, "AIza-chat-key")
         self.assertEqual(req_body["systemInstruction"]["parts"][0]["text"], "Anda mentor teknikal IDX untuk saham BBCA.")
         self.assertNotIn("responseMimeType", req_body["generationConfig"])
@@ -1898,7 +1898,7 @@ class TestV17BackendAuditHardening(unittest.TestCase):
 
                 def handler(request: httpx.Request) -> httpx.Response:
                     urls.append(str(request.url))
-                    if "gemini-3.8-flash" in str(request.url):
+                    if DEFAULT_GEMINI_MODEL in str(request.url):
                         return httpx.Response(status_code, json={"error": {"message": f"HTTP {status_code}"}})
                     return httpx.Response(
                         200,
@@ -2163,6 +2163,129 @@ class TestV18AuditHardening(unittest.TestCase):
         self.assertEqual(detail_strong["pillarScores"]["fundamental"], 100)
         self.assertLess(detail_weak["pillarScores"]["fundamental"], detail_mid["pillarScores"]["fundamental"])
         self.assertLess(detail_mid["pillarScores"]["fundamental"], detail_strong["pillarScores"]["fundamental"])
+
+    def test_xff_rightmost_untrusted_ip_anti_spoofing(self) -> None:
+        os.environ["API_RATE_LIMIT_PER_MIN"] = "2"
+        os.environ["TRUSTED_PROXY_IPS"] = "10.,127.0.0.1"
+        app = create_app(service=self.service, fcm_client=self.fcm, api_key="")
+        # Request arrives via trusted proxy 10.0.0.5; attacker prepends rotating spoofed leftmost IPs
+        # while the real client IP (203.0.113.77) is appended by the edge proxy before internal hop 10.0.0.2
+        via_proxy = TestClient(_with_peer_host(app, "10.0.0.5"))
+        self.assertEqual(
+            via_proxy.get("/api/regime", headers={"X-Forwarded-For": "1.1.1.1, 203.0.113.77, 10.0.0.2"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            via_proxy.get("/api/regime", headers={"X-Forwarded-For": "2.2.2.2, 203.0.113.77, 10.0.0.2"}).status_code,
+            200,
+        )
+        # 3rd request MUST hit 429 for 203.0.113.77 despite spoofed leftmost 3.3.3.3
+        self.assertEqual(
+            via_proxy.get("/api/regime", headers={"X-Forwarded-For": "3.3.3.3, 203.0.113.77, 10.0.0.2"}).status_code,
+            429,
+        )
+        # Different real client IP (198.51.100.88) still has its own fresh bucket
+        self.assertEqual(
+            via_proxy.get("/api/regime", headers={"X-Forwarded-For": "3.3.3.3, 198.51.100.88, 10.0.0.2"}).status_code,
+            200,
+        )
+
+    def test_fcm_404_wrong_project_preserves_tokens_while_canonical_unregistered_deletes(self) -> None:
+        from fcm import _is_unregistered_response
+
+        wrong_project_body = json.dumps({
+            "error": {
+                "code": 404,
+                "message": "Project 'wrong-proj' was not found or FCM API is disabled.",
+                "status": "NOT_FOUND",
+            }
+        })
+        canonical_unreg_body = json.dumps({
+            "error": {
+                "code": 404,
+                "message": "Requested entity was not found.",
+                "status": "NOT_FOUND",
+            }
+        })
+
+        self.assertFalse(_is_unregistered_response(404, wrong_project_body))
+        self.assertTrue(_is_unregistered_response(404, canonical_unreg_body))
+
+        # End-to-end token store verification via FcmPushClient.send_to_all()
+        sa_json = json.dumps({
+            "type": "service_account",
+            "project_id": "sahambot-test-proj",
+            "private_key_id": "k1",
+            "private_key": "-----BEGIN PRIVATE KEY-----\nFAKE\n-----END PRIVATE KEY-----\n",
+            "client_email": "fcm@sahambot-test-proj.iam.gserviceaccount.com",
+        })
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            payload = json.loads(request.content.decode("utf-8"))
+            tok = payload["message"]["token"]
+            if tok == "tok-wrong-proj":
+                return httpx.Response(404, text=wrong_project_body)
+            return httpx.Response(404, text=canonical_unreg_body)
+
+        store = DeviceTokenStore(backend="memory")
+        store.register("tok-wrong-proj", platform="android")
+        store.register("tok-dead", platform="android")
+        fcm_client = FcmPushClient(
+            token_store=store,
+            service_account_json=sa_json,
+            http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+            access_token_provider=lambda info: "mock-access-token",
+        )
+        summary = fcm_client.send_to_all("Test", "Body")
+        self.assertEqual(summary["removedInvalid"], 1)
+        # Wrong-project 404 token MUST be preserved; canonical NOT_FOUND token MUST be removed
+        self.assertEqual(store.list_tokens(), ["tok-wrong-proj"])
+
+    def test_gemini_chat_normalizes_consecutive_same_role_and_leading_model_turns(self) -> None:
+        captured_payloads: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured_payloads.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": "Ringkasan siap."}]}}
+                    ]
+                },
+            )
+
+        gemini = GeminiRestClient(
+            api_key="test-gemini-key",
+            http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        )
+        try:
+            res = gemini.chat(
+                system_prompt="Anda analis BEI.",
+                history=[
+                    {"role": "model", "text": "Leading model greeting to drop"},
+                    {"role": "user", "text": "Pertanyaan 1"},
+                    {"role": "user", "text": "Pertanyaan 2"},
+                    {"role": "assistant", "text": "Jawaban A"},
+                    {"role": "model", "text": "Jawaban B"},
+                    {"role": "user", "text": "Pertanyaan 3"},
+                ],
+                message="Pertanyaan 4",
+            )
+            self.assertEqual(res["reply"], "Ringkasan siap.")
+            self.assertEqual(len(captured_payloads), 1)
+            contents = captured_payloads[0]["contents"]
+            # Must start with 'user' and strictly alternate user -> model -> user
+            roles = [c["role"] for c in contents]
+            self.assertEqual(roles, ["user", "model", "user"])
+            self.assertIn("Pertanyaan 1", contents[0]["parts"][0]["text"])
+            self.assertIn("Pertanyaan 2", contents[0]["parts"][0]["text"])
+            self.assertIn("Jawaban A", contents[1]["parts"][0]["text"])
+            self.assertIn("Jawaban B", contents[1]["parts"][0]["text"])
+            self.assertIn("Pertanyaan 3", contents[2]["parts"][0]["text"])
+            self.assertIn("Pertanyaan 4", contents[2]["parts"][0]["text"])
+        finally:
+            gemini.close()
 
 if __name__ == "__main__":
     unittest.main()

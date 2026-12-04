@@ -257,6 +257,12 @@ object YahooFinanceClient {
         var lastError: Throwable? = null
 
         for ((attempt, service) in services.withIndex()) {
+            if (attempt > 0 && !circuitBreaker.allowRequest()) {
+                val waitSec = circuitBreaker.cooldownRemainingSec().coerceAtLeast(1L)
+                throw ApiDiagnosticException(
+                    "Yahoo Finance sedang membatasi permintaan (HTTP 429). Menunggu pemulihan otomatis ${waitSec} dtk."
+                )
+            }
             try {
                 val response = call(service)
                 circuitBreaker.recordSuccess()
@@ -274,6 +280,14 @@ object YahooFinanceClient {
                 if (code == 429 || code in 500..599) {
                     val retryAfterSec = e.response()?.headers()?.get("Retry-After")?.trim()?.toLongOrNull()
                     circuitBreaker.recordRateLimitOrServerFailure(retryAfterSec)
+                    if (!circuitBreaker.allowRequest()) {
+                        val waitSec = circuitBreaker.cooldownRemainingSec().coerceAtLeast(1L)
+                        throw ApiDiagnosticException(
+                            "Yahoo Finance sedang membatasi permintaan (HTTP $code). Menunggu pemulihan otomatis ${waitSec} dtk.",
+                            code,
+                            e
+                        )
+                    }
                     val backoffMs = ((retryAfterSec?.coerceIn(1L, 4L)?.times(1000L))
                         ?: if (attempt == 0) 650L else 1400L) + (attempt * 150L)
                     delay(backoffMs)
@@ -343,14 +357,18 @@ object YahooFinanceClient {
         symbols.chunked(20).forEach { batch ->
             val joined = batch.joinToString(",")
             val batchKey = "spark|$joined|$range|$interval"
-            val quotes = runCatching {
+            val quotes = try {
                 withTtlCache(sparkCache, batchKey) {
                     val map = executeWithFailover(joined) { service ->
                         service.getSparkQuotes(symbols = joined, range = range, interval = interval)
                     }
                     YahooFinanceMapper.toSparkQuotes(map)
                 }
-            }.getOrDefault(emptyMap())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyMap()
+            }
             merged.putAll(quotes)
         }
         return merged
@@ -448,19 +466,27 @@ object YahooFinanceClient {
         if (clean.isBlank()) return emptyList()
         return withTtlCache(newsCache, "news|$clean|$newsCount") {
             val symbolQuery = "$clean.JK"
-            val primaryNews = runCatching {
+            val primaryNews = try {
                 executeWithFailover(symbolQuery) { service ->
                     service.searchTickers(query = symbolQuery, quotesCount = 1, newsCount = newsCount).news
                 }
-            }.getOrDefault(emptyList())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
             val items = if (primaryNews.isNotEmpty()) {
                 primaryNews
             } else {
-                runCatching {
+                try {
                     executeWithFailover(clean) { service ->
                         service.searchTickers(query = clean, quotesCount = 1, newsCount = newsCount).news
                     }
-                }.getOrDefault(emptyList())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    emptyList()
+                }
             }
             YahooFinanceMapper.toNewsArticles(items)
         }
@@ -500,13 +526,32 @@ object YahooFinanceClient {
         symbol: String,
         fallbackCurrency: String
     ): FundamentalDto {
+        if (!circuitBreaker.allowRequest()) {
+            val waitSec = circuitBreaker.cooldownRemainingSec().coerceAtLeast(1L)
+            throw ApiDiagnosticException(
+                "Yahoo Finance sedang membatasi permintaan (HTTP 429). Menunggu pemulihan otomatis ${waitSec} dtk."
+            )
+        }
+
         val services = listOf(fallbackService, primaryService)
         var lastError: Throwable? = null
 
         for (round in 0..1) {
+            if (!circuitBreaker.allowRequest()) {
+                val waitSec = circuitBreaker.cooldownRemainingSec().coerceAtLeast(1L)
+                throw ApiDiagnosticException(
+                    "Yahoo Finance sedang membatasi permintaan (HTTP 429). Menunggu pemulihan otomatis ${waitSec} dtk."
+                )
+            }
             val forceRefresh = round > 0
             val crumb = getOrRefreshCrumb(forceRefresh = forceRefresh)
             for (service in services) {
+                if (!circuitBreaker.allowRequest()) {
+                    val waitSec = circuitBreaker.cooldownRemainingSec().coerceAtLeast(1L)
+                    throw ApiDiagnosticException(
+                        "Yahoo Finance sedang membatasi permintaan (HTTP 429). Menunggu pemulihan otomatis ${waitSec} dtk."
+                    )
+                }
                 try {
                     val resp = service.getQuoteSummary(symbol = symbol, crumb = crumb)
                     val summaryError = resp.quoteSummary?.error
@@ -515,6 +560,9 @@ object YahooFinanceClient {
                     }
                     val result = resp.quoteSummary?.result?.firstOrNull()
                         ?: throw ApiDiagnosticException("Data fundamental kosong untuk $symbol")
+                    circuitBreaker.recordSuccess()
+                    lastSuccessAtMs.set(System.currentTimeMillis())
+                    lastErrorSummary = null
                     return YahooFinanceMapper.toFundamentalDto(result, fallbackCurrency = fallbackCurrency)
                 } catch (e: CancellationException) {
                     throw e
@@ -526,6 +574,16 @@ object YahooFinanceClient {
                         break // retry outer loop with freshly seeded cookie + crumb
                     }
                     if (code == 429 || code in 500..599) {
+                        val retryAfterSec = e.response()?.headers()?.get("Retry-After")?.trim()?.toLongOrNull()
+                        circuitBreaker.recordRateLimitOrServerFailure(retryAfterSec)
+                        if (!circuitBreaker.allowRequest()) {
+                            val waitSec = circuitBreaker.cooldownRemainingSec().coerceAtLeast(1L)
+                            throw ApiDiagnosticException(
+                                "Yahoo Finance sedang membatasi permintaan (HTTP $code). Menunggu pemulihan otomatis ${waitSec} dtk.",
+                                code,
+                                e
+                            )
+                        }
                         delay(500L)
                     } else {
                         throw ApiDiagnosticException("Yahoo quoteSummary HTTP $code untuk $symbol.", code, e)

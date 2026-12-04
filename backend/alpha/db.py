@@ -21,6 +21,7 @@ SCHEMA_SQL = """
 PRAGMA busy_timeout=30000;
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
+PRAGMA foreign_keys=ON;
 
 CREATE TABLE IF NOT EXISTS prices (
     ticker TEXT NOT NULL,
@@ -32,7 +33,6 @@ CREATE TABLE IF NOT EXISTS prices (
     volume REAL,
     PRIMARY KEY (ticker, date)
 );
-CREATE INDEX IF NOT EXISTS idx_prices_date ON prices(ticker, date);
 
 CREATE TABLE IF NOT EXISTS signal_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,6 +105,10 @@ CREATE TABLE IF NOT EXISTS paper_portfolio (
     exit_rule TEXT NOT NULL DEFAULT 'exit_partial',
     fill_assumption TEXT NOT NULL DEFAULT 'NEXT_OPEN_PLUS_1_TICK',
     status TEXT NOT NULL DEFAULT 'PENDING_FILL',
+    fill_date TEXT,
+    actual_fill_price REAL,
+    fill_gap_pct REAL,
+    filled_at_wib TEXT,
     exit_date TEXT,
     exit_price REAL,
     net_return_pct REAL,
@@ -113,6 +117,14 @@ CREATE TABLE IF NOT EXISTS paper_portfolio (
 );
 CREATE INDEX IF NOT EXISTS idx_paper_portfolio_status ON paper_portfolio(status, entry_date);
 """
+
+_PAPER_PORTFOLIO_MIGRATION_COLS: list[tuple[str, str]] = [
+    ("fill_assumption", "TEXT NOT NULL DEFAULT 'NEXT_OPEN_PLUS_1_TICK'"),
+    ("fill_date", "TEXT"),
+    ("actual_fill_price", "REAL"),
+    ("fill_gap_pct", "REAL"),
+    ("filled_at_wib", "TEXT"),
+]
 
 
 def resolve_db_path(db_path: Optional[Path | str] = None) -> Path:
@@ -124,34 +136,62 @@ def resolve_db_path(db_path: Optional[Path | str] = None) -> Path:
     return DEFAULT_DB_PATH
 
 
+def _file_inode(path: Path) -> int:
+    try:
+        return int(path.stat().st_ino)
+    except OSError:
+        return 0
+
+
 def get_conn(db_path: Optional[Path | str] = None) -> sqlite3.Connection:
-    """Return a thread-local SQLite connection configured with WAL + 30s busy_timeout."""
-    target = str(resolve_db_path(db_path))
-    conns: dict[str, sqlite3.Connection] = getattr(_local, "conns", None)
+    """Return a thread-local SQLite connection configured with WAL, foreign_keys=ON, and 30s busy_timeout.
+
+    Cached by (resolved_path, inode) so replaced/recreated DB files never return stale connections.
+    """
+    path = resolve_db_path(db_path).resolve()
+    resolved = str(path)
+    ino = _file_inode(path)
+
+    conns: dict[tuple[str, int], sqlite3.Connection] = getattr(_local, "conns", None)
     if conns is None:
         conns = {}
         _local.conns = conns
 
-    conn = conns.get(target)
-    if conn is None:
-        Path(target).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(target, timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=30000")
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conns[target] = conn
+    if ino and (resolved, ino) in conns:
+        return conns[(resolved, ino)]
+
+    # Close and evict any stale cached connection pointing to an old inode at the same path
+    stale_keys = [k for k in list(conns.keys()) if k[0] == resolved and k[1] != ino]
+    for k in stale_keys:
+        old_conn = conns.pop(k, None)
+        if old_conn is not None:
+            try:
+                old_conn.close()
+            except Exception:
+                pass
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(resolved, timeout=30.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    new_ino = _file_inode(path)
+    conns[(resolved, new_ino)] = conn
     return conn
 
 
 def close_thread_conns() -> None:
-    conns: dict[str, sqlite3.Connection] = getattr(_local, "conns", None) or {}
+    conns: dict[tuple[str, int], sqlite3.Connection] = getattr(_local, "conns", None) or {}
     for conn in list(conns.values()):
         try:
             conn.close()
         except Exception:
             pass
     conns.clear()
+    sp_depth: dict[int, int] = getattr(_local, "sp_depth", None) or {}
+    sp_depth.clear()
 
 
 def _migrate_signal_log_engine_version(conn: sqlite3.Connection) -> None:
@@ -162,6 +202,7 @@ def _migrate_signal_log_engine_version(conn: sqlite3.Connection) -> None:
 
     conn.executescript(
         """
+        PRAGMA foreign_keys=OFF;
         BEGIN IMMEDIATE;
         CREATE TABLE signal_log_new (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -224,6 +265,7 @@ def _migrate_signal_log_engine_version(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_signal_outcome_status ON signal_log(outcome_status);
         CREATE INDEX IF NOT EXISTS idx_signal_engine_version ON signal_log(engine_version, source);
         COMMIT;
+        PRAGMA foreign_keys=ON;
         """
     )
 
@@ -231,17 +273,11 @@ def _migrate_signal_log_engine_version(conn: sqlite3.Connection) -> None:
 def init_db(db_path: Optional[Path | str] = None) -> Path:
     path = resolve_db_path(db_path)
     resolved = str(path.resolve())
-    try:
-        ino = path.stat().st_ino
-    except OSError:
-        ino = 0
+    ino = _file_inode(path)
     if ino and (resolved, ino) in _initialized_dbs:
         return path
     with _init_lock:
-        try:
-            ino = path.stat().st_ino
-        except OSError:
-            ino = 0
+        ino = _file_inode(path)
         if ino and (resolved, ino) in _initialized_dbs:
             return path
         conn = get_conn(path)
@@ -252,14 +288,15 @@ def init_db(db_path: Optional[Path | str] = None) -> Path:
         if has_signal_log:
             _migrate_signal_log_engine_version(conn)
         conn.executescript(SCHEMA_SQL)
-        pp_cols = {r["name"] for r in conn.execute("PRAGMA table_info(paper_portfolio)").fetchall()}
-        if pp_cols and "fill_assumption" not in pp_cols:
-            conn.execute("ALTER TABLE paper_portfolio ADD COLUMN fill_assumption TEXT NOT NULL DEFAULT 'NEXT_OPEN_PLUS_1_TICK'")
-        conn.commit()
-        try:
-            ino = path.stat().st_ino
-        except OSError:
-            ino = 0
+        conn.execute("PRAGMA foreign_keys=ON")
+        # Safe locked migration for paper_portfolio columns on existing DBs
+        with tx(path) as cx:
+            pp_cols = {r["name"] for r in cx.execute("PRAGMA table_info(paper_portfolio)").fetchall()}
+            if pp_cols:
+                for col_name, col_def in _PAPER_PORTFOLIO_MIGRATION_COLS:
+                    if col_name not in pp_cols:
+                        cx.execute(f"ALTER TABLE paper_portfolio ADD COLUMN {col_name} {col_def}")
+        ino = _file_inode(path)
         if ino:
             _initialized_dbs.add((resolved, ino))
     return path
@@ -267,10 +304,34 @@ def init_db(db_path: Optional[Path | str] = None) -> Path:
 
 @contextmanager
 def tx(db_path: Optional[Path | str] = None) -> Iterator[sqlite3.Connection]:
+    """Transaction context manager using BEGIN IMMEDIATE with SAVEPOINT support for nested calls."""
     conn = get_conn(db_path)
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    sp_depth: dict[int, int] = getattr(_local, "sp_depth", None)
+    if sp_depth is None:
+        sp_depth = {}
+        _local.sp_depth = sp_depth
+
+    conn_id = id(conn)
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+            conn.execute("COMMIT")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    else:
+        depth = sp_depth.get(conn_id, 0) + 1
+        sp_depth[conn_id] = depth
+        sp_name = f"alpha_sp_{depth}"
+        conn.execute(f"SAVEPOINT {sp_name}")
+        try:
+            yield conn
+            conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+        except Exception:
+            conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+            conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+            raise
+        finally:
+            sp_depth[conn_id] = max(0, sp_depth.get(conn_id, 1) - 1)

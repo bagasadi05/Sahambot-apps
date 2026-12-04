@@ -25,15 +25,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -109,7 +109,7 @@ import com.example.ui.theme.WarmAmber
 import java.util.Locale
 
 /**
- * Tab 5 — Riset (Backtest 5 Tahun, Scorecard Live /jejak, Kamus & Edukasi /belajar, Walk-Forward).
+ * Tab 5 — Riset (Backtest 2 Tahun, Scorecard Live /jejak, Kamus & Edukasi /belajar, Walk-Forward).
  */
 @Composable
 fun ResearchHubScreen(
@@ -127,7 +127,7 @@ fun ResearchHubScreen(
     onRunWalkForward: () -> Unit = {}
 ) {
     var selectedSubTab by rememberSaveable { mutableIntStateOf(if (experienceMode == ExperienceMode.PEMULA) 2 else 0) }
-    val subTabs = listOf("Backtest 5T", "Scorecard", "Kamus / Belajar", "Walk-Forward")
+    val subTabs = listOf("Backtest 2T", "Scorecard", "Kamus / Belajar", "Walk-Forward")
 
     Column(
         modifier = modifier
@@ -277,7 +277,7 @@ private fun ResearchEditorialHeroBanner(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Backtest 5 tahun, scorecard live & kamus pasar.",
+                        text = "Backtest 2 tahun, scorecard live & kamus pasar.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFE2E8F0),
                         maxLines = 1,
@@ -517,7 +517,7 @@ private fun LiveScorecardSubTab(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Rounded.ShowChart,
+                                    imageVector = Icons.AutoMirrored.Rounded.ShowChart,
                                     contentDescription = null,
                                     tint = ElectricCyan,
                                     modifier = Modifier.size(18.dp)
@@ -752,10 +752,10 @@ private fun ExpandableGlossaryCard(
     onToggle: () -> Unit
 ) {
     val badgeIcon = when (entry.category) {
-        GlossaryCategory.TEKNIKAL -> Icons.Rounded.ShowChart
+        GlossaryCategory.TEKNIKAL -> Icons.AutoMirrored.Rounded.ShowChart
         GlossaryCategory.FORENSIK, GlossaryCategory.ATURAN_BEI -> Icons.Rounded.Shield
         GlossaryCategory.SYARIAH -> Icons.Rounded.AutoAwesome
-        else -> Icons.Rounded.MenuBook
+        else -> Icons.AutoMirrored.Rounded.MenuBook
     }
 
     Card(
@@ -1151,7 +1151,7 @@ private fun AlphaEngineLiveEvaluationCard(
             }
 
             Text(
-                text = "Baseline jujur: exit_partial memangkas median rugi (-4,62% → -0,93%). Simulasi Monte Carlo: risiko 0,5% (~12,4% DD) • 1,0% (~23,0% DD). Tunggu vonis LIVE sebelum modal besar.",
+                text = "Baseline jujur: Strategi Exit Parsial 50% memangkas median rugi (-4,62% → -0,93%). Simulasi Monte Carlo: risiko 0,5% (~12,4% DD) • 1,0% (~23,0% DD). Tunggu vonis LIVE sebelum modal besar.",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted
             )

@@ -525,14 +525,14 @@ private fun BandarDetectorSection(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "${bandar.totalBuyer}",
+                            text = "${bandar.totalBuyer ?: 0}",
                             style = MetricValueStyle,
                             fontWeight = FontWeight.Bold,
                             color = EmeraldBullish
                         )
                         Text("/", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                         Text(
-                            text = "${bandar.totalSeller}",
+                            text = "${bandar.totalSeller ?: 0}",
                             style = MetricValueStyle,
                             fontWeight = FontWeight.Bold,
                             color = CoralBearish
@@ -645,8 +645,9 @@ private fun BrokerMiniCell(
         Spacer(modifier = modifier.height(18.dp))
         return
     }
-    val isForeign = row.type.contains("asing", ignoreCase = true) ||
-        row.type.contains("foreign", ignoreCase = true)
+    val brokerType = row.type.orEmpty()
+    val isForeign = brokerType.contains("asing", ignoreCase = true) ||
+        brokerType.contains("foreign", ignoreCase = true)
     val tagText = if (isForeign) "Asing" else "Lokal"
     val tagColor = if (isForeign) ElectricCyan else TextMuted
     val codeColor = if (isBuyer) EmeraldBullish else CoralBearish
@@ -687,7 +688,7 @@ private fun BrokerMiniCell(
                 maxLines = 1
             )
             Text(
-                text = "@${formatIntPrice(row.avgPrice)}",
+                text = row.avgPrice?.takeIf { it > 0.0 }?.let { "@${formatIntPrice(it)}" } ?: "-",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted,
                 maxLines = 1

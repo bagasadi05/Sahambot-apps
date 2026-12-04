@@ -84,6 +84,9 @@ interface PortfolioDao {
     @Query("SELECT * FROM portfolio_positions ORDER BY createdAt DESC")
     suspend fun getAllOnce(): List<PortfolioPositionEntity>
 
+    @Query("SELECT * FROM portfolio_positions WHERE id = :id")
+    suspend fun getById(id: Long): PortfolioPositionEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(position: PortfolioPositionEntity): Long
 
@@ -108,6 +111,9 @@ interface CacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveRegime(entity: CachedRegimeEntity)
 
+    @Query("DELETE FROM cached_regime")
+    suspend fun clearRegimeCache()
+
     @Query("SELECT * FROM cached_screener WHERE cacheKey = :key")
     suspend fun getScreener(key: String): CachedScreenerEntity?
 
@@ -116,6 +122,11 @@ interface CacheDao {
 
     @Query("SELECT * FROM cached_stock_detail WHERE cacheKey = :key")
     suspend fun getStockDetail(key: String): CachedStockDetailEntity?
+
+    @Query(
+        "SELECT * FROM cached_stock_detail WHERE cacheKey LIKE 'standalone_' || :ticker || '_%' OR cacheKey LIKE 'server_%_' || :ticker || '_%' OR cacheKey LIKE :ticker || '_%' ORDER BY cachedAt DESC LIMIT 1"
+    )
+    suspend fun findLatestStockDetailForTicker(ticker: String): CachedStockDetailEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveStockDetail(entity: CachedStockDetailEntity)
@@ -183,8 +194,14 @@ interface PriceAlertDao {
     @Query("SELECT * FROM price_alerts ORDER BY createdAt DESC")
     suspend fun getAllOnce(): List<PriceAlertEntity>
 
+    @Query("SELECT * FROM price_alerts WHERE id = :id")
+    suspend fun getById(id: Long): PriceAlertEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(alert: PriceAlertEntity): Long
+
+    @Update
+    suspend fun update(alert: PriceAlertEntity)
 
     @Query("UPDATE price_alerts SET isActive = :active WHERE id = :id")
     suspend fun setActive(id: Long, active: Boolean)
@@ -197,7 +214,7 @@ interface PriceAlertDao {
     @Query("UPDATE price_alerts SET lastKnownState = :state WHERE id = :id")
     suspend fun updateLastKnownState(id: Long, state: String)
 
-    @Query("UPDATE price_alerts SET isActive = 1, triggeredAt = NULL, triggeredPrice = NULL WHERE id = :id")
+    @Query("UPDATE price_alerts SET isActive = 1, triggeredAt = NULL, triggeredPrice = NULL, lastKnownState = '' WHERE id = :id")
     suspend fun reactivate(id: Long)
 
     @Query("DELETE FROM price_alerts WHERE id = :id")
@@ -211,6 +228,9 @@ interface RealizedTradeDao {
 
     @Query("SELECT * FROM realized_trades ORDER BY closedAt DESC")
     suspend fun getAllOnce(): List<RealizedTradeEntity>
+
+    @Query("SELECT * FROM realized_trades WHERE id = :id")
+    suspend fun getById(id: Long): RealizedTradeEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(trade: RealizedTradeEntity): Long
@@ -226,6 +246,9 @@ interface DividendDao {
 
     @Query("SELECT * FROM dividends ORDER BY payDateWib DESC, recordedAt DESC")
     suspend fun getAllOnce(): List<DividendEntity>
+
+    @Query("SELECT * FROM dividends WHERE id = :id")
+    suspend fun getById(id: Long): DividendEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(dividend: DividendEntity): Long
@@ -263,6 +286,9 @@ interface SignalHistoryDao {
     @Query("SELECT * FROM signal_history WHERE evaluatedAfter20d = 0 ORDER BY signalDateWib ASC")
     suspend fun getPendingSignals(): List<SignalHistoryEntity>
 
+    @Query("SELECT * FROM signal_history WHERE ticker = :ticker AND signalDateWib <= :dateWib ORDER BY signalDateWib DESC LIMIT 1")
+    suspend fun findLatestSignalOnOrBefore(ticker: String, dateWib: String): SignalHistoryEntity?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(signal: SignalHistoryEntity): Long
 
@@ -285,4 +311,7 @@ interface AlertStatusLogDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(log: AlertStatusLogEntity)
+
+    @Query("DELETE FROM alert_status_log WHERE statusKey = :statusKey")
+    suspend fun deleteByKey(statusKey: String)
 }

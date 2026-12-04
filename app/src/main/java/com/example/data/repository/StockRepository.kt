@@ -39,8 +39,10 @@ import com.example.data.local.WatchlistDao
 import com.example.data.local.WatchlistEntity
 import com.example.data.local.WidgetDisplayMode
 import com.example.domain.BeiPricing
+import com.example.domain.IdxMarketHours
 import com.example.notifications.PriceAlertNotifier
 import com.example.widget.SahamBotWidgetProvider
+import com.example.workers.MarketAutomationScheduler
 import com.example.workers.PriceAlertWorkScheduler
 import com.example.data.remote.DynamicServerClient
 import com.example.data.remote.HealthResponse
@@ -172,6 +174,78 @@ class StockRepository(
         private const val STOCKBIT_SERVER_REQUIRED_MSG =
             "Aktifkan mode Server Pribadi & isi URL Server untuk menggunakan Stockbit."
         private const val SERVER_DETAIL_CACHE_TTL_MS = 2L * 60L * 1000L
+        private const val PREFS_EXIT_BINDING_DEDUP = "sahambot_exit_binding_dedup"
+        private const val PREFS_CLOUD_SYNC_META = "sahambot_cloud_sync_meta"
+        private const val KEY_LAST_CLOUD_SYNC_MS = "last_cloud_sync_ms"
+    }
+
+    private inline fun <T> runSuspendCatching(block: () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+
+    private fun serverCachePrefix(baseUrl: String): String {
+        val normalized = DynamicServerClient.normalizeBaseUrl(baseUrl) ?: baseUrl.trim()
+        return normalized.hashCode().toUInt().toString(16)
+    }
+
+    private fun applyScreenerFilters(
+        response: ScreenerResponse,
+        syariahOnly: Boolean,
+        signal: String,
+        query: String
+    ): ScreenerResponse {
+        val normSignal = signal.trim().uppercase(Locale.US)
+        val normQuery = query.trim()
+        val filtered = response.items.filter { item ->
+            val matchSyariah = !syariahOnly || item.isSyariah
+            val verdictUpper = item.verdict.orEmpty().uppercase(Locale.US)
+            val matchSignal = when {
+                normSignal.isEmpty() || normSignal == "ALL" -> true
+                normSignal == "LAYAK" -> verdictUpper.contains("LAYAK") || verdictUpper.contains("BUY")
+                normSignal == "TUNGGU" -> verdictUpper.contains("TUNGGU") || verdictUpper.contains("WAIT") || verdictUpper.contains("HOLD")
+                normSignal == "HINDARI" -> verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") || verdictUpper.contains("AVOID")
+                else -> verdictUpper == normSignal
+            }
+            val matchQuery = normQuery.isEmpty() ||
+                item.ticker.contains(normQuery, ignoreCase = true) ||
+                (item.name?.contains(normQuery, ignoreCase = true) == true) ||
+                (item.sector?.contains(normQuery, ignoreCase = true) == true)
+            matchSyariah && matchSignal && matchQuery
+        }
+        return response.copy(items = filtered)
+    }
+
+    private fun clearExitBindingDedupPrefs(positionId: Long) {
+        runCatching {
+            context.applicationContext.getSharedPreferences(
+                PREFS_EXIT_BINDING_DEDUP,
+                Context.MODE_PRIVATE
+            ).edit()
+                .remove("partial_$positionId")
+                .remove("day5_$positionId")
+                .apply()
+        }
+    }
+
+    private fun getLastCloudSyncAtMillis(): Long = runCatching {
+        context.applicationContext.getSharedPreferences(
+            PREFS_CLOUD_SYNC_META,
+            Context.MODE_PRIVATE
+        ).getLong(KEY_LAST_CLOUD_SYNC_MS, 0L)
+    }.getOrDefault(0L)
+
+    private fun setLastCloudSyncAtMillis(millis: Long) {
+        runCatching {
+            context.applicationContext.getSharedPreferences(
+                PREFS_CLOUD_SYNC_META,
+                Context.MODE_PRIVATE
+            ).edit().putLong(KEY_LAST_CLOUD_SYNC_MS, millis).apply()
+        }
     }
 
     fun observeIsWatchlisted(ticker: String): Flow<Boolean> =
@@ -387,7 +461,7 @@ class StockRepository(
             return@withContext Result.failure(IllegalStateException("Perangkat sedang offline. Periksa koneksi internet/Wi-Fi Anda."))
         }
         try {
-            val api = DynamicServerClient.getApi(baseUrl, apiKey)
+            val api = DynamicServerClient.getApiDirect(baseUrl, apiKey)
             val start = System.currentTimeMillis()
             val health = api.getHealth()
             val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
@@ -440,7 +514,13 @@ class StockRepository(
             val cached = cacheDao.getRegime()
             if (!forceRefresh && cached != null && (System.currentTimeMillis() - cached.cachedAt) < currentCacheTtlMs()) {
                 val parsed = runCatching { adapter.fromJson(cached.jsonPayload) }.getOrNull()
-                if (parsed != null) return@withContext RepoResult.Success(data = parsed, isFromCache = false)
+                if (parsed != null) {
+                    return@withContext RepoResult.Success(
+                        data = parsed,
+                        isFromCache = true,
+                        cachedAtMillis = cached.cachedAt
+                    )
+                }
             }
             if (!isNetworkAvailable()) {
                 return@withContext fallbackRegimeCache("Perangkat offline — menampilkan snapshot rezim tersimpan.")
@@ -541,7 +621,16 @@ class StockRepository(
                         parsed
                     }
                     if (scopedResponse.items.isNotEmpty() && (syariahOnly || scopedResponse.items.any { !it.isSyariah })) {
-                        emit(ScreenerFetchEvent.Completed(RepoResult.Success(data = scopedResponse, isFromCache = false)))
+                        val filtered = applyScreenerFilters(scopedResponse, syariahOnly, signal, query)
+                        emit(
+                            ScreenerFetchEvent.Completed(
+                                RepoResult.Success(
+                                    data = filtered,
+                                    isFromCache = true,
+                                    cachedAtMillis = cached.cachedAt
+                                )
+                            )
+                        )
                         return@flow
                     }
                 }
@@ -550,7 +639,10 @@ class StockRepository(
             if (!isNetworkAvailable()) {
                 val fallback = fallbackScreenerCache(
                     cacheKey = cacheKey,
-                    reason = "Perangkat sedang offline — menampilkan hasil screener tersimpan."
+                    reason = "Perangkat sedang offline — menampilkan hasil screener tersimpan.",
+                    syariahOnly = syariahOnly,
+                    signal = signal,
+                    query = query
                 )
                 emit(ScreenerFetchEvent.Completed(fallback))
                 return@flow
@@ -610,14 +702,14 @@ class StockRepository(
                                         semaphore.withPermit {
                                             delay(65L)
                                             val yahooSymbol = YahooFinanceClient.toYahooIdxSymbol(meta.ticker)
-                                            val analyzed = runCatching {
+                                            val analyzed = runSuspendCatching {
                                                 val payload = YahooFinanceClient.fetchHistoricalOhlcv(
                                                     symbol = yahooSymbol,
                                                     range = "1y",
                                                     interval = "1d"
                                                 )
                                                 val bars = YahooFinanceMapper.toRawBars(payload.candles)
-                                                if (bars.size < 20) return@runCatching null
+                                                if (bars.size < 20) return@runSuspendCatching null
                                                 val resolvedName = payload.quote.shortName?.takeIf { it.isNotBlank() } ?: meta.name
                                                 LocalAnalyticsEngine.analyzeStock(
                                                     ticker = meta.ticker,
@@ -628,7 +720,8 @@ class StockRepository(
                                                     bars = bars,
                                                     ihsgBars = ihsgBars,
                                                     regimeStatus = regimeStatus,
-                                                    tradingProfile = settings.tradingProfile
+                                                    tradingProfile = settings.tradingProfile,
+                                                    syariahOnly = syariahOnly
                                                 ).screenerItem
                                             }.getOrNull()
                                             resultChannel.send(meta.ticker to analyzed)
@@ -662,7 +755,10 @@ class StockRepository(
                 if (collected.isEmpty()) {
                     val fallback = fallbackScreenerCache(
                         cacheKey = cacheKey,
-                        reason = "Gagal mengambil data saham dari Yahoo Finance (kemungkinan batas laju/jaringan)."
+                        reason = "Gagal mengambil data saham dari Yahoo Finance (kemungkinan batas laju/jaringan).",
+                        syariahOnly = syariahOnly,
+                        signal = signal,
+                        query = query
                     )
                     emit(ScreenerFetchEvent.Completed(fallback))
                     return@flow
@@ -683,10 +779,11 @@ class StockRepository(
                 } else {
                     null
                 }
+                val filteredResponse = applyScreenerFilters(response, syariahOnly, signal, query)
                 emit(
                     ScreenerFetchEvent.Completed(
                         RepoResult.Success(
-                            data = response,
+                            data = filteredResponse,
                             isFromCache = false,
                             warningMessage = partialWarning
                         )
@@ -696,7 +793,17 @@ class StockRepository(
                 throw e
             } catch (e: Throwable) {
                 val diag = DynamicServerClient.toDiagnosticMessage(e).message ?: "Gagal memindai screener standalone"
-                emit(ScreenerFetchEvent.Completed(fallbackScreenerCache(cacheKey = cacheKey, reason = diag)))
+                emit(
+                    ScreenerFetchEvent.Completed(
+                        fallbackScreenerCache(
+                            cacheKey = cacheKey,
+                            reason = diag,
+                            syariahOnly = syariahOnly,
+                            signal = signal,
+                            query = query
+                        )
+                    )
+                )
             }
         } else {
             val result = fetchScreenerFromServer(syariahOnly, signal, query, forceRefresh)
@@ -711,7 +818,8 @@ class StockRepository(
         forceRefresh: Boolean = false
     ): RepoResult<ScreenerResponse> {
         val settings = settingsDataStore.settingsFlow.first()
-        val cacheKey = "screener_${syariahOnly}_${signal}_${query.trim().uppercase()}"
+        val serverKey = serverCachePrefix(settings.baseUrl)
+        val cacheKey = "screener_${serverKey}_${syariahOnly}_${signal}_${query.trim().uppercase()}"
         val adapter = DynamicServerClient.moshi.adapter(ScreenerResponse::class.java)
 
         if (settings.baseUrl.isBlank()) {
@@ -778,12 +886,15 @@ class StockRepository(
                     asOf = item.asOf
                 )
             )
-            if (item.price != null && item.price > 0.0) {
+            if (item.price != null && item.price.isFinite() && item.price > 0.0) {
                 priceSnapshots[t] = item.price
             }
         }
         watchlistDao.syncMarketSnapshotsBatch(batchUpdates)
         if (priceSnapshots.isNotEmpty()) {
+            priceSnapshots.forEach { (ticker, price) ->
+                portfolioDao.updateTickerPrice(ticker, price)
+            }
             evaluatePriceAlertsWithSnapshots(priceSnapshots)
         }
     }
@@ -791,15 +902,23 @@ class StockRepository(
     private suspend fun fallbackScreenerCache(
         cacheKey: String,
         reason: String,
-        needsConfig: Boolean = false
+        needsConfig: Boolean = false,
+        syariahOnly: Boolean? = null,
+        signal: String = "ALL",
+        query: String = ""
     ): RepoResult<ScreenerResponse> {
         val adapter = DynamicServerClient.moshi.adapter(ScreenerResponse::class.java)
         val cached = cacheDao.getScreener(cacheKey)
         if (cached != null) {
             val parsed = runCatching { adapter.fromJson(cached.jsonPayload) }.getOrNull()
             if (parsed != null) {
+                val effective = if (syariahOnly != null) {
+                    applyScreenerFilters(parsed, syariahOnly, signal, query)
+                } else {
+                    parsed
+                }
                 return RepoResult.Success(
-                    data = parsed,
+                    data = effective,
                     isFromCache = true,
                     cachedAtMillis = cached.cachedAt,
                     warningMessage = reason
@@ -823,7 +942,8 @@ class StockRepository(
 
         if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
             val yahooSymbol = YahooFinanceClient.toYahooIdxSymbol(ticker)
-            val cacheKey = "standalone_${ticker}_${period}_${interval}_${settings.tradingProfile.name}"
+            val syariahScope = if (settings.syariahOnlyDefault) "syariah" else "all"
+            val cacheKey = "standalone_${ticker}_${period}_${interval}_${settings.tradingProfile.name}_$syariahScope"
             val cached = cacheDao.getStockDetail(cacheKey)
             if (!forceRefresh && cached != null && (System.currentTimeMillis() - cached.cachedAt) < currentCacheTtlMs()) {
                 val parsed = runCatching { adapter.fromJson(cached.jsonPayload) }.getOrNull()
@@ -860,7 +980,7 @@ class StockRepository(
                         )
                     }
                     val fundDeferred = async {
-                        runCatching {
+                        runSuspendCatching {
                             YahooFinanceClient.fetchFundamentalSummary(
                                 symbol = yahooSymbol,
                                 fallbackCurrency = "IDR"
@@ -875,7 +995,7 @@ class StockRepository(
                     return@withContext RepoResult.Error("Data candlestick kosong untuk $ticker di Yahoo Finance.")
                 }
 
-                val ihsgBars = runCatching { getIhsgBarsStandalone(false) }.getOrDefault(emptyList())
+                val ihsgBars = runSuspendCatching { getIhsgBarsStandalone(false) }.getOrDefault(emptyList())
                 val regimeStatus = if (ihsgBars.isNotEmpty()) {
                     LocalAnalyticsEngine.analyzeRegime(ihsgBars).status ?: "DEFENSIVE"
                 } else "DEFENSIVE"
@@ -908,7 +1028,8 @@ class StockRepository(
                     ihsgBars = ihsgBars,
                     regimeStatus = regimeStatus,
                     fundamental = fundamentalDto,
-                    tradingProfile = settings.tradingProfile
+                    tradingProfile = settings.tradingProfile,
+                    syariahOnly = settings.syariahOnlyDefault
                 ).detailResponse
 
                 // Resample to 1W candles ONLY for chart display when interval == "1wk"; keep all 1D quantitative metrics intact.
@@ -954,7 +1075,8 @@ class StockRepository(
         }
 
         // SAHAM_BOT_SERVER mode
-        val cacheKey = "${ticker}_${period}_${interval}"
+        val serverKey = serverCachePrefix(settings.baseUrl)
+        val cacheKey = "server_${serverKey}_${ticker}_${period}_${interval}"
         if (settings.baseUrl.isBlank()) {
             return@withContext fallbackDetailCache(
                 cacheKey = cacheKey,
@@ -1029,7 +1151,7 @@ class StockRepository(
         val ticker = rawTicker.uppercase().trim().removeSuffix(".JK")
         if (ticker.isEmpty() || !isNetworkAvailable()) return null
         val settings = settingsDataStore.settingsFlow.first()
-        return runCatching {
+        return runSuspendCatching {
             val yahooSymbol = YahooFinanceClient.toYahooIdxSymbol(ticker)
             val payload = YahooFinanceClient.fetchHistoricalOhlcv(
                 symbol = yahooSymbol,
@@ -1037,8 +1159,8 @@ class StockRepository(
                 interval = "1d"
             )
             val bars = YahooFinanceMapper.toRawBars(payload.candles)
-            if (bars.size < 20) return@runCatching null
-            val ihsgBars = runCatching { getIhsgBarsStandalone(false) }.getOrDefault(emptyList())
+            if (bars.size < 20) return@runSuspendCatching null
+            val ihsgBars = runSuspendCatching { getIhsgBarsStandalone(false) }.getOrDefault(emptyList())
             val regimeStatus = if (ihsgBars.isNotEmpty()) {
                 LocalAnalyticsEngine.analyzeRegime(ihsgBars).status ?: "DEFENSIVE"
             } else "DEFENSIVE"
@@ -1066,7 +1188,8 @@ class StockRepository(
                 bars = bars,
                 ihsgBars = ihsgBars,
                 regimeStatus = regimeStatus,
-                tradingProfile = settings.tradingProfile
+                tradingProfile = settings.tradingProfile,
+                syariahOnly = settings.syariahOnlyDefault
             ).screenerItem
             if (item.price != null && item.price > 0.0) {
                 portfolioDao.updateTickerPrice(ticker, item.price)
@@ -1200,6 +1323,7 @@ class StockRepository(
         val exists = watchlistDao.observeIsWatchlisted(cleanTicker).first()
         if (exists) {
             watchlistDao.deleteByTicker(cleanTicker)
+            runSuspendCatching { cloudSyncRepository?.deleteCloudWatchlist(cleanTicker) }
         } else {
             watchlistDao.upsert(
                 WatchlistEntity(
@@ -1222,6 +1346,7 @@ class StockRepository(
         val exists = watchlistDao.observeIsWatchlisted(cleanTicker).first()
         if (exists) {
             watchlistDao.deleteByTicker(cleanTicker)
+            runSuspendCatching { cloudSyncRepository?.deleteCloudWatchlist(cleanTicker) }
         } else {
             watchlistDao.upsert(
                 WatchlistEntity(
@@ -1240,7 +1365,9 @@ class StockRepository(
     }
 
     suspend fun removeWatchlist(ticker: String) {
-        watchlistDao.deleteByTicker(ticker.uppercase().trim())
+        val cleanTicker = ticker.uppercase().trim()
+        watchlistDao.deleteByTicker(cleanTicker)
+        runSuspendCatching { cloudSyncRepository?.deleteCloudWatchlist(cleanTicker) }
         SahamBotWidgetProvider.requestUpdate(context)
     }
 
@@ -1260,6 +1387,7 @@ class StockRepository(
         sellPrice: Double,
         notes: String
     ): RealizedTradeEntity {
+        val cleanTicker = position.ticker.uppercase().trim().removeSuffix(".JK")
         val actualLots = sellLots.coerceIn(1, position.lots.coerceAtLeast(1))
         val roundedSell = BeiPricing.roundToBeiFraction(sellPrice)
         val shares = actualLots * BeiPricing.SHARES_PER_LOT
@@ -1267,6 +1395,8 @@ class StockRepository(
         val sellProceedsNet = shares * roundedSell * (1.0 - BeiPricing.SELL_FEE_RATE)
         val realizedPnl = sellProceedsNet - buyCost
         val realizedPct = if (buyCost > 0.0) (realizedPnl / buyCost) * 100.0 else 0.0
+        val sellDateWib = BeiPricing.currentWibDateIso()
+        val buyDateWib = position.orderDateWib.trim().ifBlank { sellDateWib }
 
         val disciplinePrefix = when {
             position.notes.contains("[PATUH]", ignoreCase = true) -> "[PATUH]"
@@ -1284,6 +1414,77 @@ class StockRepository(
             trimmedExitNotes
         }
 
+        // Populate execution journal metrics from signal_history, position parameters, and cached OHLCV candles
+        val matchedSignal = runSuspendCatching {
+            database.signalHistoryDao().findLatestSignalOnOrBefore(cleanTicker, buyDateWib.take(10))
+        }.getOrNull()
+        val resolvedSignalPrice = matchedSignal?.entryPrice?.takeIf { it.isFinite() && it > 0.0 }
+            ?: position.entryPrice.takeIf { it.isFinite() && it > 0.0 }
+        val resolvedSlippagePct = if (
+            resolvedSignalPrice != null &&
+            resolvedSignalPrice > 0.0 &&
+            position.entryPrice.isFinite() &&
+            position.entryPrice > 0.0
+        ) {
+            (((position.entryPrice - resolvedSignalPrice) / resolvedSignalPrice) * 100.0)
+                .takeIf { it.isFinite() }
+        } else {
+            null
+        }
+        val resolvedInitialSl = position.stopLoss.takeIf { it.isFinite() && it > 0.0 }
+        val resolvedRMultiple = if (
+            resolvedInitialSl != null &&
+            resolvedInitialSl < position.entryPrice &&
+            position.entryPrice.isFinite() &&
+            position.entryPrice > 0.0
+        ) {
+            val riskPerShareNet = (position.entryPrice * (1.0 + BeiPricing.BUY_FEE_RATE)) -
+                (resolvedInitialSl * (1.0 - BeiPricing.SELL_FEE_RATE))
+            val pnlPerShareNet = (roundedSell * (1.0 - BeiPricing.SELL_FEE_RATE)) -
+                (position.entryPrice * (1.0 + BeiPricing.BUY_FEE_RATE))
+            if (riskPerShareNet > 0.0) {
+                (pnlPerShareNet / riskPerShareNet).takeIf { it.isFinite() }
+            } else null
+        } else {
+            null
+        }
+        val resolvedThesis = position.notes.trim().ifBlank { finalNotes }.take(240)
+
+        var resolvedMaePct: Double? = null
+        var resolvedMfePct: Double? = null
+        if (position.entryPrice.isFinite() && position.entryPrice > 0.0) {
+            val cachedDetail = runSuspendCatching {
+                cacheDao.findLatestStockDetailForTicker(cleanTicker)
+            }.getOrNull()
+            val detailObj = cachedDetail?.let {
+                runCatching {
+                    DynamicServerClient.moshi.adapter(StockDetailResponse::class.java).fromJson(it.jsonPayload)
+                }.getOrNull()
+            }
+            val startIso = buyDateWib.take(10)
+            val endIso = sellDateWib.take(10)
+            val windowCandles = detailObj?.candles.orEmpty().filter { candle ->
+                val day = candle.timestamp.take(10)
+                day.length == 10 && day >= startIso && day <= endIso
+            }
+            if (windowCandles.isNotEmpty()) {
+                val minLow = windowCandles.mapNotNull { it.low?.takeIf { v -> v.isFinite() && v > 0.0 } }.minOrNull()
+                val maxHigh = windowCandles.mapNotNull { it.high?.takeIf { v -> v.isFinite() && v > 0.0 } }.maxOrNull()
+                if (minLow != null) {
+                    val worstPrice = minOf(minLow, roundedSell)
+                    resolvedMaePct = (((worstPrice - position.entryPrice) / position.entryPrice) * 100.0)
+                        .coerceAtMost(0.0)
+                        .takeIf { it.isFinite() }
+                }
+                if (maxHigh != null) {
+                    val bestPrice = maxOf(maxHigh, roundedSell)
+                    resolvedMfePct = (((bestPrice - position.entryPrice) / position.entryPrice) * 100.0)
+                        .coerceAtLeast(0.0)
+                        .takeIf { it.isFinite() }
+                }
+            }
+        }
+
         val trade = RealizedTradeEntity(
             ticker = position.ticker,
             name = position.name,
@@ -1295,14 +1496,21 @@ class StockRepository(
             sellProceedsNetIdr = sellProceedsNet,
             realizedPnlIdr = realizedPnl,
             realizedPnlPct = realizedPct,
-            buyDateWib = position.orderDateWib,
-            sellDateWib = BeiPricing.currentWibDateIso(),
-            notes = finalNotes
+            buyDateWib = buyDateWib,
+            sellDateWib = sellDateWib,
+            notes = finalNotes,
+            signalPrice = resolvedSignalPrice,
+            slippagePct = resolvedSlippagePct,
+            maePct = resolvedMaePct,
+            mfePct = resolvedMfePct,
+            rMultiple = resolvedRMultiple,
+            initialStopLoss = resolvedInitialSl,
+            thesisSummary = resolvedThesis
         )
+        val remainingLots = position.lots - actualLots
         database.withTransaction {
             realizedTradeDao.insert(trade)
 
-            val remainingLots = position.lots - actualLots
             if (remainingLots <= 0) {
                 portfolioDao.deleteById(position.id)
             } else {
@@ -1314,12 +1522,20 @@ class StockRepository(
                 )
             }
         }
+        if (remainingLots <= 0) {
+            clearExitBindingDedupPrefs(position.id)
+            runSuspendCatching { cloudSyncRepository?.deleteCloudPosition(position.ticker, position.createdAt) }
+        }
         SahamBotWidgetProvider.requestUpdate(context)
         return trade
     }
 
     suspend fun deleteRealizedTrade(id: Long) {
+        val existing = realizedTradeDao.getById(id)
         realizedTradeDao.deleteById(id)
+        if (existing != null) {
+            runSuspendCatching { cloudSyncRepository?.deleteCloudRealizedTrade(existing.ticker, existing.closedAt) }
+        }
     }
 
     suspend fun addDividend(
@@ -1353,7 +1569,11 @@ class StockRepository(
     }
 
     suspend fun deleteDividend(id: Long) {
+        val existing = dividendDao.getById(id)
         dividendDao.deleteById(id)
+        if (existing != null) {
+            runSuspendCatching { cloudSyncRepository?.deleteCloudDividend(existing.ticker, existing.recordedAt) }
+        }
         SahamBotWidgetProvider.requestUpdate(context)
     }
 
@@ -1376,22 +1596,27 @@ class StockRepository(
         )
         refreshSyariahOverridesInMemory()
         cacheDao.clearScreenerCache()
+        cacheDao.clearDetailCache()
     }
 
     suspend fun deleteSyariahOverride(rawTicker: String) {
         val cleanTicker = rawTicker.uppercase().trim().removeSuffix(".JK")
         syariahOverrideDao.deleteByTicker(cleanTicker)
-        cloudSyncRepository?.deleteCloudSyariahOverride(cleanTicker)
+        runSuspendCatching { cloudSyncRepository?.deleteCloudSyariahOverride(cleanTicker) }
         refreshSyariahOverridesInMemory()
         cacheDao.clearScreenerCache()
+        cacheDao.clearDetailCache()
     }
 
     suspend fun resetSyariahOverrides() {
         val all = syariahOverrideDao.getAllOnce()
         syariahOverrideDao.clearAll()
-        all.forEach { cloudSyncRepository?.deleteCloudSyariahOverride(it.ticker) }
+        all.forEach { override ->
+            runSuspendCatching { cloudSyncRepository?.deleteCloudSyariahOverride(override.ticker) }
+        }
         refreshSyariahOverridesInMemory()
         cacheDao.clearScreenerCache()
+        cacheDao.clearDetailCache()
     }
 
     private suspend fun refreshSyariahOverridesInMemory() {
@@ -1419,11 +1644,11 @@ class StockRepository(
         return try {
             coroutineScope {
                 val newsDeferred = async(Dispatchers.IO) {
-                    runCatching { YahooFinanceClient.fetchTickerNews(cleanTicker, newsCount = 8) }
+                    runSuspendCatching { YahooFinanceClient.fetchTickerNews(cleanTicker, newsCount = 8) }
                         .getOrDefault(emptyList())
                 }
                 val actionsDeferred = async(Dispatchers.IO) {
-                    runCatching { YahooFinanceClient.fetchCorporateActions(cleanTicker) }
+                    runSuspendCatching { YahooFinanceClient.fetchCorporateActions(cleanTicker) }
                         .getOrDefault(emptyList())
                 }
                 val news = newsDeferred.await()
@@ -1460,73 +1685,129 @@ class StockRepository(
         }
         return try {
             val remoteSnapshot = cloud.pullAll().getOrElse { return Result.failure(it) }
+            val lastSyncAtMs = getLastCloudSyncAtMillis()
             var pulledCount = 0
 
-            // 1. Merge remote Watchlist -> Local Room
-            val localWatchlistMap = watchlistDao.getAllOnce().associateBy { it.ticker }
-            remoteSnapshot.watchlist.forEach { remote ->
-                val local = localWatchlistMap[remote.ticker]
-                if (local == null || remote.addedAt > local.addedAt) {
-                    watchlistDao.upsert(remote)
-                    pulledCount++
+            database.withTransaction {
+                // 1. Merge remote Watchlist -> Local Room
+                val localWatchlistMap = watchlistDao.getAllOnce().associateBy { it.ticker }
+                remoteSnapshot.watchlist.forEach { remote ->
+                    val local = localWatchlistMap[remote.ticker]
+                    if (local == null || remote.addedAt > local.addedAt) {
+                        watchlistDao.upsert(remote)
+                        pulledCount++
+                    }
                 }
-            }
 
-            // 2. Merge remote Positions -> Local Room
-            val existingPosKeys = portfolioDao.getAllOnce()
-                .map { "${it.ticker}_${it.createdAt}" }
-                .toHashSet()
-            remoteSnapshot.positions.forEach { p ->
-                val key = "${p.ticker}_${p.createdAt}"
-                if (existingPosKeys.add(key)) {
-                    portfolioDao.insert(p)
-                    pulledCount++
+                // 2. Merge remote Positions -> Local Room (insert new + update newer remote changes)
+                val localPositionsByKey = portfolioDao.getAllOnce()
+                    .associateBy { "${it.ticker}_${it.createdAt}" }
+                    .toMutableMap()
+                remoteSnapshot.positions.forEach { remote ->
+                    val key = "${remote.ticker}_${remote.createdAt}"
+                    val local = localPositionsByKey[key]
+                    if (local == null) {
+                        val insertedId = portfolioDao.insert(remote)
+                        localPositionsByKey[key] = remote.copy(id = insertedId)
+                        pulledCount++
+                    } else {
+                        val remoteUpdatedMs = remoteSnapshot.positionUpdatedAtMillis[key] ?: 0L
+                        val isRemoteNewer = if (lastSyncAtMs > 0L) {
+                            remoteUpdatedMs > lastSyncAtMs
+                        } else {
+                            remoteUpdatedMs > local.createdAt
+                        }
+                        val differs = local.status != remote.status ||
+                            local.orderValidity != remote.orderValidity ||
+                            local.lots != remote.lots ||
+                            local.entryPrice != remote.entryPrice ||
+                            local.stopLoss != remote.stopLoss ||
+                            local.takeProfit1 != remote.takeProfit1 ||
+                            local.orderDateWib != remote.orderDateWib ||
+                            local.lastPrice != remote.lastPrice ||
+                            local.notes != remote.notes ||
+                            local.name != remote.name ||
+                            local.isSyariah != remote.isSyariah
+                        if (isRemoteNewer && differs) {
+                            val updated = remote.copy(id = local.id)
+                            portfolioDao.update(updated)
+                            localPositionsByKey[key] = updated
+                            pulledCount++
+                        }
+                    }
                 }
-            }
 
-            // 3. Merge remote Realized Trades -> Local Room
-            val existingRealizedKeys = realizedTradeDao.getAllOnce()
-                .map { "${it.ticker}_${it.closedAt}" }
-                .toHashSet()
-            remoteSnapshot.realizedTrades.forEach { t ->
-                val key = "${t.ticker}_${t.closedAt}"
-                if (existingRealizedKeys.add(key)) {
-                    realizedTradeDao.insert(t)
-                    pulledCount++
+                // 3. Merge remote Realized Trades -> Local Room
+                val existingRealizedKeys = realizedTradeDao.getAllOnce()
+                    .map { "${it.ticker}_${it.closedAt}" }
+                    .toHashSet()
+                remoteSnapshot.realizedTrades.forEach { t ->
+                    val key = "${t.ticker}_${t.closedAt}"
+                    if (existingRealizedKeys.add(key)) {
+                        realizedTradeDao.insert(t)
+                        pulledCount++
+                    }
                 }
-            }
 
-            // 4. Merge remote Dividends -> Local Room
-            val existingDivKeys = dividendDao.getAllOnce()
-                .map { "${it.ticker}_${it.recordedAt}" }
-                .toHashSet()
-            remoteSnapshot.dividends.forEach { d ->
-                val key = "${d.ticker}_${d.recordedAt}"
-                if (existingDivKeys.add(key)) {
-                    dividendDao.insert(d)
-                    pulledCount++
+                // 4. Merge remote Dividends -> Local Room
+                val existingDivKeys = dividendDao.getAllOnce()
+                    .map { "${it.ticker}_${it.recordedAt}" }
+                    .toHashSet()
+                remoteSnapshot.dividends.forEach { d ->
+                    val key = "${d.ticker}_${d.recordedAt}"
+                    if (existingDivKeys.add(key)) {
+                        dividendDao.insert(d)
+                        pulledCount++
+                    }
                 }
-            }
 
-            // 5. Merge remote Price Alerts -> Local Room
-            val existingAlertKeys = priceAlertDao.getAllOnce()
-                .map { "${it.ticker}_${it.createdAt}" }
-                .toHashSet()
-            remoteSnapshot.priceAlerts.forEach { a ->
-                val key = "${a.ticker}_${a.createdAt}"
-                if (existingAlertKeys.add(key)) {
-                    priceAlertDao.insert(a)
-                    pulledCount++
+                // 5. Merge remote Price Alerts -> Local Room (insert new + update newer remote changes)
+                val localAlertsByKey = priceAlertDao.getAllOnce()
+                    .associateBy { "${it.ticker}_${it.createdAt}" }
+                    .toMutableMap()
+                remoteSnapshot.priceAlerts.forEach { remote ->
+                    val key = "${remote.ticker}_${remote.createdAt}"
+                    val local = localAlertsByKey[key]
+                    if (local == null) {
+                        val insertedId = priceAlertDao.insert(remote)
+                        localAlertsByKey[key] = remote.copy(id = insertedId)
+                        pulledCount++
+                    } else {
+                        val remoteUpdatedMs = remoteSnapshot.alertUpdatedAtMillis[key] ?: 0L
+                        val isRemoteNewer = if (lastSyncAtMs > 0L) {
+                            remoteUpdatedMs > lastSyncAtMs
+                        } else {
+                            remoteUpdatedMs > local.createdAt ||
+                                (remote.triggeredAt ?: 0L) > (local.triggeredAt ?: 0L)
+                        }
+                        val differs = local.stockName != remote.stockName ||
+                            local.condition != remote.condition ||
+                            local.targetPrice != remote.targetPrice ||
+                            local.isActive != remote.isActive ||
+                            local.triggeredAt != remote.triggeredAt ||
+                            local.triggeredPrice != remote.triggeredPrice ||
+                            local.notes != remote.notes
+                        if (isRemoteNewer && differs) {
+                            val updated = remote.copy(
+                                id = local.id,
+                                alertType = local.alertType,
+                                lastKnownState = if (remote.isActive) "" else local.lastKnownState
+                            )
+                            priceAlertDao.update(updated)
+                            localAlertsByKey[key] = updated
+                            pulledCount++
+                        }
+                    }
                 }
-            }
 
-            // 6. Merge remote Syariah Overrides -> Local Room
-            val localOverrides = syariahOverrideDao.getAllOnce().associateBy { it.ticker }
-            remoteSnapshot.syariahOverrides.forEach { remote ->
-                val local = localOverrides[remote.ticker]
-                if (local == null || remote.updatedAt > local.updatedAt) {
-                    syariahOverrideDao.upsert(remote)
-                    pulledCount++
+                // 6. Merge remote Syariah Overrides -> Local Room
+                val localOverrides = syariahOverrideDao.getAllOnce().associateBy { it.ticker }
+                remoteSnapshot.syariahOverrides.forEach { remote ->
+                    val local = localOverrides[remote.ticker]
+                    if (local == null || remote.updatedAt > local.updatedAt) {
+                        syariahOverrideDao.upsert(remote)
+                        pulledCount++
+                    }
                 }
             }
             refreshSyariahOverridesInMemory()
@@ -1541,12 +1822,15 @@ class StockRepository(
                 syariahOverrides = syariahOverrideDao.getAllOnce()
             )
             val pushedCount = cloud.pushAll(mergedLocal).getOrElse { return Result.failure(it) }
+            val syncedAtMillis = System.currentTimeMillis()
+            setLastCloudSyncAtMillis(syncedAtMillis)
             SahamBotWidgetProvider.requestUpdate(context)
 
             Result.success(
                 CloudSyncResult(
                     pushedCount = pushedCount,
-                    pulledCount = pulledCount
+                    pulledCount = pulledCount,
+                    syncedAtMillis = syncedAtMillis
                 )
             )
         } catch (e: CancellationException) {
@@ -1562,7 +1846,12 @@ class StockRepository(
     }
 
     suspend fun deletePortfolioPosition(id: Long) {
+        val existing = portfolioDao.getById(id)
         portfolioDao.deleteById(id)
+        clearExitBindingDedupPrefs(id)
+        if (existing != null) {
+            runSuspendCatching { cloudSyncRepository?.deleteCloudPosition(existing.ticker, existing.createdAt) }
+        }
         SahamBotWidgetProvider.requestUpdate(context)
     }
 
@@ -1611,52 +1900,66 @@ class StockRepository(
     suspend fun importBackupJson(uri: Uri): Result<BackupRestoreSummary> = withContext(Dispatchers.IO) {
         val readResult = LocalBackupManager.readTextFromUri(context, uri)
         val rawJson = readResult.getOrElse { return@withContext Result.failure(it) }
-        runCatching {
+        runSuspendCatching {
             val payload = LocalBackupManager.parseJsonBackup(rawJson)
+            val fallbackDate = BeiPricing.currentWibDateIso()
 
+            var importedWatchlist = 0
             var importedPositions = 0
             var importedRealized = 0
             var importedAlerts = 0
             var importedDividends = 0
+            var importedOverrides = 0
 
             database.withTransaction {
                 payload.watchlist.forEach { w ->
+                    val cleanTicker = w.ticker.uppercase().trim().removeSuffix(".JK")
+                    if (cleanTicker.length !in 2..12) return@forEach
                     watchlistDao.upsert(
                         WatchlistEntity(
-                            ticker = w.ticker.uppercase().trim(),
-                            name = w.name,
+                            ticker = cleanTicker,
+                            name = w.name.trim().ifBlank { cleanTicker }.take(140),
                             isSyariah = w.isSyariah,
-                            lastPrice = w.lastPrice,
-                            changePercent = w.changePercent,
-                            verdict = w.verdict,
-                            powerScore = w.powerScore,
-                            asOf = w.asOf,
-                            addedAt = w.addedAt
+                            lastPrice = w.lastPrice?.takeIf { it.isFinite() && it >= 0.0 },
+                            changePercent = w.changePercent?.takeIf { it.isFinite() }?.coerceIn(-100.0, 1000.0),
+                            verdict = w.verdict?.take(40),
+                            powerScore = w.powerScore?.coerceIn(0, 100),
+                            asOf = w.asOf?.take(40),
+                            addedAt = w.addedAt.coerceAtLeast(0L)
                         )
                     )
+                    importedWatchlist++
                 }
 
                 val existingPosKeys = portfolioDao.getAllOnce()
                     .map { "${it.ticker}_${it.status}_${it.lots}_${it.entryPrice}_${it.createdAt}" }
                     .toHashSet()
                 payload.portfolioPositions.forEach { p ->
-                    val key = "${p.ticker.uppercase().trim()}_${p.status}_${p.lots}_${p.entryPrice}_${p.createdAt}"
+                    val cleanTicker = p.ticker.uppercase().trim().removeSuffix(".JK")
+                    if (cleanTicker.length !in 2..12 || p.lots <= 0 || !p.entryPrice.isFinite() || p.entryPrice <= 0.0) {
+                        return@forEach
+                    }
+                    val normStatus = if (p.status.equals("OPEN", ignoreCase = true)) "OPEN" else "MATCHED"
+                    val normValidity = if (p.orderValidity.equals("DAY", ignoreCase = true)) "DAY" else "GTC"
+                    val safeLots = p.lots.coerceIn(1, 10_000_000)
+                    val safeCreatedAt = p.createdAt.coerceAtLeast(0L)
+                    val key = "${cleanTicker}_${normStatus}_${safeLots}_${p.entryPrice}_$safeCreatedAt"
                     if (existingPosKeys.add(key)) {
                         portfolioDao.insert(
                             PortfolioPositionEntity(
-                                ticker = p.ticker.uppercase().trim(),
-                                name = p.name,
+                                ticker = cleanTicker,
+                                name = p.name.trim().ifBlank { cleanTicker }.take(140),
                                 isSyariah = p.isSyariah,
-                                status = p.status,
-                                orderValidity = p.orderValidity,
-                                lots = p.lots,
+                                status = normStatus,
+                                orderValidity = normValidity,
+                                lots = safeLots,
                                 entryPrice = p.entryPrice,
-                                stopLoss = p.stopLoss,
-                                takeProfit1 = p.takeProfit1,
-                                orderDateWib = p.orderDateWib,
-                                lastPrice = p.lastPrice,
-                                notes = p.notes,
-                                createdAt = p.createdAt
+                                stopLoss = p.stopLoss.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
+                                takeProfit1 = p.takeProfit1.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
+                                orderDateWib = p.orderDateWib.trim().takeIf { it.length >= 8 }?.take(24) ?: fallbackDate,
+                                lastPrice = p.lastPrice?.takeIf { it.isFinite() && it >= 0.0 },
+                                notes = p.notes.take(400),
+                                createdAt = safeCreatedAt
                             )
                         )
                         importedPositions++
@@ -1667,24 +1970,42 @@ class StockRepository(
                     .map { "${it.ticker}_${it.lots}_${it.entryPrice}_${it.exitPrice}_${it.closedAt}" }
                     .toHashSet()
                 payload.realizedTrades.forEach { t ->
-                    val key = "${t.ticker.uppercase().trim()}_${t.lots}_${t.entryPrice}_${t.exitPrice}_${t.closedAt}"
+                    val cleanTicker = t.ticker.uppercase().trim().removeSuffix(".JK")
+                    if (cleanTicker.length !in 2..12 ||
+                        t.lots <= 0 ||
+                        !t.entryPrice.isFinite() || t.entryPrice <= 0.0 ||
+                        !t.exitPrice.isFinite() || t.exitPrice <= 0.0
+                    ) {
+                        return@forEach
+                    }
+                    val safeLots = t.lots.coerceIn(1, 10_000_000)
+                    val safeClosedAt = t.closedAt.coerceAtLeast(0L)
+                    val key = "${cleanTicker}_${safeLots}_${t.entryPrice}_${t.exitPrice}_$safeClosedAt"
                     if (existingRealizedKeys.add(key)) {
                         realizedTradeDao.insert(
                             RealizedTradeEntity(
-                                ticker = t.ticker.uppercase().trim(),
-                                name = t.name,
+                                ticker = cleanTicker,
+                                name = t.name.trim().ifBlank { cleanTicker }.take(140),
                                 isSyariah = t.isSyariah,
-                                lots = t.lots,
+                                lots = safeLots,
                                 entryPrice = t.entryPrice,
                                 exitPrice = t.exitPrice,
-                                buyCostIdr = t.buyCostIdr,
-                                sellProceedsNetIdr = t.sellProceedsNetIdr,
-                                realizedPnlIdr = t.realizedPnlIdr,
-                                realizedPnlPct = t.realizedPnlPct,
-                                buyDateWib = t.buyDateWib,
-                                sellDateWib = t.sellDateWib,
-                                notes = t.notes,
-                                closedAt = t.closedAt
+                                buyCostIdr = t.buyCostIdr.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
+                                sellProceedsNetIdr = t.sellProceedsNetIdr.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
+                                realizedPnlIdr = t.realizedPnlIdr.takeIf { it.isFinite() } ?: 0.0,
+                                realizedPnlPct = t.realizedPnlPct.takeIf { it.isFinite() } ?: 0.0,
+                                buyDateWib = t.buyDateWib.trim().takeIf { it.length >= 8 }?.take(24) ?: fallbackDate,
+                                sellDateWib = t.sellDateWib.trim().takeIf { it.length >= 8 }?.take(24) ?: fallbackDate,
+                                notes = t.notes.take(400),
+                                closedAt = safeClosedAt,
+                                signalPrice = t.signalPrice?.takeIf { it.isFinite() && it > 0.0 },
+                                slippagePct = t.slippagePct?.takeIf { it.isFinite() },
+                                maePct = t.maePct?.takeIf { it.isFinite() },
+                                mfePct = t.mfePct?.takeIf { it.isFinite() },
+                                rMultiple = t.rMultiple?.takeIf { it.isFinite() },
+                                alphaVsIhsgPct = t.alphaVsIhsgPct?.takeIf { it.isFinite() },
+                                initialStopLoss = t.initialStopLoss?.takeIf { it.isFinite() && it > 0.0 },
+                                thesisSummary = t.thesisSummary.take(240)
                             )
                         )
                         importedRealized++
@@ -1695,19 +2016,27 @@ class StockRepository(
                     .map { "${it.ticker}_${it.condition}_${it.targetPrice}_${it.createdAt}" }
                     .toHashSet()
                 payload.priceAlerts.forEach { a ->
-                    val key = "${a.ticker.uppercase().trim()}_${a.condition}_${a.targetPrice}_${a.createdAt}"
+                    val cleanTicker = a.ticker.uppercase().trim().removeSuffix(".JK")
+                    if (cleanTicker.length !in 2..12 || !a.targetPrice.isFinite() || a.targetPrice <= 0.0) {
+                        return@forEach
+                    }
+                    val normCondition = if (a.condition.equals("BELOW", ignoreCase = true)) "BELOW" else "ABOVE"
+                    val safeCreatedAt = a.createdAt.coerceAtLeast(0L)
+                    val key = "${cleanTicker}_${normCondition}_${a.targetPrice}_$safeCreatedAt"
                     if (existingAlertKeys.add(key)) {
                         priceAlertDao.insert(
                             PriceAlertEntity(
-                                ticker = a.ticker.uppercase().trim(),
-                                stockName = a.stockName,
-                                condition = a.condition,
+                                ticker = cleanTicker,
+                                stockName = a.stockName.trim().ifBlank { cleanTicker }.take(140),
+                                condition = normCondition,
                                 targetPrice = a.targetPrice,
                                 isActive = a.isActive,
-                                triggeredAt = a.triggeredAt,
-                                triggeredPrice = a.triggeredPrice,
-                                notes = a.notes,
-                                createdAt = a.createdAt
+                                triggeredAt = a.triggeredAt?.takeIf { it >= 0L },
+                                triggeredPrice = a.triggeredPrice?.takeIf { it.isFinite() && it >= 0.0 },
+                                notes = a.notes.take(400),
+                                createdAt = safeCreatedAt,
+                                alertType = a.alertType.ifBlank { "PRICE_TARGET" },
+                                lastKnownState = a.lastKnownState
                             )
                         )
                         importedAlerts++
@@ -1718,20 +2047,30 @@ class StockRepository(
                     .map { "${it.ticker}_${it.lots}_${it.dividendPerShare}_${it.payDateWib}_${it.recordedAt}" }
                     .toHashSet()
                 payload.dividends.forEach { d ->
-                    val key = "${d.ticker.uppercase().trim()}_${d.lots}_${d.dividendPerShare}_${d.payDateWib}_${d.recordedAt}"
+                    val cleanTicker = d.ticker.uppercase().trim().removeSuffix(".JK")
+                    if (cleanTicker.length !in 2..12 ||
+                        d.lots <= 0 ||
+                        !d.dividendPerShare.isFinite() || d.dividendPerShare <= 0.0
+                    ) {
+                        return@forEach
+                    }
+                    val safeLots = d.lots.coerceIn(1, 10_000_000)
+                    val safePayDate = d.payDateWib.trim().takeIf { it.length >= 8 }?.take(24) ?: fallbackDate
+                    val safeRecordedAt = d.recordedAt.coerceAtLeast(0L)
+                    val key = "${cleanTicker}_${safeLots}_${d.dividendPerShare}_${safePayDate}_$safeRecordedAt"
                     if (existingDivKeys.add(key)) {
                         dividendDao.insert(
                             DividendEntity(
-                                ticker = d.ticker.uppercase().trim(),
-                                name = d.name,
-                                lots = d.lots,
+                                ticker = cleanTicker,
+                                name = d.name.trim().ifBlank { cleanTicker }.take(140),
+                                lots = safeLots,
                                 dividendPerShare = d.dividendPerShare,
-                                grossAmountIdr = d.grossAmountIdr,
-                                taxPct = d.taxPct,
-                                netAmountIdr = d.netAmountIdr,
-                                payDateWib = d.payDateWib,
-                                notes = d.notes,
-                                recordedAt = d.recordedAt
+                                grossAmountIdr = d.grossAmountIdr.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
+                                taxPct = d.taxPct.takeIf { it.isFinite() }?.coerceIn(0.0, 50.0) ?: 0.0,
+                                netAmountIdr = d.netAmountIdr.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
+                                payDateWib = safePayDate,
+                                notes = d.notes.take(400),
+                                recordedAt = safeRecordedAt
                             )
                         )
                         importedDividends++
@@ -1739,19 +2078,24 @@ class StockRepository(
                 }
 
                 payload.syariahOverrides.forEach { o ->
+                    val cleanTicker = o.ticker.uppercase().trim().removeSuffix(".JK")
+                    if (cleanTicker.length !in 2..12) return@forEach
                     syariahOverrideDao.upsert(
                         SyariahOverrideEntity(
-                            ticker = o.ticker.uppercase().trim(),
+                            ticker = cleanTicker,
                             isSyariah = o.isSyariah,
-                            desPeriod = o.desPeriod,
-                            notes = o.notes,
-                            updatedAt = o.updatedAt
+                            desPeriod = o.desPeriod.trim().ifBlank { "DES OJK Kustom" }.take(60),
+                            notes = o.notes.take(300),
+                            updatedAt = o.updatedAt.coerceAtLeast(0L)
                         )
                     )
+                    importedOverrides++
                 }
             }
-            if (payload.syariahOverrides.isNotEmpty()) {
+            if (importedOverrides > 0) {
                 refreshSyariahOverridesInMemory()
+                cacheDao.clearScreenerCache()
+                cacheDao.clearDetailCache()
             }
 
             var settingsRestored = false
@@ -1763,20 +2107,26 @@ class StockRepository(
                     backupSettings
                 }
                 settingsDataStore.restoreSettings(effectiveSettings)
-                runCatching {
-                    PriceAlertWorkScheduler.syncSchedule(context, effectiveSettings.backgroundAlertsEnabled)
+                val restoredSettings = settingsDataStore.settingsFlow.first()
+                DynamicServerClient.configureFailover(
+                    restoredSettings.backupBaseUrl,
+                    restoredSettings.backupApiKey
+                )
+                runSuspendCatching {
+                    PriceAlertWorkScheduler.syncSchedule(context, restoredSettings.backgroundAlertsEnabled)
+                    MarketAutomationScheduler.syncAll(context, restoredSettings)
                 }
                 settingsRestored = true
             }
 
             SahamBotWidgetProvider.requestUpdate(context)
             BackupRestoreSummary(
-                watchlistCount = payload.watchlist.size,
+                watchlistCount = importedWatchlist,
                 positionsCount = importedPositions,
                 realizedCount = importedRealized,
                 alertsCount = importedAlerts,
                 dividendsCount = importedDividends,
-                syariahOverridesCount = payload.syariahOverrides.size,
+                syariahOverridesCount = importedOverrides,
                 settingsRestored = settingsRestored
             )
         }
@@ -1788,6 +2138,7 @@ class StockRepository(
         YahooFinanceClient.clearRuntimeCaches()
         cacheDao.clearScreenerCache()
         cacheDao.clearDetailCache()
+        cacheDao.clearRegimeCache()
     }
 
     // --- Local Room Backtest Simulations ---
@@ -2005,14 +2356,31 @@ class StockRepository(
 
     suspend fun togglePriceAlert(id: Long, active: Boolean) {
         if (active) {
+            val existing = priceAlertDao.getById(id)
             priceAlertDao.reactivate(id)
+            if (existing != null) {
+                val cleanTicker = existing.ticker.uppercase().trim().removeSuffix(".JK")
+                runSuspendCatching {
+                    database.alertStatusLogDao().deleteByKey("PRICE_TARGET_${cleanTicker}_$id")
+                }
+            }
         } else {
             priceAlertDao.setActive(id, false)
         }
     }
 
     suspend fun deletePriceAlert(id: Long) {
+        val existing = priceAlertDao.getById(id)
         priceAlertDao.deleteById(id)
+        if (existing != null) {
+            val cleanTicker = existing.ticker.uppercase().trim().removeSuffix(".JK")
+            runSuspendCatching {
+                database.alertStatusLogDao().deleteByKey("PRICE_TARGET_${cleanTicker}_$id")
+            }
+            runSuspendCatching {
+                cloudSyncRepository?.deleteCloudAlert(existing.ticker, existing.createdAt)
+            }
+        }
     }
 
     suspend fun evaluatePriceAlertsWithSnapshots(priceMap: Map<String, Double>): List<PriceAlertEntity> {
@@ -2059,7 +2427,7 @@ class StockRepository(
 
     suspend fun checkAllActivePriceAlertsNow(): Result<PriceAlertCheckSummary> = withContext(Dispatchers.IO) {
         val activeAlerts = priceAlertDao.getActiveAlerts()
-        val matchedPositions = runCatching {
+        val matchedPositions = runSuspendCatching {
             portfolioDao.getAllOnce().filter { it.status.equals("MATCHED", ignoreCase = true) }
         }.getOrDefault(emptyList())
         if (activeAlerts.isEmpty() && matchedPositions.isEmpty()) {
@@ -2081,7 +2449,7 @@ class StockRepository(
         try {
             val priceMap = mutableMapOf<String, Double>()
             // Fast batch spark quote call first, then fallback to per-ticker real-time quote for any missing ticker
-            val sparkQuotes = runCatching {
+            val sparkQuotes = runSuspendCatching {
                 YahooFinanceClient.fetchBatchSparkQuotes(distinctTickers)
             }.getOrDefault(emptyMap())
             sparkQuotes.forEach { (ticker, quote) ->
@@ -2100,7 +2468,7 @@ class StockRepository(
                         async(Dispatchers.IO) {
                             semaphore.withPermit {
                                 val symbol = YahooFinanceClient.toYahooIdxSymbol(ticker)
-                                val quote = runCatching { YahooFinanceClient.fetchRealTimeTicker(symbol) }.getOrNull()
+                                val quote = runSuspendCatching { YahooFinanceClient.fetchRealTimeTicker(symbol) }.getOrNull()
                                 val price = quote?.lastPrice
                                 if (price != null && price.isFinite() && price > 0.0) {
                                     Triple(ticker, price, quote.changePercent)
@@ -2125,7 +2493,7 @@ class StockRepository(
                 SahamBotWidgetProvider.requestUpdate(context)
             }
             val triggered = evaluatePriceAlertsWithSnapshots(priceMap)
-            runCatching { evaluatePortfolioExitBindingAlerts(matchedPositions, priceMap) }
+            runSuspendCatching { evaluatePortfolioExitBindingAlerts(matchedPositions, priceMap) }
             Result.success(
                 PriceAlertCheckSummary(
                     checkedTickers = priceMap.size,
@@ -2148,44 +2516,55 @@ class StockRepository(
         val activePositions = matchedPositions.filter { it.lots > 0 }
         if (activePositions.isEmpty()) return
         val prefs = context.applicationContext.getSharedPreferences(
-            "sahambot_exit_binding_dedup",
+            PREFS_EXIT_BINDING_DEDUP,
             Context.MODE_PRIVATE
         )
+        val todayWib = IdxMarketHours.formatDateWib()
 
         activePositions.forEach { pos ->
             val ticker = pos.ticker.uppercase().trim()
             val livePrice = priceMap[ticker] ?: pos.lastPrice ?: return@forEach
-            if (!livePrice.isFinite() || livePrice <= 0.0 || pos.entryPrice <= 0.0) return@forEach
-
-            // Trigger 1: Exit Parsial 50% (exit_partial: min(TP1, entry * 1.04), fallback entry * 1.04 when TP1 <= 0)
-            val rawPartialTarget = if (pos.takeProfit1 > 0.0) {
-                minOf(pos.takeProfit1, pos.entryPrice * 1.04)
-            } else {
-                pos.entryPrice * 1.04
+            if (!livePrice.isFinite() || livePrice <= 0.0 || !pos.entryPrice.isFinite() || pos.entryPrice <= 0.0) {
+                return@forEach
             }
-            val partialTarget = BeiPricing.roundToBeiFraction(rawPartialTarget)
-            if (partialTarget > 0.0 && livePrice >= partialTarget) {
-                val key = "partial_${pos.id}"
-                if (!prefs.getBoolean(key, false)) {
-                    PriceAlertNotifier.notifyStatusChangeAlert(
-                        context = context,
-                        notificationId = 71000 + (pos.id % 1000).toInt(),
-                        title = "Exit Parsial 50% — $ticker",
-                        body = "Harga ${BeiPricing.formatPriceIdr(livePrice)} menyentuh target Segmen 1 (${BeiPricing.formatPriceIdr(partialTarget)}). Realisasikan 50%, sisanya trail Chandelier.",
-                        ticker = ticker
-                    )
-                    prefs.edit().putBoolean(key, true).apply()
+            val safeIdOffset = ((pos.id and 0x7FFF_FFFFL) % 1_000L).toInt()
+
+            // Trigger 1: Exit Parsial 50% (requires >= 2 lots in BEI; ignore invalid 0 < TP1 <= entryPrice)
+            val hasInvalidTp1 = pos.takeProfit1.isFinite() && pos.takeProfit1 > 0.0 && pos.takeProfit1 <= pos.entryPrice
+            if (pos.lots >= 2 && !hasInvalidTp1) {
+                val validTp1 = pos.takeProfit1.takeIf { it.isFinite() && it > pos.entryPrice }
+                val rawPartialTarget = if (validTp1 != null) {
+                    minOf(validTp1, pos.entryPrice * 1.04)
+                } else {
+                    pos.entryPrice * 1.04
+                }
+                val partialTarget = BeiPricing.roundToBeiFraction(rawPartialTarget)
+                if (partialTarget > pos.entryPrice && livePrice >= partialTarget) {
+                    val key = "partial_${pos.id}"
+                    if (!prefs.getBoolean(key, false)) {
+                        PriceAlertNotifier.notifyStatusChangeAlert(
+                            context = context,
+                            notificationId = 71_000 + safeIdOffset,
+                            title = "Exit Parsial 50% — $ticker",
+                            body = "Harga ${BeiPricing.formatPriceIdr(livePrice)} menyentuh target Segmen 1 (${BeiPricing.formatPriceIdr(partialTarget)}). Realisasikan 50%, sisanya trail Chandelier.",
+                            ticker = ticker
+                        )
+                        prefs.edit().putBoolean(key, true).apply()
+                    }
                 }
             }
 
-            // Trigger 2: Evaluasi Hari ke-5 (signal decay checkpoint, BEI Mon-Fri weekdays from orderDateWib)
-            val heldTradingDays = countBeiWeekdaysSince(pos.orderDateWib, pos.createdAt)
+            // Trigger 2: Evaluasi Hari ke-5 (signal decay checkpoint using BEI/XIDX trading days incl. holidays)
+            val startDateWib = pos.orderDateWib.trim().take(10).takeIf {
+                it.length == 10 && IdxMarketHours.parseDateWibMillis(it) != null
+            } ?: IdxMarketHours.formatDateWib(pos.createdAt)
+            val heldTradingDays = IdxMarketHours.tradingDaysBetween(startDateWib, todayWib).toLong()
             if (heldTradingDays >= 5L) {
                 val key = "day5_${pos.id}"
                 if (!prefs.getBoolean(key, false)) {
                     PriceAlertNotifier.notifyStatusChangeAlert(
                         context = context,
-                        notificationId = 72000 + (pos.id % 1000).toInt(),
+                        notificationId = 72_000 + safeIdOffset,
                         title = "Evaluasi Hari ke-$heldTradingDays — $ticker",
                         body = "Sinyal swing mulai meluruh setelah hari bursa ke-5. Cek trailing stop Chandelier atau kunci profit di Portofolio.",
                         ticker = ticker
@@ -2194,46 +2573,5 @@ class StockRepository(
                 }
             }
         }
-    }
-
-    private fun countBeiWeekdaysSince(orderDateWib: String, fallbackCreatedAtMs: Long): Long {
-        val wibTz = TimeZone.getTimeZone("Asia/Jakarta")
-        val startCal = Calendar.getInstance(wibTz)
-        val parsedStart = runCatching {
-            val clean = orderDateWib.trim().take(10)
-            if (clean.length == 10) {
-                SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-                    timeZone = wibTz
-                    isLenient = false
-                }.parse(clean)
-            } else {
-                null
-            }
-        }.getOrNull()
-        startCal.timeInMillis = parsedStart?.time ?: fallbackCreatedAtMs
-        startCal.set(Calendar.HOUR_OF_DAY, 0)
-        startCal.set(Calendar.MINUTE, 0)
-        startCal.set(Calendar.SECOND, 0)
-        startCal.set(Calendar.MILLISECOND, 0)
-
-        val endCal = Calendar.getInstance(wibTz).apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        if (!startCal.before(endCal)) return 0L
-
-        var weekdays = 0L
-        var guard = 0
-        while (startCal.before(endCal) && guard < 3650) {
-            startCal.add(Calendar.DAY_OF_MONTH, 1)
-            val dow = startCal.get(Calendar.DAY_OF_WEEK)
-            if (dow in Calendar.MONDAY..Calendar.FRIDAY) {
-                weekdays++
-            }
-            guard++
-        }
-        return weekdays
     }
 }

@@ -30,23 +30,44 @@ def _resolve_engine_version(db_path: Optional[Path | str], engine_version: Optio
     if engine_version and engine_version.strip():
         return engine_version.strip()
     init_db(db_path)
-    row = get_conn(db_path).execute(
+    conn = get_conn(db_path)
+    v1_row = conn.execute(
+        "SELECT 1 FROM signal_log WHERE engine_version='v1' LIMIT 1"
+    ).fetchone()
+    if v1_row:
+        return "v1"
+    row = conn.execute(
         "SELECT engine_version FROM signal_log ORDER BY id DESC LIMIT 1"
     ).fetchone()
     return str(row["engine_version"]) if row else "v1"
 
 
-def _load_mature_signals(db_path: Optional[Path | str] = None, engine_version: Optional[str] = None) -> tuple[str, list[dict[str, Any]]]:
+def _load_mature_signals(
+    db_path: Optional[Path | str] = None,
+    engine_version: Optional[str] = None,
+    source: Optional[str] = None,
+) -> tuple[str, list[dict[str, Any]]]:
     init_db(db_path)
     ver = _resolve_engine_version(db_path, engine_version)
-    rows = get_conn(db_path).execute(
-        """
-        SELECT * FROM signal_log
-        WHERE outcome_20d IS NOT NULL AND excess_20d IS NOT NULL AND engine_version=?
-        ORDER BY signal_date ASC
-        """,
-        (ver,),
-    ).fetchall()
+    if source and source.strip():
+        rows = get_conn(db_path).execute(
+            """
+            SELECT * FROM signal_log
+            WHERE outcome_20d IS NOT NULL AND excess_20d IS NOT NULL
+              AND engine_version=? AND source=?
+            ORDER BY signal_date ASC
+            """,
+            (ver, source.strip().upper()),
+        ).fetchall()
+    else:
+        rows = get_conn(db_path).execute(
+            """
+            SELECT * FROM signal_log
+            WHERE outcome_20d IS NOT NULL AND excess_20d IS NOT NULL AND engine_version=?
+            ORDER BY signal_date ASC
+            """,
+            (ver,),
+        ).fetchall()
     return ver, [dict(r) for r in rows]
 
 
@@ -54,8 +75,12 @@ def _median(vals: list[float]) -> Optional[float]:
     return round(statistics.median(vals), 2) if vals else None
 
 
-def get_score_validity_report(db_path: Optional[Path | str] = None, engine_version: Optional[str] = None) -> dict[str, Any]:
-    ver, rows = _load_mature_signals(db_path, engine_version)
+def get_score_validity_report(
+    db_path: Optional[Path | str] = None,
+    engine_version: Optional[str] = None,
+    source: Optional[str] = None,
+) -> dict[str, Any]:
+    ver, rows = _load_mature_signals(db_path, engine_version, source=source)
     if not rows:
         return {
             "status": "INSUFFICIENT_DATA",
@@ -112,8 +137,9 @@ def get_veto_postmortem_report(
     n_bootstrap: int = 500,
     seed: int = 42,
     engine_version: Optional[str] = None,
+    source: Optional[str] = None,
 ) -> dict[str, Any]:
-    ver, rows = _load_mature_signals(db_path, engine_version)
+    ver, rows = _load_mature_signals(db_path, engine_version, source=source)
     if not rows:
         return {"status": "INSUFFICIENT_DATA", "total_signals": 0, "vetos": {}}
 
@@ -276,12 +302,32 @@ def get_weight_calibration_report(
     db_path: Optional[Path | str] = None,
     log_proposal: bool = True,
     engine_version: Optional[str] = None,
+    source: Optional[str] = None,
 ) -> dict[str, Any]:
-    ver, rows = _load_mature_signals(db_path, engine_version)
+    if source and source.strip():
+        effective_source = source.strip().upper()
+        ver, rows = _load_mature_signals(db_path, engine_version, source=effective_source)
+    else:
+        # Separate LIVE vs BACKFILL so LIVE fundamentals aren't mixed with fund-less BACKFILL rows
+        ver, live_rows = _load_mature_signals(db_path, engine_version, source="LIVE")
+        if len(live_rows) >= MIN_CALIBRATION_SAMPLES:
+            effective_source = "LIVE"
+            rows = live_rows
+        else:
+            ver, backfill_rows = _load_mature_signals(db_path, engine_version, source="BACKFILL")
+            if len(backfill_rows) >= MIN_CALIBRATION_SAMPLES or len(backfill_rows) >= len(live_rows):
+                effective_source = "BACKFILL"
+                rows = backfill_rows
+            else:
+                effective_source = "LIVE"
+                rows = live_rows
+
     n = len(rows)
     if n < MIN_CALIBRATION_SAMPLES:
         return {
             "status": "INSUFFICIENT_DATA",
+            "engine_version": ver,
+            "source": effective_source,
             "n": n,
             "butuh": MIN_CALIBRATION_SAMPLES,
             "note": "Sampel belum cukup; kalibrasi ditolak dan tidak boleh diterapkan.",
@@ -293,41 +339,66 @@ def get_weight_calibration_report(
 
     active_pillars: list[str] = []
     inactive_pillars: list[str] = []
+    pillar_medians: dict[str, float] = {}
     for p in ALL_PILLARS:
-        present = [pm.get(p) for pm in parsed_pillars if pm.get(p) is not None]
+        present = [float(pm[p]) for pm in parsed_pillars if pm.get(p) is not None]
         if len(present) >= int(0.8 * n):
             active_pillars.append(p)
+            pillar_medians[p] = statistics.median(present) if present else 0.0
         else:
             inactive_pillars.append(p)
 
-    X = [[float(pm.get(p) or 0.0) for p in active_pillars] for pm in parsed_pillars]
+    # Impute missing values in active pillars with each pillar's median instead of 0.0
+    X = [
+        [float(pm[p]) if pm.get(p) is not None else pillar_medians[p] for p in active_pillars]
+        for pm in parsed_pillars
+    ]
     alpha = max(1.0, n * 0.01)
-    cv_r2 = _cv_r2_ridge(X, y, alpha=alpha, folds=5)
-    z_coefs, _ = _solve_ridge(X, y, alpha=alpha)
+    cv_r2 = _cv_r2_ridge(X, y, alpha=alpha, folds=5) if active_pillars else 0.0
+    z_coefs, _ = _solve_ridge(X, y, alpha=alpha) if active_pillars else ([], 0.0)
 
-    abs_coefs = [abs(c) for c in z_coefs]
-    abs_sum = sum(abs_coefs) or 1.0
-    ridge_share = {p: c / abs_sum for p, c in zip(active_pillars, abs_coefs)}
+    # Clip negative coefficients to 0.0 so negatively predictive pillars never receive positive Ridge weight
+    pos_coefs = [max(0.0, c) for c in z_coefs]
+    pos_sum = sum(pos_coefs)
+    if pos_sum > 0.0:
+        ridge_share = {p: c / pos_sum for p, c in zip(active_pillars, pos_coefs)}
+    else:
+        ridge_share = {p: 0.0 for p in active_pillars}
 
-    # Preserve inactive pillar weights untouched; blend active pillars 50/50 within remaining weight budget
-    preserved_budget = sum(CUR_WEIGHTS[p] for p in inactive_pillars)
-    active_budget = max(0.0, 1.0 - preserved_budget)
+    # Preserve inactive pillar weights fixed; normalize ONLY active pillars to fill remaining budget (sum = 1.0)
+    preserved_budget = round(sum(CUR_WEIGHTS[p] for p in inactive_pillars), 6)
+    active_budget = max(0.0, round(1.0 - preserved_budget, 6))
     cur_active_sum = sum(CUR_WEIGHTS[p] for p in active_pillars) or 1.0
 
     blended: dict[str, float] = {}
-    for p in ALL_PILLARS:
-        if p in inactive_pillars:
-            blended[p] = CUR_WEIGHTS[p]
-        else:
-            cur_norm = CUR_WEIGHTS[p] / cur_active_sum
-            blended[p] = round((0.5 * cur_norm + 0.5 * ridge_share[p]) * active_budget, 3)
+    for p in inactive_pillars:
+        blended[p] = round(CUR_WEIGHTS[p], 3)
 
-    # Normalize rounding drift to exact 1.0
-    b_sum = sum(blended.values()) or 1.0
-    blended = {k: round(v / b_sum, 3) for k, v in blended.items()}
+    if active_pillars:
+        raw_active: dict[str, float] = {}
+        for p in active_pillars:
+            cur_norm = CUR_WEIGHTS[p] / cur_active_sum
+            if pos_sum > 0.0:
+                raw_active[p] = 0.5 * cur_norm + 0.5 * ridge_share[p]
+            else:
+                raw_active[p] = cur_norm
+        raw_sum = sum(raw_active.values()) or 1.0
+        scaled_active = {p: round((raw_active[p] / raw_sum) * active_budget, 3) for p in active_pillars}
+        drift = round(active_budget - sum(scaled_active.values()), 3)
+        if drift != 0.0:
+            top_p = max(active_pillars, key=lambda p: scaled_active[p])
+            scaled_active[top_p] = round(scaled_active[top_p] + drift, 3)
+        for p in active_pillars:
+            blended[p] = scaled_active[p]
+
+    # Order keys cleanly matching ALL_PILLARS
+    blended = {p: blended[p] for p in ALL_PILLARS}
 
     spearman_map = {
-        p: _spearman([float(pm.get(p) or 0.0) for pm in parsed_pillars], y)
+        p: _spearman(
+            [float(pm[p]) if pm.get(p) is not None else pillar_medians[p] for pm in parsed_pillars],
+            y,
+        )
         for p in active_pillars
     }
 
@@ -337,11 +408,16 @@ def get_weight_calibration_report(
             f"Pilar nonaktif di sampel ({', '.join(inactive_pillars)}) dipertahankan pada bobot awal "
             "agar tidak dihukum oleh backfill tanpa fundamental."
         )
+    if active_pillars and pos_sum <= 0.0:
+        warnings.append(
+            "Tidak ada pilar aktif dengan koefisien Ridge positif; bobot aktif dipertahankan pada proporsi awal."
+        )
     warnings.append("Usulan bobot TIDAK diterapkan otomatis; simpan snapshot bobot lama sebelum update kuartalan.")
 
     result = {
         "status": "OK",
         "engine_version": ver,
+        "source": effective_source,
         "n": n,
         "active_pillars": active_pillars,
         "inactive_pillars": inactive_pillars,
@@ -353,6 +429,7 @@ def get_weight_calibration_report(
         ),
         "bobot_sekarang": CUR_WEIGHTS,
         "bobot_usulan_blend": blended,
+        "ridge_share": {p: round(ridge_share[p], 4) for p in active_pillars},
         "ridge_coefs_standardized": {p: round(c, 4) for p, c in zip(active_pillars, z_coefs)},
         "spearman_pillar_vs_excess": spearman_map,
         "peringatan": warnings,
@@ -402,10 +479,16 @@ def cluster_bootstrap_spearman(
             continue
         by_ticker.setdefault(str(r["ticker"]), []).append((float(pv), float(ex)))
     tickers = sorted(by_ticker.keys())
-    if len(tickers) < 10:
-        return {"n_tickers": len(tickers), "point_spearman": None, "cluster_ci95": None, "significant": False}
-
     all_pairs = [p for t in tickers for p in by_ticker[t]]
+    if len(tickers) < 10:
+        return {
+            "n_tickers": len(tickers),
+            "n_rows": len(all_pairs),
+            "point_spearman": None,
+            "cluster_ci95": None,
+            "significant": False,
+        }
+
     point = _spearman([p[0] for p in all_pairs], [p[1] for p in all_pairs])
     rng = random.Random(seed)
     boots: list[float] = []
@@ -454,10 +537,22 @@ def get_live_progress_report(
 
     distinct_days = len({str(r["signal_date"])[:10] for r in all_live_rows})
     distinct_tickers = len({str(r["ticker"]) for r in all_live_rows})
-    broker_snapshots = int(conn.execute("SELECT COUNT(*) FROM broker_snapshot").fetchone()[0])
+    broker_snapshots = int(
+        conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM broker_snapshot bs
+            JOIN signal_log sl ON sl.id = bs.signal_id
+            WHERE sl.engine_version = ?
+            """,
+            (engine_version,),
+        ).fetchone()[0]
+    )
     paper_pending_or_open = int(
         conn.execute(
-            "SELECT COUNT(*) FROM paper_portfolio WHERE status IN ('PENDING_FILL','FILLED','FILLED_LATE')"
+            "SELECT COUNT(*) FROM paper_portfolio "
+            "WHERE engine_version=? AND status IN ('PENDING_FILL','FILLED','FILLED_LATE')",
+            (engine_version,),
         ).fetchone()[0]
     )
 
@@ -472,13 +567,31 @@ def get_live_progress_report(
     eff_all_rate_per_day = (distinct_tickers / 10.0) if distinct_tickers > 0 else 0.0
     eff_buy_rate_per_day = (len(eff_buy_collected) / max(distinct_days, 1)) if len(eff_buy_collected) > 0 else 0.0
 
-    def _eta_str(current_mature: int, current_collected: int, target: int, rate_per_day: float) -> Optional[str]:
+    def _eta_str(
+        current_mature: int,
+        current_collected: int,
+        target: int,
+        rate_per_day: float,
+        collected_rows: Optional[list[dict[str, Any]]] = None,
+    ) -> Optional[str]:
         if current_mature >= target:
             return now_wib.strftime("%Y-%m-%d")
+        if current_collected >= target:
+            # Target-th signal is already collected; estimate its 20-trading-day (~28 cal days) maturity date
+            if collected_rows and len(collected_rows) >= target:
+                try:
+                    t_date_str = str(collected_rows[target - 1]["signal_date"])[:10]
+                    t_dt = datetime.strptime(t_date_str, "%Y-%m-%d").replace(tzinfo=WIB_TZ)
+                    mat_dt = t_dt + timedelta(days=28)
+                    min_future = now_wib + timedelta(days=1)
+                    return max(mat_dt, min_future).strftime("%Y-%m-%d")
+                except ValueError:
+                    pass
+            return (now_wib + timedelta(days=1)).strftime("%Y-%m-%d")
         if rate_per_day <= 0:
             return None
-        needed_new = max(0, target - current_collected)
-        trading_days_to_collect = math.ceil(needed_new / rate_per_day) if needed_new > 0 else 0
+        needed_new = target - current_collected
+        trading_days_to_collect = math.ceil(needed_new / rate_per_day)
         cal_days = int(round((trading_days_to_collect + 20) * 1.4))
         return (now_wib + timedelta(days=cal_days)).strftime("%Y-%m-%d")
 
@@ -503,7 +616,9 @@ def get_live_progress_report(
             "effective_collected": len(eff_all_collected),
             "effective_mature": len(eff_all_mature),
             "pct_complete": round(min(100.0, 100.0 * len(eff_all_mature) / t1_target), 1),
-            "est_ready_date_wib": _eta_str(len(eff_all_mature), len(eff_all_collected), t1_target, eff_all_rate_per_day),
+            "est_ready_date_wib": _eta_str(
+                len(eff_all_mature), len(eff_all_collected), t1_target, eff_all_rate_per_day, eff_all_collected
+            ),
             "alert_ready": t1_reached,
         },
         "target_2_decision_edge": {
@@ -513,7 +628,9 @@ def get_live_progress_report(
             "effective_collected": len(eff_buy_collected),
             "effective_mature": len(eff_buy_mature),
             "pct_complete": round(min(100.0, 100.0 * len(eff_buy_mature) / t2_target), 1),
-            "est_ready_date_wib": _eta_str(len(eff_buy_mature), len(eff_buy_collected), t2_target, eff_buy_rate_per_day),
+            "est_ready_date_wib": _eta_str(
+                len(eff_buy_mature), len(eff_buy_collected), t2_target, eff_buy_rate_per_day, eff_buy_collected
+            ),
             "alert_ready": t2_reached,
         },
         "checked_at_wib": now_wib.isoformat(timespec="seconds"),

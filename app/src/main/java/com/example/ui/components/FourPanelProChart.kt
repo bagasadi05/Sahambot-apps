@@ -80,6 +80,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletPoc
 import com.example.ui.theme.WarmAmber
+import com.example.ui.viewmodel.ChartOverlays
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -223,7 +224,10 @@ fun FourPanelProChart(
     candles: List<CandleDto>,
     levels: LevelsDto? = null,
     modifier: Modifier = Modifier,
-    initialRangeDays: Int = 60
+    initialRangeDays: Int = 60,
+    initialShowAdvancedPanels: Boolean = false,
+    overlays: ChartOverlays = ChartOverlays(),
+    onUpdateOverlays: ((ChartOverlays) -> Unit)? = null
 ) {
     val colors = LocalTerminalColors.current
     val haptic = LocalHapticFeedback.current
@@ -311,13 +315,28 @@ fun FourPanelProChart(
     }
 
     // All window slicing, indicator bounds, Bollinger valid indices, and X-axis labels are
-    // strictly memoized on (candles, selectedRangeDays) so scrub/tap frames do zero array work.
-    val windowData = remember(series, selectedRangeDays) {
-        buildProChartWindowData(series = series, selectedRangeDays = selectedRangeDays)
+    // strictly memoized on (candles, selectedRangeDays, active overlays) so scrub/tap frames do zero array work.
+    val windowData = remember(
+        series,
+        selectedRangeDays,
+        overlays.showSma20,
+        overlays.showSma50,
+        overlays.showSma200,
+        overlays.showBollinger
+    ) {
+        buildProChartWindowData(
+            series = series,
+            selectedRangeDays = selectedRangeDays,
+            overlays = overlays
+        )
     }
 
-    val priceBounds = remember(windowData, levels) {
-        buildProPriceBounds(windowData = windowData, levels = levels)
+    val priceBounds = remember(windowData, levels, overlays.showTradeLevels) {
+        buildProPriceBounds(
+            windowData = windowData,
+            levels = levels,
+            showTradeLevels = overlays.showTradeLevels
+        )
     }
 
     // State holder kept un-read in this root scope so pointer scrubbing only invalidates
@@ -367,7 +386,9 @@ fun FourPanelProChart(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            var showAdvancedPanels by rememberSaveable { mutableStateOf(false) }
+            var showAdvancedPanels by rememberSaveable(initialShowAdvancedPanels) {
+                mutableStateOf(initialShowAdvancedPanels)
+            }
 
             // Top Toolbar: Robinhood Legend Progressive Disclosure (Simple Price vs Pro Indikator)
             Row(
@@ -478,28 +499,86 @@ fun FourPanelProChart(
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // PANEL 1 HEADER: Price + Moving Averages + BB + Trade Levels Legend
+                    // PANEL 1 HEADER: Interactive Overlay Toggles (or Read-Only Legend) + Trade Levels
                     FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        LegendToken("SMA20", ElectricCyan)
-                        LegendToken("SMA50", WarmAmber)
-                        LegendToken("SMA200", TextSecondary)
-                        LegendToken("BB(20,2)", VioletPoc)
-                        if (levels?.entryPullbackMa20 != null) LegendToken("ENT", ElectricCyan)
-                        if (levels?.sl1xAtr != null) LegendToken("SL", CoralBearish)
-                        if (levels?.tp1 != null) LegendToken("TP1", EmeraldBullish)
-                        if (levels?.trailingStopChandelier != null) LegendToken("CHAND", WarmAmber)
+                        if (onUpdateOverlays != null) {
+                            OverlayToggleChip(
+                                label = "SMA20",
+                                color = ElectricCyan,
+                                selected = overlays.showSma20,
+                                tag = "pro_chart_overlay_sma20",
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateOverlays(overlays.copy(showSma20 = !overlays.showSma20))
+                                }
+                            )
+                            OverlayToggleChip(
+                                label = "SMA50",
+                                color = WarmAmber,
+                                selected = overlays.showSma50,
+                                tag = "pro_chart_overlay_sma50",
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateOverlays(overlays.copy(showSma50 = !overlays.showSma50))
+                                }
+                            )
+                            OverlayToggleChip(
+                                label = "SMA200",
+                                color = TextSecondary,
+                                selected = overlays.showSma200,
+                                tag = "pro_chart_overlay_sma200",
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateOverlays(overlays.copy(showSma200 = !overlays.showSma200))
+                                }
+                            )
+                            OverlayToggleChip(
+                                label = "BB(20,2)",
+                                color = VioletPoc,
+                                selected = overlays.showBollinger,
+                                tag = "pro_chart_overlay_bb",
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateOverlays(overlays.copy(showBollinger = !overlays.showBollinger))
+                                }
+                            )
+                            if (levels != null) {
+                                OverlayToggleChip(
+                                    label = "Level",
+                                    color = EmeraldBullish,
+                                    selected = overlays.showTradeLevels,
+                                    tag = "pro_chart_overlay_levels",
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onUpdateOverlays(overlays.copy(showTradeLevels = !overlays.showTradeLevels))
+                                    }
+                                )
+                            }
+                        } else {
+                            if (overlays.showSma20) LegendToken("SMA20", ElectricCyan)
+                            if (overlays.showSma50) LegendToken("SMA50", WarmAmber)
+                            if (overlays.showSma200) LegendToken("SMA200", TextSecondary)
+                            if (overlays.showBollinger) LegendToken("BB(20,2)", VioletPoc)
+                        }
+                        if (overlays.showTradeLevels) {
+                            if (levels?.entryPullbackMa20 != null) LegendToken("ENT", ElectricCyan)
+                            if (levels?.sl1xAtr != null) LegendToken("SL", CoralBearish)
+                            if (levels?.tp1 != null) LegendToken("TP1", EmeraldBullish)
+                            if (levels?.trailingStopChandelier != null) LegendToken("CHAND", WarmAmber)
+                        }
                     }
 
                     // PANEL 1: Candlestick + SMA20/50/200 + Bollinger Bands + Entry/SL/TP1/Chandelier
                     ProPricePanelCanvas(
                         windowData = windowData,
                         priceBounds = priceBounds,
+                        overlays = overlays,
                         selectedIdxProvider = selectedIdxProvider,
                         rightAxisWidthPx = rightAxisWidthPx,
                         textMeasurer = textMeasurer,
@@ -881,6 +960,45 @@ private fun LegendToken(label: String, color: Color) {
 }
 
 @Composable
+private fun OverlayToggleChip(
+    label: String,
+    color: Color,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = if (selected) ElevatedNavy else Color.Transparent,
+        shape = CircleShape,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) color.copy(alpha = 0.65f) else HairlineBorder.copy(alpha = 0.55f)
+        ),
+        modifier = Modifier.testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) color else TextMuted.copy(alpha = 0.45f))
+            )
+            Text(
+                text = label,
+                style = MonoLegendStyle,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) TextPrimary else TextMuted
+            )
+        }
+    }
+}
+
+@Composable
 private fun PanelStripHeaderRow(
     title: String,
     content: @Composable () -> Unit
@@ -929,6 +1047,7 @@ private fun PanelMetricText(
 private fun ProPricePanelCanvas(
     windowData: ProChartWindowData,
     priceBounds: ProPriceBounds,
+    overlays: ChartOverlays,
     selectedIdxProvider: () -> Int?,
     rightAxisWidthPx: Float,
     textMeasurer: TextMeasurer,
@@ -1011,14 +1130,28 @@ private fun ProPricePanelCanvas(
                     isBullArr[idx] = p.close >= p.open
                 }
 
-                // Pre-build static Bollinger ribbon + indicator Paths & Strokes
-                val bbRibbonPath = buildBollingerRibbonPath(window, windowData.bbValidIndices, stepX, ::priceToY)
-                val bbUpperPath = buildSeriesPath(window, stepX, ::priceToY) { it.bbUpper }
-                val bbMidPath = buildSeriesPath(window, stepX, ::priceToY) { it.bbMiddle }
-                val bbLowerPath = buildSeriesPath(window, stepX, ::priceToY) { it.bbLower }
-                val sma200Path = buildSeriesPath(window, stepX, ::priceToY) { it.sma200 }
-                val sma50Path = buildSeriesPath(window, stepX, ::priceToY) { it.sma50 }
-                val sma20Path = buildSeriesPath(window, stepX, ::priceToY) { it.sma20 }
+                // Pre-build static Bollinger ribbon + indicator Paths & Strokes based on active overlays
+                val bbRibbonPath = if (overlays.showBollinger) {
+                    buildBollingerRibbonPath(window, windowData.bbValidIndices, stepX, ::priceToY)
+                } else null
+                val bbUpperPath = if (overlays.showBollinger) {
+                    buildSeriesPath(window, stepX, ::priceToY) { it.bbUpper }
+                } else null
+                val bbMidPath = if (overlays.showBollinger) {
+                    buildSeriesPath(window, stepX, ::priceToY) { it.bbMiddle }
+                } else null
+                val bbLowerPath = if (overlays.showBollinger) {
+                    buildSeriesPath(window, stepX, ::priceToY) { it.bbLower }
+                } else null
+                val sma200Path = if (overlays.showSma200) {
+                    buildSeriesPath(window, stepX, ::priceToY) { it.sma200 }
+                } else null
+                val sma50Path = if (overlays.showSma50) {
+                    buildSeriesPath(window, stepX, ::priceToY) { it.sma50 }
+                } else null
+                val sma20Path = if (overlays.showSma20) {
+                    buildSeriesPath(window, stepX, ::priceToY) { it.sma20 }
+                } else null
 
                 val bbEdgeStroke = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 val bbMidStroke = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -1037,37 +1170,41 @@ private fun ProPricePanelCanvas(
                 val levelBoxLeft = 4.dp.toPx()
                 val levelGap = 1.5.dp.toPx()
 
-                val cachedLevels = priceBounds.activeLevels.mapNotNull { spec ->
-                    val y = priceToY(spec.price)
-                    if (y !in 0f..size.height) return@mapNotNull null
-                    val lvColor = when (spec.kind) {
-                        ProLevelKind.ENTRY -> colors.electricCyan
-                        ProLevelKind.SL -> colors.coralBearish
-                        ProLevelKind.TP1 -> colors.emeraldBullish
-                        ProLevelKind.CHAND -> colors.warmAmber
+                val cachedLevels = if (overlays.showTradeLevels) {
+                    priceBounds.activeLevels.mapNotNull { spec ->
+                        val y = priceToY(spec.price)
+                        if (y !in 0f..size.height) return@mapNotNull null
+                        val lvColor = when (spec.kind) {
+                            ProLevelKind.ENTRY -> colors.electricCyan
+                            ProLevelKind.SL -> colors.coralBearish
+                            ProLevelKind.TP1 -> colors.emeraldBullish
+                            ProLevelKind.CHAND -> colors.warmAmber
+                        }
+                        val style = TextStyle(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = lvColor
+                        )
+                        val measured = textMeasurer.measure(spec.labelText, style = style)
+                        val boxW = measured.size.width + levelPadH * 2f
+                        val boxH = measured.size.height + levelPadV * 2f
+                        val boxTop = (y - boxH - levelGap).coerceIn(0f, (size.height - boxH).coerceAtLeast(0f))
+                        CachedLevelRender(
+                            y = y,
+                            color = lvColor,
+                            dash = if (spec.kind == ProLevelKind.CHAND) chandDash else levelDash,
+                            measured = measured,
+                            boxLeft = levelBoxLeft,
+                            boxTop = boxTop,
+                            boxW = boxW,
+                            boxH = boxH,
+                            textLeft = levelBoxLeft + levelPadH,
+                            textTop = boxTop + levelPadV
+                        )
                     }
-                    val style = TextStyle(
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = lvColor
-                    )
-                    val measured = textMeasurer.measure(spec.labelText, style = style)
-                    val boxW = measured.size.width + levelPadH * 2f
-                    val boxH = measured.size.height + levelPadV * 2f
-                    val boxTop = (y - boxH - levelGap).coerceIn(0f, (size.height - boxH).coerceAtLeast(0f))
-                    CachedLevelRender(
-                        y = y,
-                        color = lvColor,
-                        dash = if (spec.kind == ProLevelKind.CHAND) chandDash else levelDash,
-                        measured = measured,
-                        boxLeft = levelBoxLeft,
-                        boxTop = boxTop,
-                        boxW = boxW,
-                        boxH = boxH,
-                        textLeft = levelBoxLeft + levelPadH,
-                        textTop = boxTop + levelPadV
-                    )
+                } else {
+                    emptyList()
                 }
 
                 // Cached colors & strokes for draw phase
@@ -1133,9 +1270,15 @@ private fun ProPricePanelCanvas(
                     if (bbRibbonPath != null) {
                         drawPath(path = bbRibbonPath, color = bbRibbonColor)
                     }
-                    drawPath(path = bbUpperPath, color = bbEdgeColor, style = bbEdgeStroke)
-                    drawPath(path = bbMidPath, color = bbMidColor, style = bbMidStroke)
-                    drawPath(path = bbLowerPath, color = bbEdgeColor, style = bbEdgeStroke)
+                    if (bbUpperPath != null) {
+                        drawPath(path = bbUpperPath, color = bbEdgeColor, style = bbEdgeStroke)
+                    }
+                    if (bbMidPath != null) {
+                        drawPath(path = bbMidPath, color = bbMidColor, style = bbMidStroke)
+                    }
+                    if (bbLowerPath != null) {
+                        drawPath(path = bbLowerPath, color = bbEdgeColor, style = bbEdgeStroke)
+                    }
 
                     // 2. Candlesticks (primitive loop, zero allocations)
                     val selectedIdx = selectedIdxProvider()?.coerceIn(0, n - 1)
@@ -1152,9 +1295,15 @@ private fun ProPricePanelCanvas(
                     }
 
                     // 3. Moving Averages: SMA200, SMA50, SMA20
-                    drawPath(path = sma200Path, color = sma200Color, style = sma200Stroke)
-                    drawPath(path = sma50Path, color = colors.warmAmber, style = sma50Stroke)
-                    drawPath(path = sma20Path, color = colors.electricCyan, style = sma20Stroke)
+                    if (sma200Path != null) {
+                        drawPath(path = sma200Path, color = sma200Color, style = sma200Stroke)
+                    }
+                    if (sma50Path != null) {
+                        drawPath(path = sma50Path, color = colors.warmAmber, style = sma50Stroke)
+                    }
+                    if (sma20Path != null) {
+                        drawPath(path = sma20Path, color = colors.electricCyan, style = sma20Stroke)
+                    }
 
                     // 4. Horizontal Entry / SL / TP1 / Chandelier Lines
                     for (i in cachedLevels.indices) {
@@ -1828,7 +1977,8 @@ private fun DrawScope.drawProAxisPill(
 
 private fun buildProChartWindowData(
     series: List<ProChartPoint>,
-    selectedRangeDays: Int
+    selectedRangeDays: Int,
+    overlays: ChartOverlays = ChartOverlays()
 ): ProChartWindowData {
     val visibleCount = min(selectedRangeDays, series.size).coerceAtLeast(1)
     val startIndex = (series.size - visibleCount).coerceAtLeast(0)
@@ -1847,18 +1997,26 @@ private fun buildProChartWindowData(
         val p = window[idx]
         if (p.high > rawMax) rawMax = p.high
         if (p.low < rawMin) rawMin = p.low
-        p.sma20?.let { if (it < rawMin) rawMin = it; if (it > rawMax) rawMax = it }
-        p.sma50?.let { if (it < rawMin) rawMin = it; if (it > rawMax) rawMax = it }
-        p.sma200?.let { if (it < rawMin) rawMin = it; if (it > rawMax) rawMax = it }
+        if (overlays.showSma20) {
+            p.sma20?.let { if (it < rawMin) rawMin = it; if (it > rawMax) rawMax = it }
+        }
+        if (overlays.showSma50) {
+            p.sma50?.let { if (it < rawMin) rawMin = it; if (it > rawMax) rawMax = it }
+        }
+        if (overlays.showSma200) {
+            p.sma200?.let { if (it < rawMin) rawMin = it; if (it > rawMax) rawMax = it }
+        }
         val bbU = p.bbUpper
         val bbL = p.bbLower
-        if (bbU != null) {
-            if (bbU < rawMin) rawMin = bbU
-            if (bbU > rawMax) rawMax = bbU
-        }
-        if (bbL != null) {
-            if (bbL < rawMin) rawMin = bbL
-            if (bbL > rawMax) rawMax = bbL
+        if (overlays.showBollinger) {
+            if (bbU != null) {
+                if (bbU < rawMin) rawMin = bbU
+                if (bbU > rawMax) rawMax = bbU
+            }
+            if (bbL != null) {
+                if (bbL < rawMin) rawMin = bbL
+                if (bbL > rawMax) rawMax = bbL
+            }
         }
         if (bbU != null && bbL != null && bbU.isFinite() && bbL.isFinite()) {
             bbCount++
@@ -1929,7 +2087,8 @@ private fun buildProChartWindowData(
 
 private fun buildProPriceBounds(
     windowData: ProChartWindowData,
-    levels: LevelsDto?
+    levels: LevelsDto?,
+    showTradeLevels: Boolean = true
 ): ProPriceBounds {
     var rawMin = windowData.rawPriceMin
     var rawMax = windowData.rawPriceMax
@@ -1950,10 +2109,12 @@ private fun buildProPriceBounds(
         }
     }
 
-    addLevel(levels?.entryPullbackMa20, "ENT", ProLevelKind.ENTRY)
-    addLevel(levels?.sl1xAtr, "SL", ProLevelKind.SL)
-    addLevel(levels?.tp1, "TP1", ProLevelKind.TP1)
-    addLevel(levels?.trailingStopChandelier, "CHAND", ProLevelKind.CHAND)
+    if (showTradeLevels) {
+        addLevel(levels?.entryPullbackMa20, "ENT", ProLevelKind.ENTRY)
+        addLevel(levels?.sl1xAtr, "SL", ProLevelKind.SL)
+        addLevel(levels?.tp1, "TP1", ProLevelKind.TP1)
+        addLevel(levels?.trailingStopChandelier, "CHAND", ProLevelKind.CHAND)
+    }
 
     val rawSpan = rawMax - rawMin
     val safePad = if (rawSpan < 1e-4) max(rawMax * 0.02, 5.0) else rawSpan * 0.08

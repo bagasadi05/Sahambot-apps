@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from alpha.db import get_conn, init_db, tx
-from alpha.exit_replay import _simulate_exit_variant, _summarize_trades
+from alpha.exit_replay import _simulate_exit_variant, _summarize_trades, bei_tick_size
 from alpha.exp1_sl_sweep import _atr14_at_date
 from alpha.market_data import load_cached
 from alpha.reports import cluster_bootstrap_spearman, dedupe_rows_min_spacing
@@ -93,9 +93,17 @@ def run_live_evaluation(
         c2 = cluster_bootstrap_spearman(w2, p_key, n_bootstrap=500, seed=LOCKED_SEED + 1)
         ci1 = c1.get("cluster_ci95")
         ci2 = c2.get("cluster_ci95")
+        n1 = int(c1.get("n_rows") or 0)
+        n2 = int(c2.get("n_rows") or 0)
+        pt1 = c1.get("point_spearman")
+        pt2 = c2.get("point_spearman")
         has_edge = bool(
-            len(w1) >= 150
-            and len(w2) >= 150
+            n1 >= 150
+            and n2 >= 150
+            and pt1 is not None
+            and pt2 is not None
+            and pt1 > 0
+            and pt2 > 0
             and ci1 is not None
             and ci2 is not None
             and ci1[0] > 0
@@ -107,24 +115,75 @@ def run_live_evaluation(
             "edge_confirmed": has_edge,
         }
 
-    # Target 2: BUY/ACCUM Decision Edge (exit_partial) stratified by regime_ihsg
-    buy_mature = [r for r in eff_mature if str(r["decision"]).upper() in {"BUY", "ACCUMULATE"}]
+    target_1_ready = len(eff_mature) >= 300
+    target_1_edge = bool(
+        pillar_eval["fundamental"]["edge_confirmed"] and pillar_eval["bandarmologi"]["edge_confirmed"]
+    )
+
+    # Target 2: Filter BUY/ACCUMULATE FIRST, then apply 14-day min-spacing dedupe (matches reports.py)
+    raw_buy_mature = [r for r in mature if str(r["decision"]).upper() in {"BUY", "ACCUMULATE"}]
+    buy_mature = dedupe_rows_min_spacing(raw_buy_mature, min_calendar_days=14)
+
+    pp_by_sig: dict[int, dict[str, Any]] = {
+        int(p["signal_id"]): dict(p)
+        for p in conn.execute(
+            "SELECT signal_id, status, fill_date, actual_fill_price FROM paper_portfolio WHERE engine_version=?",
+            (engine_version,),
+        ).fetchall()
+    }
+
     price_cache: dict[str, list[dict[str, Any]]] = {}
     buy_trades: list[tuple[dict[str, Any], float, int]] = []
     for r in buy_mature:
+        sig_id = r.get("id")
+        pp = pp_by_sig.get(int(sig_id)) if sig_id is not None else None
+        if pp and str(pp.get("status") or "").upper() in {"SKIPPED_GAP_DOWN", "SKIPPED_STALE"}:
+            continue
+
         t = str(r["ticker"])
         if t not in price_cache:
-            price_cache[t] = load_cached(t, db_path=db_path) or []
+            price_cache[t] = load_cached(t, db_path=db_path, min_bars=21) or []
         bars = price_cache[t]
         as_of = str(r["signal_date"])[:10]
         future = [b for b in bars if str(b["timestamp"])[:10] > as_of]
-        entry = float(r["entry_ref"] or 0.0)
-        if len(future) < 20 or entry <= 0:
+        if len(future) < 20:
             continue
+
+        # LIVE_EVAL_V1.1 fill contract: prefer filled paper_portfolio.actual_fill_price,
+        # otherwise next trading day OPEN + 1 BEI tick, replaying exits starting from future[0].
+        if (
+            pp
+            and str(pp.get("status") or "").upper() in {"FILLED", "FILLED_LATE", "CLOSED"}
+            and pp.get("actual_fill_price") is not None
+            and float(pp["actual_fill_price"]) > 0
+        ):
+            entry = float(pp["actual_fill_price"])
+            if pp.get("fill_date"):
+                fdate = str(pp["fill_date"])[:10]
+                replay_bars = [b for b in bars if str(b["timestamp"])[:10] >= fdate]
+                if len(replay_bars) < 20:
+                    replay_bars = future
+            else:
+                replay_bars = future
+        else:
+            next_open = float(future[0]["open"])
+            if next_open <= 0:
+                continue
+            entry = next_open + bei_tick_size(next_open)
+            replay_bars = future
+
         sl = float(r["stop_loss"]) if r["stop_loss"] is not None else entry * 0.95
-        tp1 = float(r["tp1"]) if r["tp1"] is not None else entry * 1.08
+        tp1 = float(r["tp1"]) if r["tp1"] is not None else None
         atr14 = _atr14_at_date(bars, as_of) or (entry * 0.03)
-        ret, days = _simulate_exit_variant("exit_partial", entry, sl, tp1, atr14, future)
+        ret, days = _simulate_exit_variant(
+            "exit_partial",
+            entry,
+            sl,
+            tp1,
+            atr14,
+            replay_bars,
+            apply_entry_slippage=False,  # entry already includes next-open + 1 BEI tick
+        )
         buy_trades.append((r, ret, days))
 
     b_mid = len(buy_trades) // 2
@@ -138,14 +197,29 @@ def run_live_evaluation(
         sub = [(ret, d) for row, ret, d in buy_trades if str(row.get("regime_ihsg") or "").upper() == rg]
         by_regime[rg] = _summarize_trades(sub)
 
+    exp1 = s_bw1.get("net_expectancy_%")
+    exp2 = s_bw2.get("net_expectancy_%")
     prod_ready = bool(
         len(buy_trades) >= 150
-        and (s_bw1.get("net_expectancy_%") or -999) > BENCHMARK_EXPECTANCY_PCT
-        and (s_bw2.get("net_expectancy_%") or -999) > BENCHMARK_EXPECTANCY_PCT
+        and exp1 is not None
+        and exp2 is not None
+        and exp1 > BENCHMARK_EXPECTANCY_PCT
+        and exp2 > BENCHMARK_EXPECTANCY_PCT
     )
 
+    if dry_run:
+        verdict = "DRY_RUN_COMPLETE_NO_MATURE_VERDICT"
+    elif not target_1_ready:
+        verdict = "INSUFFICIENT_MATURE_SAMPLE"
+    elif prod_ready and target_1_edge:
+        verdict = "PRODUCTION_READY"
+    elif prod_ready:
+        verdict = "DECISION_EDGE_ONLY_PILLARS_UNCONFIRMED"
+    else:
+        verdict = "INSUFFICIENT_EDGE_KEEP_WATCHLIST_ONLY"
+
     result = {
-        "mode": "DRY_RUN" if dry_run else "OFFICIAL_EVAL",
+        "mode": "DRY_RUN" if dry_run else ("OFFICIAL_EVAL" if target_1_ready else "OFFICIAL_EVAL_DEFERRED"),
         "dry_run_ok": True,
         "script_sha256": script_sha256(),
         "contract_version": "LIVE_EVAL_V1.1",
@@ -158,6 +232,7 @@ def run_live_evaluation(
             "effective_buy_accum_mature": len(buy_trades),
         },
         "target_1_pillars": pillar_eval,
+        "target_1_edge_confirmed": target_1_edge,
         "target_2_decision_edge": {
             "benchmark_expectancy_%": BENCHMARK_EXPECTANCY_PCT,
             "window_1": s_bw1,
@@ -165,14 +240,10 @@ def run_live_evaluation(
             "by_regime_ihsg": by_regime,
             "production_edge_confirmed": prod_ready,
         },
-        "verdict": (
-            "DRY_RUN_COMPLETE_NO_MATURE_VERDICT"
-            if dry_run or len(eff_mature) < 300
-            else ("PRODUCTION_READY" if prod_ready else "INSUFFICIENT_EDGE_KEEP_WATCHLIST_ONLY")
-        ),
+        "verdict": verdict,
     }
 
-    if not dry_run:
+    if not dry_run and target_1_ready:
         with tx(db_path) as cx:
             cx.execute(
                 "INSERT INTO run_log (run_type, started_at, finished_at, stats) VALUES (?,?,?,?)",

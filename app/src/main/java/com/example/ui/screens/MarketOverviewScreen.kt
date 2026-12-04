@@ -24,15 +24,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.EventNote
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.EventNote
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -42,8 +48,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,8 +65,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -91,8 +102,21 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletPoc
 import com.example.ui.theme.WarmAmber
+import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private fun calendarDaysBetweenIso(startIso: String, endIso: String): Int? {
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+        isLenient = false
+    }
+    val startMs = runCatching { sdf.parse(startIso.trim())?.time }.getOrNull() ?: return null
+    val endMs = runCatching { sdf.parse(endIso.trim())?.time }.getOrNull() ?: return null
+    return ((endMs - startMs) / 86_400_000L).toInt()
+}
 
 /**
  * Tab 1 — Pasar (Makro IHSG, Market Breadth, Heatmap Rotasi 11 Sektor IDX-IC, Sentimen Berita Makro & Agenda 14H).
@@ -115,20 +139,37 @@ fun MarketOverviewScreen(
     modifier: Modifier = Modifier,
     intermarketMacro: IntermarketMacroSummary? = null,
     isLoadingIntermarket: Boolean = false,
-    onRefreshIntermarket: () -> Unit = {}
+    onRefreshIntermarket: () -> Unit = {},
+    defaultRiskPct: Double = 1.0,
+    onAddDividend: ((ticker: String, stockName: String, lots: Int, dividendPerShare: Double, taxPct: Double, payDateWib: String, notes: String) -> Unit)? = null,
+    onDeleteDividend: ((Long) -> Unit)? = null
 ) {
     val session = IdxMarketHours.currentSession()
     val todayWib = IdxMarketHours.formatDateWib()
     val upcomingDividends = remember(dividends, todayWib) {
-        dividends.filter { div ->
-            val days = IdxMarketHours.tradingDaysBetween(todayWib, div.payDateWib)
-            days in 0..14
-        }
+        dividends
+            .mapNotNull { div ->
+                val days = calendarDaysBetweenIso(todayWib, div.payDateWib) ?: return@mapNotNull null
+                if (days in 0..14) div to days else null
+            }
+            .sortedBy { it.second }
     }
     val activeSectors = remember(sectorRotation) {
         sectorRotation.filter { it.stockCount > 0 }
     }
     var beginnerGuideExpanded by rememberSaveable { mutableStateOf(false) }
+    var showAddDividendDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (showAddDividendDialog && onAddDividend != null) {
+        AddDividendDialog(
+            defaultDateWib = todayWib,
+            onDismiss = { showAddDividendDialog = false },
+            onConfirm = { ticker, lots, dps, taxPct, payDateWib, notes ->
+                onAddDividend(ticker, "", lots, dps, taxPct, payDateWib, notes)
+                showAddDividendDialog = false
+            }
+        )
+    }
 
     LazyColumn(
         modifier = modifier
@@ -311,16 +352,20 @@ fun MarketOverviewScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            val exposureScale = (regime?.exposureScale?.takeIf { it.isFinite() && it > 0.0 }
+                                ?: if (isDefensive) 0.5 else 1.0).coerceIn(0.1, 1.0)
+                            val effectiveRiskPct = defaultRiskPct.coerceIn(0.1, 10.0)
+                            val maxAllocationPct = (exposureScale * 100.0).roundToInt()
                             CompactRuleTile(
                                 label = "Maks Risiko",
-                                value = if (isDefensive) "0.5%" else "1.0%",
+                                value = String.format(Locale.US, "%.1f%%", effectiveRiskPct),
                                 unit = "/ trade",
                                 accentColor = accent,
                                 modifier = Modifier.weight(1f)
                             )
                             CompactRuleTile(
                                 label = "Maks Alokasi",
-                                value = if (isDefensive) "45%" else "90%",
+                                value = "$maxAllocationPct%",
                                 unit = "ekuitas",
                                 accentColor = ElectricCyan,
                                 modifier = Modifier.weight(1f)
@@ -828,36 +873,77 @@ fun MarketOverviewScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.EventNote,
-                            contentDescription = null,
-                            tint = WarmAmber,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Dividen 14 Hari",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.EventNote,
+                                contentDescription = null,
+                                tint = WarmAmber,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Dividen 14 Hari",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (onAddDividend != null) {
+                            Surface(
+                                color = AmberSurface,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { showAddDividendDialog = true }
+                                    .testTag("btn_add_dividend")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        tint = WarmAmber,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Catat Dividen",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = WarmAmber,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     if (upcomingDividends.isEmpty()) {
                         Text(
-                            text = "Belum ada dividen 14 hari ke depan.",
+                            text = if (dividends.isEmpty()) {
+                                "Belum ada dividen 14 hari kalender ke depan. Catat ex-date untuk pengingat H-3 & H-1."
+                            } else {
+                                "Belum ada dividen dalam 14 hari kalender ke depan (${dividends.size} tercatat di kalender)."
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = TextMuted
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            upcomingDividends.forEach { div ->
-                                val dLeft = IdxMarketHours.tradingDaysBetween(todayWib, div.payDateWib)
+                            upcomingDividends.forEach { (div, dLeft) ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -883,23 +969,41 @@ fun MarketOverviewScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${BeiPricing.formatPriceIdr(div.dividendPerShare)}/lbr • Net ${BeiPricing.formatIdr(div.netAmountIdr)}",
+                                            text = "${BeiPricing.formatPriceIdr(div.dividendPerShare)}/lbr • ${div.lots} lot • Net ${BeiPricing.formatIdr(div.netAmountIdr)}",
                                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                             color = TextSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Surface(color = AmberSurface, shape = RoundedCornerShape(999.dp)) {
-                                        Text(
-                                            text = if (dLeft == 0) "HARI INI" else "H-$dLeft",
-                                            color = WarmAmber,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Surface(color = AmberSurface, shape = RoundedCornerShape(999.dp)) {
+                                            Text(
+                                                text = if (dLeft == 0) "HARI INI" else "H-$dLeft",
+                                                color = WarmAmber,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        if (onDeleteDividend != null) {
+                                            IconButton(
+                                                onClick = { onDeleteDividend(div.id) },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Hapus dividen ${div.ticker}",
+                                                    tint = TextMuted,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -911,6 +1015,126 @@ fun MarketOverviewScreen(
 
         item(key = "market_bottom_spacer", contentType = "spacer") { Spacer(Modifier.height(14.dp)) }
     }
+}
+
+@Composable
+private fun AddDividendDialog(
+    defaultDateWib: String,
+    onDismiss: () -> Unit,
+    onConfirm: (ticker: String, lots: Int, dps: Double, taxPct: Double, payDateWib: String, notes: String) -> Unit
+) {
+    var tickerInput by remember { mutableStateOf("") }
+    var lotsInput by remember { mutableStateOf("1") }
+    var dpsInput by remember { mutableStateOf("") }
+    var taxInput by remember { mutableStateOf("10") }
+    var dateInput by remember { mutableStateOf(defaultDateWib) }
+    var notesInput by remember { mutableStateOf("") }
+
+    val cleanTicker = tickerInput.trim().uppercase(Locale.US).removeSuffix(".JK")
+    val lots = lotsInput.toIntOrNull() ?: 0
+    val dps = dpsInput.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val taxPct = (taxInput.replace(',', '.').toDoubleOrNull() ?: 10.0).coerceIn(0.0, 50.0)
+    val dateValid = calendarDaysBetweenIso(defaultDateWib, dateInput.trim()) != null
+    val isValid = cleanTicker.length >= 3 && lots > 0 && dps > 0.0 && dateValid
+    val previewNet = if (lots > 0 && dps > 0.0) {
+        lots * BeiPricing.SHARES_PER_LOT * dps * (1.0 - taxPct / 100.0)
+    } else 0.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SlateSurface,
+        title = {
+            Text(
+                text = "Catat Jadwal Dividen",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = tickerInput,
+                    onValueChange = { tickerInput = it.filter { ch -> ch.isLetterOrDigit() || ch == '.' }.take(8) },
+                    label = { Text("Kode Saham (cth. BBCA)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = lotsInput,
+                        onValueChange = { lotsInput = it.filter { ch -> ch.isDigit() }.take(7) },
+                        label = { Text("Lot") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = dpsInput,
+                        onValueChange = { dpsInput = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(10) },
+                        label = { Text("Div/Lbr (Rp)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1.3f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = dateInput,
+                        onValueChange = { dateInput = it.take(10) },
+                        label = { Text("Ex-Date (YYYY-MM-DD)") },
+                        isError = dateInput.isNotBlank() && !dateValid,
+                        singleLine = true,
+                        modifier = Modifier.weight(1.5f)
+                    )
+                    OutlinedTextField(
+                        value = taxInput,
+                        onValueChange = { taxInput = it.filter { ch -> ch.isDigit() || ch == '.' }.take(5) },
+                        label = { Text("Pajak %") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(0.9f)
+                    )
+                }
+                OutlinedTextField(
+                    value = notesInput,
+                    onValueChange = { notesInput = it.take(80) },
+                    label = { Text("Catatan (opsional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (previewNet > 0.0) {
+                    Text(
+                        text = "Estimasi Net: ${BeiPricing.formatIdr(previewNet)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = EmeraldBullish
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(cleanTicker, lots, dps, taxPct, dateInput.trim(), notesInput.trim()) },
+                enabled = isValid,
+                colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianBg)
+            ) {
+                Text("Simpan", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = TextSecondary)
+            }
+        }
+    )
 }
 
 @Composable

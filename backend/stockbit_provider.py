@@ -31,6 +31,7 @@ import re
 import sqlite3
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
@@ -471,12 +472,10 @@ def _parse_strict_number(value: Any, digits: Optional[int] = 4) -> Optional[floa
             elif (
                 multiplier == 1.0
                 and not has_ratio_suffix
-                and (
-                    (has_idr_prefix and re.fullmatch(r"[+-]?\d{1,3}\.\d{3}", s))
-                    or re.fullmatch(r"[+-]?[1-9]\d{0,2}\.\d{3}", s)
-                )
+                and has_idr_prefix
+                and re.fullmatch(r"[+-]?\d{1,3}\.\d{3}", s)
             ):
-                # Indonesian dot-thousands: 'Rp 4.500' or '4.500'
+                # Indonesian dot-thousands with explicit IDR/Rp prefix: 'Rp 4.500'
                 s = s.replace(".", "")
         s = s.strip()
         if s.lower() in _NON_NUMERIC_TOKENS:
@@ -885,6 +884,7 @@ class _DeviceSessionStore:
                 if parent:
                     os.makedirs(parent, exist_ok=True)
             self._conn = sqlite3.connect(self._sqlite_path, check_same_thread=False)
+            self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA busy_timeout = 5000;")
             self._conn.execute(
                 """
@@ -898,6 +898,11 @@ class _DeviceSessionStore:
                 """
             )
             self._conn.commit()
+            if self._sqlite_path != ":memory:":
+                try:
+                    os.chmod(self._sqlite_path, 0o600)
+                except OSError:
+                    pass
 
     def get(self, device_id: str) -> Optional[dict[str, Any]]:
         dev_id = normalize_device_id(device_id)
@@ -1043,15 +1048,93 @@ class StockbitProvider:
         )
         self._device_sessions = _DeviceSessionStore(sqlite_path=resolved_session_db)
 
-        # 3-state circuit breaker
+        # 3-state circuit breaker & bounded per-token metadata
         self._circuit_state: str = CIRCUIT_CLOSED
         self._circuit_until_mono: float = 0.0
-        self._expired_token_fp: str = ""
+        self._expired_token_fps: OrderedDict[str, float] = OrderedDict()
+        self._opaque_token_exp: OrderedDict[str, int] = OrderedDict()
 
     def close(self) -> None:
         self._device_sessions.close()
         if self._owns_client:
             self._client.close()
+
+    def _record_expired_token_locked(self, token: str) -> None:
+        fp = _token_fingerprint(normalize_stockbit_token(token))
+        if not fp:
+            return
+        self._expired_token_fps[fp] = self._mono_clock()
+        self._expired_token_fps.move_to_end(fp)
+        while len(self._expired_token_fps) > 1024:
+            self._expired_token_fps.popitem(last=False)
+
+    def _clear_expired_token_locked(self, *tokens: Optional[str]) -> None:
+        for tok in tokens:
+            fp = _token_fingerprint(normalize_stockbit_token(tok))
+            if fp:
+                self._expired_token_fps.pop(fp, None)
+
+    def _record_opaque_expiry_locked(self, token: Optional[str], expires_at: Optional[str]) -> None:
+        norm = normalize_stockbit_token(token)
+        if not norm:
+            return
+        if decode_jwt_exp(norm, now=self._clock())["parseable"]:
+            return
+        exp_epoch = _parse_expiry_epoch(expires_at)
+        if exp_epoch is None or exp_epoch <= 0:
+            return
+        fp = _token_fingerprint(norm)
+        if not fp:
+            return
+        self._opaque_token_exp[fp] = exp_epoch
+        self._opaque_token_exp.move_to_end(fp)
+        while len(self._opaque_token_exp) > 1024:
+            self._opaque_token_exp.popitem(last=False)
+
+    def _resolve_token_expiry(
+        self,
+        token: Optional[str],
+        *,
+        device_id: Optional[str] = None,
+        expires_at_hint: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Resolve expiry for JWTs or known opaque refreshed tokens with valid expiresAt."""
+        now_ts = self._clock()
+        jwt_info = decode_jwt_exp(token, now=now_ts)
+        if jwt_info["parseable"]:
+            return jwt_info
+        norm = normalize_stockbit_token(token)
+        if not norm:
+            return jwt_info
+        exp_epoch = _parse_expiry_epoch(expires_at_hint)
+        if exp_epoch is None:
+            fp = _token_fingerprint(norm)
+            if fp:
+                with self._state_lock:
+                    exp_epoch = self._opaque_token_exp.get(fp)
+        if exp_epoch is None and device_id:
+            sess = self._device_sessions.get(device_id)
+            if (
+                sess
+                and normalize_stockbit_token(sess.get("accessToken")) == norm
+                and sess.get("expiresAt")
+            ):
+                exp_epoch = _parse_expiry_epoch(sess.get("expiresAt"))
+        if exp_epoch is not None and exp_epoch > 0:
+            remaining = int(exp_epoch - now_ts)
+            expires_at_iso = (
+                datetime.fromtimestamp(exp_epoch, tz=timezone.utc)
+                .isoformat(timespec="seconds")
+                .replace("+00:00", "Z")
+            )
+            return {
+                "parseable": True,
+                "exp": exp_epoch,
+                "expiresAt": expires_at_iso,
+                "expiresInSeconds": max(0, remaining),
+                "expired": remaining <= 0,
+            }
+        return jwt_info
 
     # ------------------------------------------------------------------
     # Token Management (RAM-only, no disk storage, no auto-refresh)
@@ -1140,10 +1223,9 @@ class StockbitProvider:
             now=self._clock(),
         )
         with self._state_lock:
-            if self._circuit_state == CIRCUIT_TOKEN_EXPIRED:
-                self._circuit_state = CIRCUIT_CLOSED
-                self._circuit_until_mono = 0.0
-                self._expired_token_fp = ""
+            self._clear_expired_token_locked(access_token, refresh_token)
+            if access_token and expires_at:
+                self._record_opaque_expiry_locked(access_token, expires_at)
         return self.get_status(device_id=dev_id, force_ephemeral=False, allow_refresh=False)
 
     def clear_device_session(self, device_id: str) -> dict[str, Any]:
@@ -1156,19 +1238,15 @@ class StockbitProvider:
         norm = normalize_stockbit_token(access_token)
         with self._state_lock:
             self._runtime_token = norm
-            if self._circuit_state == CIRCUIT_TOKEN_EXPIRED:
-                self._circuit_state = CIRCUIT_CLOSED
-                self._circuit_until_mono = 0.0
-                self._expired_token_fp = ""
+            self._clear_expired_token_locked(norm)
         return self.get_status(force_ephemeral=True)
 
     def clear_runtime_token(self) -> dict[str, Any]:
         with self._state_lock:
+            old_tok = self._runtime_token
             self._runtime_token = ""
-            if self._circuit_state == CIRCUIT_TOKEN_EXPIRED:
-                self._circuit_state = CIRCUIT_CLOSED
-                self._circuit_until_mono = 0.0
-                self._expired_token_fp = ""
+            if old_tok:
+                self._clear_expired_token_locked(old_tok)
         return self.get_status(force_ephemeral=True)
 
     # ------------------------------------------------------------------
@@ -1182,27 +1260,23 @@ class StockbitProvider:
             if remaining <= 0:
                 self._circuit_state = CIRCUIT_CLOSED
                 self._circuit_until_mono = 0.0
-                return CIRCUIT_CLOSED, 0
-            return self._circuit_state, max(1, int(math.ceil(remaining)))
-        if self._circuit_state == CIRCUIT_TOKEN_EXPIRED:
-            fp = _token_fingerprint(token)
-            if fp and self._expired_token_fp and fp != self._expired_token_fp:
-                # A different token is being presented; allow it to be evaluated/used
-                return CIRCUIT_CLOSED, 0
+            else:
+                return self._circuit_state, max(1, int(math.ceil(remaining)))
+        fp = _token_fingerprint(normalize_stockbit_token(token))
+        if fp and fp in self._expired_token_fps:
             return CIRCUIT_TOKEN_EXPIRED, 0
         return CIRCUIT_CLOSED, 0
 
     def _trip_circuit(self, state: str, cooldown_sec: float = 0.0, token: str = "") -> None:
         with self._state_lock:
+            if state == CIRCUIT_TOKEN_EXPIRED:
+                self._record_expired_token_locked(token)
+                return
             self._circuit_state = state
             if cooldown_sec > 0:
                 self._circuit_until_mono = self._mono_clock() + cooldown_sec
             else:
                 self._circuit_until_mono = 0.0
-            if state == CIRCUIT_TOKEN_EXPIRED:
-                self._expired_token_fp = _token_fingerprint(token)
-            else:
-                self._expired_token_fp = ""
 
     def refresh_access_token(
         self,
@@ -1313,10 +1387,15 @@ class StockbitProvider:
                 return None, "INVALID_REFRESH_RESPONSE"
 
             with self._state_lock:
-                if self._circuit_state == CIRCUIT_TOKEN_EXPIRED:
-                    self._circuit_state = CIRCUIT_CLOSED
-                    self._circuit_until_mono = 0.0
-                    self._expired_token_fp = ""
+                self._clear_expired_token_locked(
+                    norm_refresh,
+                    parsed.get("accessToken"),
+                    parsed.get("refreshToken"),
+                )
+                self._record_opaque_expiry_locked(
+                    parsed.get("accessToken"),
+                    parsed.get("expiresAt"),
+                )
 
             if len(self._recent_refreshes) >= 32:
                 oldest_key = min(self._recent_refreshes, key=lambda k: self._recent_refreshes[k][0])
@@ -1343,7 +1422,7 @@ class StockbitProvider:
             return True
         return False
 
-    def get_status(
+    def _get_status_internal(
         self,
         header_token: Optional[str] = None,
         refresh_token: Optional[str] = None,
@@ -1352,7 +1431,7 @@ class StockbitProvider:
         device_id: Optional[str] = None,
         force_ephemeral: Optional[bool] = None,
         allow_refresh: bool = True,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], bool]:
         server_mode = is_server_session_mode()
         dev_id = normalize_device_id(device_id)
         effective_header = access_token if access_token is not None else header_token
@@ -1365,12 +1444,20 @@ class StockbitProvider:
             server_session_mode=server_mode,
             has_explicit_refresh=caller_explicit_refresh,
         )
-        jwt_info = decode_jwt_exp(token, now=self._clock())
+        jwt_info = self._resolve_token_expiry(token, device_id=dev_id)
         with self._state_lock:
             circuit_state, retry_after = self._circuit_snapshot_locked(token)
 
         refreshed_tokens: Optional[dict[str, Any]] = None
-        if allow_refresh and effective_refresh and self._needs_proactive_refresh(token, jwt_info, circuit_state):
+        did_refresh = False
+        can_store_or_return_refresh = (not server_mode) or bool(dev_id)
+        if (
+            allow_refresh
+            and can_store_or_return_refresh
+            and effective_refresh
+            and self._needs_proactive_refresh(token, jwt_info, circuit_state)
+        ):
+            did_refresh = True
             refreshed, _ = self.refresh_access_token(effective_refresh)
             if refreshed is not None:
                 token = refreshed["accessToken"]
@@ -1390,7 +1477,11 @@ class StockbitProvider:
                     refreshed_tokens = refreshed
                     if source == "none":
                         source = "header"
-                jwt_info = decode_jwt_exp(token, now=self._clock())
+                jwt_info = self._resolve_token_expiry(
+                    token,
+                    device_id=dev_id,
+                    expires_at_hint=refreshed.get("expiresAt"),
+                )
                 with self._state_lock:
                     circuit_state, retry_after = self._circuit_snapshot_locked(token)
             else:
@@ -1428,6 +1519,26 @@ class StockbitProvider:
         }
         if refreshed_tokens is not None and not server_mode and caller_explicit_refresh:
             result["refreshedTokens"] = refreshed_tokens
+        return result, did_refresh
+
+    def get_status(
+        self,
+        header_token: Optional[str] = None,
+        refresh_token: Optional[str] = None,
+        *,
+        access_token: Optional[str] = None,
+        device_id: Optional[str] = None,
+        force_ephemeral: Optional[bool] = None,
+        allow_refresh: bool = True,
+    ) -> dict[str, Any]:
+        result, _ = self._get_status_internal(
+            header_token=header_token,
+            refresh_token=refresh_token,
+            access_token=access_token,
+            device_id=device_id,
+            force_ephemeral=force_ephemeral,
+            allow_refresh=allow_refresh,
+        )
         return result
 
     # ------------------------------------------------------------------
@@ -1531,6 +1642,25 @@ class StockbitProvider:
     # Individual Read-Only Routes (with TTL Cache)
     # ------------------------------------------------------------------
 
+    def _validate_fetch_token(
+        self,
+        header_token: Optional[str] = None,
+        *,
+        device_id: Optional[str] = None,
+    ) -> tuple[Optional[str], Optional[str]]:
+        """Validate caller's Stockbit token BEFORE serving shared cache or hitting upstream."""
+        token, _ = self._resolve_token(header_token, device_id=device_id)
+        if not token:
+            return None, "TOKEN_MISSING"
+        token_info = self._resolve_token_expiry(token, device_id=device_id)
+        if not token_info["parseable"] or token_info["expired"]:
+            return None, CIRCUIT_TOKEN_EXPIRED
+        with self._state_lock:
+            c_state, _ = self._circuit_snapshot_locked(token)
+        if c_state == CIRCUIT_TOKEN_EXPIRED:
+            return None, CIRCUIT_TOKEN_EXPIRED
+        return token, None
+
     def fetch_bandar(
         self,
         ticker: str,
@@ -1538,18 +1668,15 @@ class StockbitProvider:
         *,
         device_id: Optional[str] = None,
     ) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+        token, tok_err = self._validate_fetch_token(header_token, device_id=device_id)
+        if tok_err or not token:
+            return None, tok_err or "TOKEN_MISSING"
+
         symbol = normalize_stockbit_symbol(ticker)
         cache_key = f"stockbit:bandar:{symbol}"
         cached = self.cache.get(cache_key)
         if cached is not None:
             return cached, None
-
-        token, _ = self._resolve_token(header_token, device_id=device_id)
-        if not token:
-            return None, "TOKEN_MISSING"
-        jwt_info = decode_jwt_exp(token, now=self._clock())
-        if not jwt_info["parseable"] or jwt_info["expired"]:
-            return None, CIRCUIT_TOKEN_EXPIRED
 
         params = {
             "transaction_type": "TRANSACTION_TYPE_NET",
@@ -1573,18 +1700,15 @@ class StockbitProvider:
         *,
         device_id: Optional[str] = None,
     ) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+        token, tok_err = self._validate_fetch_token(header_token, device_id=device_id)
+        if tok_err or not token:
+            return None, tok_err or "TOKEN_MISSING"
+
         symbol = normalize_stockbit_symbol(ticker)
         cache_key = f"stockbit:orderbook:{symbol}"
         cached = self.cache.get(cache_key)
         if cached is not None:
             return cached, None
-
-        token, _ = self._resolve_token(header_token, device_id=device_id)
-        if not token:
-            return None, "TOKEN_MISSING"
-        jwt_info = decode_jwt_exp(token, now=self._clock())
-        if not jwt_info["parseable"] or jwt_info["expired"]:
-            return None, CIRCUIT_TOKEN_EXPIRED
 
         body, err = self._request_json(
             f"/company-price-feed/v2/orderbook/companies/{symbol}",
@@ -1605,18 +1729,15 @@ class StockbitProvider:
         *,
         device_id: Optional[str] = None,
     ) -> tuple[Optional[dict[str, Optional[float]]], Optional[str]]:
+        token, tok_err = self._validate_fetch_token(header_token, device_id=device_id)
+        if tok_err or not token:
+            return None, tok_err or "TOKEN_MISSING"
+
         symbol = normalize_stockbit_symbol(ticker)
         cache_key = f"stockbit:keystats:{symbol}"
         cached = self.cache.get(cache_key)
         if cached is not None:
             return cached, None
-
-        token, _ = self._resolve_token(header_token, device_id=device_id)
-        if not token:
-            return None, "TOKEN_MISSING"
-        jwt_info = decode_jwt_exp(token, now=self._clock())
-        if not jwt_info["parseable"] or jwt_info["expired"]:
-            return None, CIRCUIT_TOKEN_EXPIRED
 
         body, err = self._request_json(
             f"/keystats/ratio/v1/{symbol}",
@@ -1638,9 +1759,11 @@ class StockbitProvider:
         err: Optional[str],
         norm_refresh: str,
         did_refresh: bool,
+        *,
+        can_refresh: bool = True,
     ) -> tuple[Optional[dict[str, Any]], bool]:
         """If upstream returned 401 (TOKEN_EXPIRED) and we haven't refreshed yet, refresh once."""
-        if err == CIRCUIT_TOKEN_EXPIRED and norm_refresh and not did_refresh:
+        if err == CIRCUIT_TOKEN_EXPIRED and can_refresh and norm_refresh and not did_refresh:
             refreshed, _ = self.refresh_access_token(norm_refresh)
             if refreshed is not None:
                 return refreshed, True
@@ -1683,23 +1806,45 @@ class StockbitProvider:
         symbol = normalize_stockbit_symbol(ticker)
         server_mode = is_server_session_mode()
         dev_id = normalize_device_id(device_id)
+        can_refresh = (not server_mode) or bool(dev_id)
         effective_header = access_token if access_token is not None else header_token
         effective_refresh, caller_explicit_refresh = self._resolve_refresh_token(
             refresh_token, device_id=dev_id, server_session_mode=server_mode
         )
 
-        status_info = self.get_status(
+        status_info, did_refresh = self._get_status_internal(
             header_token=effective_header,
             refresh_token=refresh_token,
             device_id=dev_id,
         )
         refreshed_tokens: Optional[dict[str, Any]] = status_info.pop("refreshedTokens", None)
-        did_refresh = refreshed_tokens is not None
         active_token = None if (server_mode and dev_id) else (refreshed_tokens["accessToken"] if refreshed_tokens else effective_header)
+
+        def _early_return(reason_str: str) -> dict[str, Any]:
+            out: dict[str, Any] = {
+                "ticker": symbol,
+                "available": False,
+                "reason": reason_str,
+                "status": status_info,
+                "bandar": None,
+                "overlayWarning": None,
+            }
+            if refreshed_tokens is not None and not server_mode and caller_explicit_refresh:
+                out["refreshedTokens"] = refreshed_tokens
+            return out
+
+        if not status_info["configured"]:
+            return _early_return("TOKEN_MISSING")
+        if status_info["circuitState"] != CIRCUIT_CLOSED:
+            return _early_return(status_info["circuitState"])
+        if not status_info["valid"]:
+            return _early_return(CIRCUIT_TOKEN_EXPIRED)
 
         bandar, err = self.fetch_bandar(symbol, header_token=active_token, device_id=dev_id)
         if bandar is None:
-            new_refreshed, did_refresh = self._try_reactive_refresh(err, effective_refresh, did_refresh)
+            new_refreshed, did_refresh = self._try_reactive_refresh(
+                err, effective_refresh, did_refresh, can_refresh=can_refresh
+            )
             if new_refreshed is not None:
                 refreshed_tokens, active_token = self._apply_reactive_refresh(
                     new_refreshed,
@@ -1735,23 +1880,44 @@ class StockbitProvider:
         symbol = normalize_stockbit_symbol(ticker)
         server_mode = is_server_session_mode()
         dev_id = normalize_device_id(device_id)
+        can_refresh = (not server_mode) or bool(dev_id)
         effective_header = access_token if access_token is not None else header_token
         effective_refresh, caller_explicit_refresh = self._resolve_refresh_token(
             refresh_token, device_id=dev_id, server_session_mode=server_mode
         )
 
-        status_info = self.get_status(
+        status_info, did_refresh = self._get_status_internal(
             header_token=effective_header,
             refresh_token=refresh_token,
             device_id=dev_id,
         )
         refreshed_tokens: Optional[dict[str, Any]] = status_info.pop("refreshedTokens", None)
-        did_refresh = refreshed_tokens is not None
         active_token = None if (server_mode and dev_id) else (refreshed_tokens["accessToken"] if refreshed_tokens else effective_header)
+
+        def _early_return(reason_str: str) -> dict[str, Any]:
+            out: dict[str, Any] = {
+                "ticker": symbol,
+                "available": False,
+                "reason": reason_str,
+                "status": status_info,
+                "orderbook": None,
+            }
+            if refreshed_tokens is not None and not server_mode and caller_explicit_refresh:
+                out["refreshedTokens"] = refreshed_tokens
+            return out
+
+        if not status_info["configured"]:
+            return _early_return("TOKEN_MISSING")
+        if status_info["circuitState"] != CIRCUIT_CLOSED:
+            return _early_return(status_info["circuitState"])
+        if not status_info["valid"]:
+            return _early_return(CIRCUIT_TOKEN_EXPIRED)
 
         ob, err = self.fetch_orderbook(symbol, header_token=active_token, device_id=dev_id)
         if ob is None:
-            new_refreshed, did_refresh = self._try_reactive_refresh(err, effective_refresh, did_refresh)
+            new_refreshed, did_refresh = self._try_reactive_refresh(
+                err, effective_refresh, did_refresh, can_refresh=can_refresh
+            )
             if new_refreshed is not None:
                 refreshed_tokens, active_token = self._apply_reactive_refresh(
                     new_refreshed,
@@ -1786,59 +1952,49 @@ class StockbitProvider:
         symbol = normalize_stockbit_symbol(ticker)
         server_mode = is_server_session_mode()
         dev_id = normalize_device_id(device_id)
+        can_refresh = (not server_mode) or bool(dev_id)
         effective_header = access_token if access_token is not None else header_token
         effective_refresh, caller_explicit_refresh = self._resolve_refresh_token(
             refresh_token, device_id=dev_id, server_session_mode=server_mode
         )
 
-        status_info = self.get_status(
+        status_info, did_refresh = self._get_status_internal(
             header_token=effective_header,
             refresh_token=refresh_token,
             device_id=dev_id,
         )
         refreshed_tokens: Optional[dict[str, Any]] = status_info.pop("refreshedTokens", None)
-        did_refresh = refreshed_tokens is not None
         active_token = None if (server_mode and dev_id) else (refreshed_tokens["accessToken"] if refreshed_tokens else effective_header)
 
-        if not status_info["configured"]:
-            return {
+        def _early_return(reason_str: str) -> dict[str, Any]:
+            out: dict[str, Any] = {
                 "ticker": symbol,
                 "available": False,
-                "reason": "TOKEN_MISSING",
+                "reason": reason_str,
                 "status": status_info,
                 "bandar": None,
                 "orderbook": None,
                 "keystats": None,
                 "overlayWarning": None,
             }
+            if refreshed_tokens is not None and not server_mode and caller_explicit_refresh:
+                out["refreshedTokens"] = refreshed_tokens
+            return out
+
+        if not status_info["configured"]:
+            return _early_return("TOKEN_MISSING")
 
         if status_info["circuitState"] != CIRCUIT_CLOSED:
-            return {
-                "ticker": symbol,
-                "available": False,
-                "reason": status_info["circuitState"],
-                "status": status_info,
-                "bandar": None,
-                "orderbook": None,
-                "keystats": None,
-                "overlayWarning": None,
-            }
+            return _early_return(status_info["circuitState"])
 
         if not status_info["valid"]:
-            return {
-                "ticker": symbol,
-                "available": False,
-                "reason": CIRCUIT_TOKEN_EXPIRED,
-                "status": status_info,
-                "bandar": None,
-                "orderbook": None,
-                "keystats": None,
-                "overlayWarning": None,
-            }
+            return _early_return(CIRCUIT_TOKEN_EXPIRED)
 
         bandar, err_bandar = self.fetch_bandar(symbol, header_token=active_token, device_id=dev_id)
         if bandar is None:
-            new_refreshed, did_refresh = self._try_reactive_refresh(err_bandar, effective_refresh, did_refresh)
+            new_refreshed, did_refresh = self._try_reactive_refresh(
+                err_bandar, effective_refresh, did_refresh, can_refresh=can_refresh
+            )
             if new_refreshed is not None:
                 refreshed_tokens, active_token = self._apply_reactive_refresh(
                     new_refreshed,
@@ -1859,7 +2015,9 @@ class StockbitProvider:
         if post_bandar_status["circuitState"] == CIRCUIT_CLOSED:
             orderbook, err_ob = self.fetch_orderbook(symbol, header_token=active_token, device_id=dev_id)
             if orderbook is None:
-                new_refreshed, did_refresh = self._try_reactive_refresh(err_ob, effective_refresh, did_refresh)
+                new_refreshed, did_refresh = self._try_reactive_refresh(
+                    err_ob, effective_refresh, did_refresh, can_refresh=can_refresh
+                )
                 if new_refreshed is not None:
                     refreshed_tokens, active_token = self._apply_reactive_refresh(
                         new_refreshed,
@@ -1874,7 +2032,9 @@ class StockbitProvider:
         if post_ob_status["circuitState"] == CIRCUIT_CLOSED:
             keystats, err_ks = self.fetch_keystats(symbol, header_token=active_token, device_id=dev_id)
             if keystats is None:
-                new_refreshed, did_refresh = self._try_reactive_refresh(err_ks, effective_refresh, did_refresh)
+                new_refreshed, did_refresh = self._try_reactive_refresh(
+                    err_ks, effective_refresh, did_refresh, can_refresh=can_refresh
+                )
                 if new_refreshed is not None:
                     refreshed_tokens, active_token = self._apply_reactive_refresh(
                         new_refreshed,

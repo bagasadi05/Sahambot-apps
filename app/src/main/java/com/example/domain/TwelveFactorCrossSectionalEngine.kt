@@ -33,8 +33,9 @@ enum class IdxIcSector(
                 s.contains("energy") || s.contains("energi") || s.contains("oil") || s.contains("coal") -> ENERGY
                 s.contains("basic") || s.contains("material") || s.contains("baku") || s.contains("mining") -> BASIC_MATERIALS
                 s.contains("indust") || s.contains("perindustrian") -> INDUSTRIALS
-                s.contains("defensive") || s.contains("staple") || s.contains("primer") || s.contains("non-cyc") || s.contains("noncyc") -> CONSUMER_NON_CYCLICALS
-                s.contains("cyclical") || s.contains("discretionary") || s.contains("non-primer") -> CONSUMER_CYCLICALS
+                s.contains("non-cyc") || s.contains("noncyc") || s.contains("non cyc") || s.contains("defensive") || s.contains("staple") -> CONSUMER_NON_CYCLICALS
+                s.contains("non-primer") || s.contains("non primer") || s.contains("cyclical") || s.contains("discretionary") -> CONSUMER_CYCLICALS
+                s.contains("primer") -> CONSUMER_NON_CYCLICALS
                 s.contains("health") || s.contains("kesehatan") || s.contains("pharma") -> HEALTHCARE
                 s.contains("financ") || s.contains("bank") || s.contains("keuangan") -> FINANCIALS
                 s.contains("real estate") || s.contains("propert") -> PROPERTIES
@@ -100,54 +101,58 @@ object TwelveFactorCrossSectionalEngine {
         rawSector: String?,
         bars: List<RawBar>
     ): RawTwelveFactors? {
-        if (bars.size < 30) return null
-        val closes = bars.map { it.close }
-        val highs = bars.map { it.high }
-        val lows = bars.map { it.low }
-        val vols = bars.map { it.volume.toDouble() }
+        val validBars = bars.filter {
+            it.open.isFinite() && it.high.isFinite() && it.low.isFinite() &&
+                it.close.isFinite() && it.close > 0.0 && it.volume >= 0L
+        }
+        if (validBars.size < 30) return null
+        val closes = validBars.map { it.close }
+        val highs = validBars.map { it.high }
+        val lows = validBars.map { it.low }
+        val vols = validBars.map { it.volume.toDouble() }
         val n = closes.size
-        val lastClose = closes.last().takeIf { it > 0.0 } ?: return null
+        val lastClose = closes.last().takeIf { it.isFinite() && it > 0.0 } ?: return null
 
         val sma20 = closes.takeLast(20).average()
         val sma50 = closes.takeLast(minOf(50, n)).average()
         val sma200 = closes.takeLast(minOf(200, n)).average()
 
-        val closeSma50 = if (sma50 > 0) (lastClose - sma50) / sma50 else 0.0
-        val closeSma200 = if (sma200 > 0) (lastClose - sma200) / sma200 else 0.0
-        val sma20Sma50 = if (sma50 > 0) (sma20 - sma50) / sma50 else 0.0
-        val sma50Sma200 = if (sma200 > 0) (sma50 - sma200) / sma200 else 0.0
+        val closeSma50 = if (sma50.isFinite() && sma50 > 0.0) (lastClose - sma50) / sma50 else 0.0
+        val closeSma200 = if (sma200.isFinite() && sma200 > 0.0) (lastClose - sma200) / sma200 else 0.0
+        val sma20Sma50 = if (sma50.isFinite() && sma50 > 0.0) (sma20 - sma50) / sma50 else 0.0
+        val sma50Sma200 = if (sma200.isFinite() && sma200 > 0.0) (sma50 - sma200) / sma200 else 0.0
 
         // MACD normalized by price
         val ema12 = emaLast(closes, 12)
         val ema26 = emaLast(closes, 26)
-        val macdNorm = (ema12 - ema26) / lastClose
+        val macdNorm = ((ema12 - ema26) / lastClose).takeIf { it.isFinite() } ?: 0.0
 
         // RSI(14) centered around 50
         val rsi14 = rsiLast(closes, 14)
-        val rsiFactor = (rsi14 - 50.0) / 50.0
+        val rsiFactor = ((rsi14 - 50.0) / 50.0).takeIf { it.isFinite() } ?: 0.0
 
         // Breakout: position relative to 60D high
         val high60 = highs.takeLast(minOf(60, n)).maxOrNull() ?: lastClose
-        val breakout = if (high60 > 0) (lastClose - high60) / high60 else 0.0
+        val breakout = if (high60.isFinite() && high60 > 0.0) (lastClose - high60) / high60 else 0.0
 
         // Volume ratio: 5D avg vs 20D avg
         val vol5 = vols.takeLast(5).average()
         val vol20 = vols.takeLast(20).average().coerceAtLeast(1.0)
-        val volRatio = (vol5 / vol20) - 1.0
+        val volRatio = ((vol5 / vol20) - 1.0).takeIf { it.isFinite() } ?: 0.0
 
         // Momentum 20D & 1D
         val c20 = closes[(n - 21).coerceAtLeast(0)].coerceAtLeast(1.0)
         val c1 = closes[(n - 2).coerceAtLeast(0)].coerceAtLeast(1.0)
-        val mom20 = (lastClose - c20) / c20
-        val mom1 = (lastClose - c1) / c1
+        val mom20 = ((lastClose - c20) / c20).takeIf { it.isFinite() } ?: 0.0
+        val mom1 = ((lastClose - c1) / c1).takeIf { it.isFinite() } ?: 0.0
 
         // 20D realized volatility (inverted so calmer trends rank higher)
         val returns20 = (maxOf(1, n - 20) until n).mapNotNull { i ->
             val prev = closes[i - 1]
-            if (prev > 0) (closes[i] - prev) / prev else null
+            if (prev > 0.0) ((closes[i] - prev) / prev).takeIf { it.isFinite() } else null
         }
         val volatStd = stdDev(returns20)
-        val volatInverted = -volatStd
+        val volatInverted = (-volatStd).takeIf { it.isFinite() } ?: 0.0
 
         // 14D ATR% (inverted)
         val trs = (maxOf(1, n - 14) until n).map { i ->
@@ -155,20 +160,20 @@ object TwelveFactorCrossSectionalEngine {
             val l = lows[i]
             val pc = closes[i - 1]
             maxOf(h - l, abs(h - pc), abs(l - pc))
-        }
+        }.filter { it.isFinite() }
         val atr14 = if (trs.isNotEmpty()) trs.average() else 0.0
-        val atrInverted = -(atr14 / lastClose)
+        val atrInverted = (-(atr14 / lastClose)).takeIf { it.isFinite() } ?: 0.0
 
         return RawTwelveFactors(
             ticker = ticker.uppercase(),
             sector = IdxIcSector.fromRawSector(rawSector),
-            closeSma50 = closeSma50,
-            closeSma200 = closeSma200,
-            sma20Sma50 = sma20Sma50,
-            sma50Sma200 = sma50Sma200,
+            closeSma50 = closeSma50.takeIf { it.isFinite() } ?: 0.0,
+            closeSma200 = closeSma200.takeIf { it.isFinite() } ?: 0.0,
+            sma20Sma50 = sma20Sma50.takeIf { it.isFinite() } ?: 0.0,
+            sma50Sma200 = sma50Sma200.takeIf { it.isFinite() } ?: 0.0,
             macd = macdNorm,
             rsi = rsiFactor,
-            breakout = breakout,
+            breakout = breakout.takeIf { it.isFinite() } ?: 0.0,
             volume = volRatio,
             mom20 = mom20,
             mom1 = mom1,
@@ -257,8 +262,9 @@ object TwelveFactorCrossSectionalEngine {
             group.map { it.atr }
         )
 
-        val means = valuesByFactor.map { it.average() }
-        val stds = valuesByFactor.map { stdDev(it) }
+        val finiteByFactor = valuesByFactor.map { col -> col.filter { it.isFinite() } }
+        val means = finiteByFactor.map { col -> if (col.isNotEmpty()) col.average() else 0.0 }
+        val stds = finiteByFactor.map { col -> stdDev(col) }
 
         return group.indices.associate { rowIdx ->
             val zMap = LinkedHashMap<String, Double>(12)
@@ -266,7 +272,11 @@ object TwelveFactorCrossSectionalEngine {
             for (fIdx in factorNames.indices) {
                 val x = valuesByFactor[fIdx][rowIdx]
                 val sd = stds[fIdx]
-                val z = if (sd > 1e-9) ((x - means[fIdx]) / sd).coerceIn(-3.0, 3.0) else 0.0
+                val z = if (x.isFinite() && sd > 1e-9) {
+                    ((x - means[fIdx]) / sd).coerceIn(-3.0, 3.0)
+                } else {
+                    0.0
+                }
                 zMap[factorNames[fIdx]] = z
                 sumZ += z
             }
@@ -291,19 +301,21 @@ object TwelveFactorCrossSectionalEngine {
         var loss = 0.0
         for (i in (closes.size - period) until closes.size) {
             val diff = closes[i] - closes[i - 1]
-            if (diff > 0) gain += diff else loss -= diff
+            if (diff > 0.0) gain += diff else loss -= diff
         }
         val avgGain = gain / period
         val avgLoss = loss / period
+        if (avgGain <= 1e-9 && avgLoss <= 1e-9) return 50.0
         if (avgLoss <= 1e-9) return 100.0
         val rs = avgGain / avgLoss
         return 100.0 - (100.0 / (1.0 + rs))
     }
 
     private fun stdDev(values: List<Double>): Double {
-        if (values.size < 2) return 0.0
-        val mean = values.average()
-        val variance = values.sumOf { (it - mean) * (it - mean) } / values.size.toDouble()
+        val finite = values.filter { it.isFinite() }
+        if (finite.size < 2) return 0.0
+        val mean = finite.average()
+        val variance = finite.sumOf { (it - mean) * (it - mean) } / finite.size.toDouble()
         return sqrt(variance.coerceAtLeast(0.0))
     }
 }

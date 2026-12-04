@@ -345,7 +345,7 @@ object IdxSyariahUniverse {
 
     private val dynamicStocks = java.util.concurrent.ConcurrentHashMap<String, IdxStockMeta>()
 
-    private val runtimeOverrides = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val runtimeOverridesRef = java.util.concurrent.atomic.AtomicReference<Map<String, Boolean>>(emptyMap())
 
     /**
      * Registers a manually searched or externally discovered IDX stock at runtime so it becomes
@@ -365,21 +365,22 @@ object IdxSyariahUniverse {
     }
 
     fun applyOverrides(overrides: Map<String, Boolean>) {
-        runtimeOverrides.clear()
+        val next = LinkedHashMap<String, Boolean>(overrides.size)
         overrides.forEach { (ticker, syariah) ->
             val clean = ticker.uppercase().trim().removeSuffix(".JK")
             if (clean.length in 2..10) {
-                runtimeOverrides[clean] = syariah
+                next[clean] = syariah
             }
         }
+        runtimeOverridesRef.set(next.toMap())
     }
 
-    fun getOverridesSnapshot(): Map<String, Boolean> = runtimeOverrides.toMap()
+    fun getOverridesSnapshot(): Map<String, Boolean> = runtimeOverridesRef.get()
 
     fun findMeta(rawTicker: String): IdxStockMeta? {
         val clean = rawTicker.uppercase().trim().removeSuffix(".JK")
         val base = metaByTicker[clean] ?: dynamicStocks[clean]
-        val override = runtimeOverrides[clean]
+        val override = runtimeOverridesRef.get()[clean]
         return when {
             base != null && override != null -> base.copy(isSyariah = override)
             base != null -> base
@@ -395,27 +396,28 @@ object IdxSyariahUniverse {
 
     fun isKnownSyariah(rawTicker: String): Boolean {
         val clean = rawTicker.uppercase().trim().removeSuffix(".JK")
-        runtimeOverrides[clean]?.let { return it }
+        runtimeOverridesRef.get()[clean]?.let { return it }
         return (metaByTicker[clean] ?: dynamicStocks[clean])?.isSyariah == true
     }
 
     fun effectiveSyariahUniverse(): List<IdxStockMeta> {
+        val overrides = runtimeOverridesRef.get()
         val merged = linkedMapOf<String, IdxStockMeta>()
         liquidSyariahStocks.forEach { stock ->
             val key = stock.ticker.uppercase()
-            val override = runtimeOverrides[key]
+            val override = overrides[key]
             if (override != false) {
                 merged[key] = stock.copy(ticker = key, isSyariah = true)
             }
         }
         dynamicStocks.values.forEach { stock ->
             val key = stock.ticker.uppercase()
-            val effectiveFlag = runtimeOverrides[key] ?: stock.isSyariah
+            val effectiveFlag = overrides[key] ?: stock.isSyariah
             if (effectiveFlag && !merged.containsKey(key)) {
                 merged[key] = stock.copy(ticker = key, isSyariah = true)
             }
         }
-        runtimeOverrides.forEach { (ticker, isSyariah) ->
+        overrides.forEach { (ticker, isSyariah) ->
             val key = ticker.uppercase()
             if (isSyariah && !merged.containsKey(key)) {
                 val base = metaByTicker[key] ?: dynamicStocks[key]
@@ -432,6 +434,7 @@ object IdxSyariahUniverse {
      * dynamically registered tickers, respecting user-defined Syariah overrides.
      */
     fun effectiveFullIdxUniverse(): List<IdxStockMeta> {
+        val overrides = runtimeOverridesRef.get()
         val merged = linkedMapOf<String, IdxStockMeta>()
         // Interleave top liquid Non-Syariah and Syariah blue chips so progressive scans show both immediately
         val nonSyariah = liquidNonSyariahStocks
@@ -441,24 +444,24 @@ object IdxSyariahUniverse {
             if (i < nonSyariah.size) {
                 val s = nonSyariah[i]
                 val key = s.ticker.uppercase()
-                val effectiveFlag = runtimeOverrides[key] ?: s.isSyariah
+                val effectiveFlag = overrides[key] ?: s.isSyariah
                 merged[key] = s.copy(ticker = key, isSyariah = effectiveFlag)
             }
             if (i < syariah.size) {
                 val s = syariah[i]
                 val key = s.ticker.uppercase()
-                val effectiveFlag = runtimeOverrides[key] ?: s.isSyariah
+                val effectiveFlag = overrides[key] ?: s.isSyariah
                 merged[key] = s.copy(ticker = key, isSyariah = effectiveFlag)
             }
         }
         dynamicStocks.values.forEach { s ->
             val key = s.ticker.uppercase()
             if (!merged.containsKey(key)) {
-                val effectiveFlag = runtimeOverrides[key] ?: s.isSyariah
+                val effectiveFlag = overrides[key] ?: s.isSyariah
                 merged[key] = s.copy(ticker = key, isSyariah = effectiveFlag)
             }
         }
-        runtimeOverrides.forEach { (ticker, isSyariah) ->
+        overrides.forEach { (ticker, isSyariah) ->
             val key = ticker.uppercase()
             if (!merged.containsKey(key)) {
                 val base = metaByTicker[key] ?: dynamicStocks[key]

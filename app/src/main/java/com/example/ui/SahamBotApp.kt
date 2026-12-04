@@ -64,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,6 +83,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.CompareStocksSubTab
@@ -191,16 +195,35 @@ fun SahamBotApp(
     }
 
     val haptic = LocalHapticFeedback.current
-    var currentTab by rememberSaveable { mutableStateOf(resolveTargetTab(initialTargetTab) ?: MainTab.PASAR) }
+    var currentTab by rememberSaveable {
+        mutableStateOf(
+            if (!initialAlertTicker.isNullOrBlank()) MainTab.ANALYSIS
+            else resolveTargetTab(initialTargetTab) ?: MainTab.PASAR
+        )
+    }
     var previousTabBeforeAnalysis by rememberSaveable { mutableStateOf<MainTab?>(null) }
     var screenerSubTab by rememberSaveable { mutableIntStateOf(0) }
     var portfolioSubTab by rememberSaveable { mutableIntStateOf(0) }
     var showSettingsScreen by rememberSaveable { mutableStateOf(false) }
     var showOnboardingManual by rememberSaveable { mutableStateOf(false) }
-    var isSessionUnlocked by rememberSaveable { mutableStateOf(false) }
-    var initializedLockCheck by rememberSaveable { mutableStateOf(false) }
+    var isSessionUnlocked by remember { mutableStateOf(false) }
+    var initializedLockCheck by remember { mutableStateOf(false) }
     var showSplashIntro by rememberSaveable { mutableStateOf(true) }
     var activeStockPreview by remember { mutableStateOf<StockHeaderPreview?>(null) }
+
+    val appLockEnabled = loadedSettings?.appLockEnabled == true
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, appLockEnabled) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && appLockEnabled) {
+                isSessionUnlocked = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     LaunchedEffect(loadedSettings) {
         val loaded = loadedSettings ?: return@LaunchedEffect
@@ -209,10 +232,19 @@ fun SahamBotApp(
             if (!loaded.appLockEnabled) {
                 isSessionUnlocked = true
             }
+        } else if (!loaded.appLockEnabled) {
+            isSessionUnlocked = true
         }
     }
 
     val canRunColdStartFetches = loadedSettings?.let { !it.appLockEnabled || isSessionUnlocked } == true
+
+    LaunchedEffect(canRunColdStartFetches) {
+        if (canRunColdStartFetches) {
+            screenerDetailViewModel.ensureInitialDataLoaded()
+            sevenLayerViewModel.ensureInitialMacroNewsLoaded()
+        }
+    }
 
     // Automatically run 12-Factor Z-Score, Market Breadth, 11-Sector Rotation, Buy Package & Signal Logging
     LaunchedEffect(canRunColdStartFetches, screenerItems, regimeData, userSettings.defaultCapitalIdr) {
@@ -372,7 +404,7 @@ fun SahamBotApp(
 
                 if (!showSettingsScreen && currentTab != MainTab.PASAR) {
                     BackHandler {
-                        if (!isExpandedLayout && currentTab == MainTab.ANALYSIS && previousTabBeforeAnalysis != null) {
+                        if (currentTab == MainTab.ANALYSIS && previousTabBeforeAnalysis != null) {
                             currentTab = previousTabBeforeAnalysis ?: MainTab.SCREENER
                             previousTabBeforeAnalysis = null
                         } else {
@@ -385,7 +417,7 @@ fun SahamBotApp(
                 val openTickerAndNavigate: (String) -> Unit = { ticker ->
                     activeStockPreview = resolveHeaderPreview(ticker)
                     screenerDetailViewModel.openTickerDetail(ticker)
-                    if (!isExpandedLayout) {
+                    if (!isExpandedLayout || (currentTab != MainTab.SCREENER && currentTab != MainTab.PORTFOLIO)) {
                         if (currentTab != MainTab.ANALYSIS) {
                             previousTabBeforeAnalysis = currentTab
                         }
@@ -399,20 +431,21 @@ fun SahamBotApp(
                     screenerDetailViewModel.openTickerDetail(ticker)
                 }
 
-                LaunchedEffect(initialAlertTicker) {
+                LaunchedEffect(initialAlertTicker, initialTargetTab) {
                     if (!initialAlertTicker.isNullOrBlank()) {
                         openTickerAndNavigate(initialAlertTicker)
                         onInitialAlertTickerConsumed()
-                    }
-                }
-
-                LaunchedEffect(initialTargetTab, initialAlertTicker) {
-                    val target = resolveTargetTab(initialTargetTab)
-                    if (target != null && initialAlertTicker.isNullOrBlank()) {
-                        previousTabBeforeAnalysis = null
-                        currentTab = target
-                        showSettingsScreen = false
-                        onInitialTargetTabConsumed()
+                        if (!initialTargetTab.isNullOrBlank()) {
+                            onInitialTargetTabConsumed()
+                        }
+                    } else {
+                        val target = resolveTargetTab(initialTargetTab)
+                        if (target != null) {
+                            previousTabBeforeAnalysis = null
+                            currentTab = target
+                            showSettingsScreen = false
+                            onInitialTargetTabConsumed()
+                        }
                     }
                 }
 
@@ -715,7 +748,8 @@ fun SahamBotApp(
                                     )
                                 },
                                 onOpenTicker = openTickerAndNavigate,
-                                onCopiedCsv = sevenLayerViewModel::emitFeedback
+                                onCopiedCsv = sevenLayerViewModel::emitFeedback,
+                                hideBalance = userSettings.hidePortfolioBalance
                             )
                         }
                     }
@@ -771,7 +805,10 @@ fun SahamBotApp(
                         modifier = modifier,
                         intermarketMacro = sevenLayerState.intermarketMacro,
                         isLoadingIntermarket = sevenLayerState.isLoadingIntermarket,
-                        onRefreshIntermarket = { sevenLayerViewModel.refreshIntermarketMacro(forceRefresh = true) }
+                        onRefreshIntermarket = { sevenLayerViewModel.refreshIntermarketMacro(forceRefresh = true) },
+                        defaultRiskPct = userSettings.defaultRiskPct,
+                        onAddDividend = portfolioSettingsViewModel::addDividend,
+                        onDeleteDividend = portfolioSettingsViewModel::deleteDividend
                     )
                 }
 

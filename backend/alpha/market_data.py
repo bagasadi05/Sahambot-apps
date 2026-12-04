@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import quote
 
 import httpx
 
@@ -32,6 +34,30 @@ def to_yahoo_symbol(ticker: str) -> str:
     return norm if norm.startswith("^") else f"{norm}.JK"
 
 
+def _valid_pos_price(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(f) or f <= 0.0:
+        return None
+    return f
+
+
+def _valid_nonneg_volume(val: Any) -> int:
+    if val is None or isinstance(val, bool):
+        return 0
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return 0
+    if not math.isfinite(f) or f < 0.0:
+        return 0
+    return int(f)
+
+
 def fetch_ohlcv(
     ticker: str,
     period: str = "3y",
@@ -41,7 +67,7 @@ def fetch_ohlcv(
 ) -> Optional[list[dict[str, Any]]]:
     """Fetch 3-year daily OHLCV bars from Yahoo Finance with 3x retry & backoff."""
     symbol = to_yahoo_symbol(ticker)
-    url = YAHOO_CHART_URL.format(symbol=symbol)
+    url = YAHOO_CHART_URL.format(symbol=quote(symbol, safe=""))
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     params = {"range": period, "interval": "1d", "events": "div,splits"}
 
@@ -57,30 +83,53 @@ def fetch_ohlcv(
                 return None
             res = results[0]
             timestamps = res.get("timestamp") or []
-            quote = ((res.get("indicators") or {}).get("quote") or [{}])[0]
-            opens = quote.get("open") or []
-            highs = quote.get("high") or []
-            lows = quote.get("low") or []
-            closes = quote.get("close") or []
-            volumes = quote.get("volume") or []
+            quote_ind = ((res.get("indicators") or {}).get("quote") or [{}])[0]
+            opens = quote_ind.get("open") or []
+            highs = quote_ind.get("high") or []
+            lows = quote_ind.get("low") or []
+            closes = quote_ind.get("close") or []
+            volumes = quote_ind.get("volume") or []
 
             by_date: dict[str, dict[str, Any]] = {}
             for idx, ts in enumerate(timestamps):
-                c = closes[idx] if idx < len(closes) else None
-                if c is None or c <= 0:
+                raw_c = closes[idx] if idx < len(closes) else None
+                c = _valid_pos_price(raw_c)
+                if c is None:
                     continue
-                o = opens[idx] if idx < len(opens) and opens[idx] is not None else c
-                h = highs[idx] if idx < len(highs) and highs[idx] is not None else max(o, c)
-                l = lows[idx] if idx < len(lows) and lows[idx] is not None else min(o, c)
-                v = volumes[idx] if idx < len(volumes) and volumes[idx] is not None else 0
+
+                raw_o = opens[idx] if idx < len(opens) else None
+                if raw_o is None:
+                    o: Optional[float] = c
+                else:
+                    o = _valid_pos_price(raw_o)
+                    if o is None:
+                        continue
+
+                raw_h = highs[idx] if idx < len(highs) else None
+                if raw_h is None:
+                    h: Optional[float] = max(o, c)
+                else:
+                    h = _valid_pos_price(raw_h)
+                    if h is None:
+                        continue
+
+                raw_l = lows[idx] if idx < len(lows) else None
+                if raw_l is None:
+                    l: Optional[float] = min(o, c)
+                else:
+                    l = _valid_pos_price(raw_l)
+                    if l is None:
+                        continue
+
+                v = _valid_nonneg_volume(volumes[idx] if idx < len(volumes) else 0)
                 d_str = datetime.fromtimestamp(ts, tz=WIB_TZ).strftime("%Y-%m-%d")
                 by_date[d_str] = {
                     "timestamp": d_str,
-                    "open": float(o),
-                    "high": float(h),
-                    "low": float(l),
-                    "close": float(c),
-                    "volume": int(v),
+                    "open": o,
+                    "high": h,
+                    "low": l,
+                    "close": c,
+                    "volume": v,
                 }
             bars = [by_date[d] for d in sorted(by_date.keys())]
             return bars if len(bars) >= min_bars else None
@@ -93,18 +142,17 @@ def fetch_ohlcv(
 
 def cache_prices(ticker: str, bars: list[dict[str, Any]], db_path: Optional[Path | str] = None) -> int:
     norm = normalize_symbol(ticker)
-    rows = [
-        (
-            norm,
-            str(b["timestamp"])[:10],
-            float(b["open"]),
-            float(b["high"]),
-            float(b["low"]),
-            float(b["close"]),
-            float(b.get("volume") or 0),
-        )
-        for b in bars
-    ]
+    rows = []
+    for b in bars:
+        o = _valid_pos_price(b.get("open"))
+        h = _valid_pos_price(b.get("high"))
+        l = _valid_pos_price(b.get("low"))
+        c = _valid_pos_price(b.get("close"))
+        if o is None or h is None or l is None or c is None:
+            continue
+        rows.append((norm, str(b["timestamp"])[:10], o, h, l, c, float(_valid_nonneg_volume(b.get("volume")))))
+    if not rows:
+        return 0
     with tx(db_path) as conn:
         conn.executemany(
             "INSERT OR REPLACE INTO prices (ticker, date, open, high, low, close, volume) VALUES (?,?,?,?,?,?,?)",
@@ -113,25 +161,37 @@ def cache_prices(ticker: str, bars: list[dict[str, Any]], db_path: Optional[Path
     return len(rows)
 
 
-def load_cached(ticker: str, db_path: Optional[Path | str] = None) -> Optional[list[dict[str, Any]]]:
+def load_cached(
+    ticker: str,
+    db_path: Optional[Path | str] = None,
+    min_bars: int = 250,
+) -> Optional[list[dict[str, Any]]]:
     norm = normalize_symbol(ticker)
     rows = get_conn(db_path).execute(
         "SELECT date, open, high, low, close, volume FROM prices WHERE ticker=? ORDER BY date ASC",
         (norm,),
     ).fetchall()
-    if len(rows) < 250:
+    if len(rows) < min_bars:
         return None
-    return [
-        {
-            "timestamp": str(r["date"]),
-            "open": float(r["open"]),
-            "high": float(r["high"]),
-            "low": float(r["low"]),
-            "close": float(r["close"]),
-            "volume": int(r["volume"] or 0),
-        }
-        for r in rows
-    ]
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        o = _valid_pos_price(r["open"])
+        h = _valid_pos_price(r["high"])
+        l = _valid_pos_price(r["low"])
+        c = _valid_pos_price(r["close"])
+        if o is None or h is None or l is None or c is None:
+            continue
+        out.append(
+            {
+                "timestamp": str(r["date"]),
+                "open": o,
+                "high": h,
+                "low": l,
+                "close": c,
+                "volume": _valid_nonneg_volume(r["volume"]),
+            }
+        )
+    return out if len(out) >= min_bars else None
 
 
 def get_ohlcv(

@@ -65,8 +65,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -337,15 +339,14 @@ fun ScreenerScreen(
     }
     val pullToRefreshState = rememberPullToRefreshState()
     var manualPullRefreshing by remember { mutableStateOf(false) }
-    val backendLoading = uiState.screenerState is UiLoadState.Loading && uiState.sortedItems.isNotEmpty()
+    val backendLoading = uiState.isRefreshing ||
+        (uiState.screenerState is UiLoadState.Loading && uiState.sortedItems.isNotEmpty())
     val isRefreshing = manualPullRefreshing || backendLoading
 
     LaunchedEffect(manualPullRefreshing, backendLoading) {
-        if (manualPullRefreshing) {
+        if (manualPullRefreshing && !backendLoading) {
             kotlinx.coroutines.delay(350L)
-            if (!backendLoading) {
-                manualPullRefreshing = false
-            }
+            manualPullRefreshing = false
         }
     }
     LaunchedEffect(isRefreshing) {
@@ -1270,9 +1271,8 @@ private fun ScreenerStockCard(
                 }
             }
 
-            // CENTER: Stockbit-Style Mini Sparkline
-            StockbitMiniSparkline(
-                ticker = item.ticker,
+            // CENTER: Honest 2-Segment Directional Momentum Indicator (RS20d -> 1D)
+            DirectionalMomentumIndicator(
                 changePercent = changePct ?: 0.0,
                 rs20d = item.rsIhsg20d ?: 0.0,
                 lineColor = changeColor,
@@ -1307,6 +1307,30 @@ private fun ScreenerStockCard(
                 onClick = onToggleWatchlist
             )
         }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val rsLabel = item.rsIhsg20d?.let {
+                "RS20D ${BeiPricing.formatPercent(it)}"
+            }.orEmpty()
+            Text(
+                text = rsLabel,
+                style = MonoLabelSmallStyle,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            CompareToggleChip(
+                ticker = item.ticker,
+                isCompared = isCompared,
+                onClick = onToggleCompare
+            )
+        }
         HorizontalDivider(
             thickness = 0.5.dp,
             color = HairlineBorder.copy(alpha = 0.55f)
@@ -1315,38 +1339,55 @@ private fun ScreenerStockCard(
 }
 
 @Composable
-private fun StockbitMiniSparkline(
-    ticker: String,
+private fun DirectionalMomentumIndicator(
     changePercent: Double,
     rs20d: Double,
     lineColor: Color,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier) {
+    val baselineColor = HairlineBorder.copy(alpha = 0.55f)
+    Canvas(
+        modifier = modifier.semantics {
+            contentDescription = "Arah momentum RS20D ke harian"
+        }
+    ) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
-        val seed = ticker.fold(17) { acc, c -> acc * 31 + c.code }
-        val trend = (changePercent.coerceIn(-8.0, 8.0) / 8.0 + rs20d.coerceIn(-15.0, 15.0) / 30.0)
-            .coerceIn(-1.0, 1.0)
-            .toFloat()
-        val pts = FloatArray(7) { i ->
-            val t = i / 6f
-            val wave = kotlin.math.sin((seed % 11) + i * 1.45).toFloat() * 0.16f
-            val base = 0.5f - trend * (t - 0.5f) * 0.65f + wave * (1f - kotlin.math.abs(t - 0.5f))
-            base.coerceIn(0.12f, 0.88f)
-        }
+
+        val baselineY = h * 0.5f
+        drawLine(
+            color = baselineColor,
+            start = Offset(0f, baselineY),
+            end = Offset(w, baselineY),
+            strokeWidth = 1.dp.toPx()
+        )
+
+        // Straight 2-segment trajectory: neutral start -> RS20d slope -> 1D daily move
+        val rsNorm = (rs20d.coerceIn(-15.0, 15.0) / 15.0).toFloat()
+        val dayNorm = (changePercent.coerceIn(-8.0, 8.0) / 8.0).toFloat()
+        val midYFrac = (0.5f - rsNorm * 0.32f).coerceIn(0.14f, 0.86f)
+        val endYFrac = (midYFrac - dayNorm * 0.28f).coerceIn(0.12f, 0.88f)
+
+        val xMid = w * 0.62f
+        val yMid = midYFrac * h
+        val xEnd = w - 2.dp.toPx()
+        val yEnd = endYFrac * h
+
         val path = Path().apply {
-            moveTo(0f, pts[0] * h)
-            for (i in 1 until pts.size) {
-                val x = (i / (pts.size - 1f)) * w
-                lineTo(x, pts[i] * h)
-            }
+            moveTo(0f, baselineY)
+            lineTo(xMid, yMid)
+            lineTo(xEnd, yEnd)
         }
         drawPath(
             path = path,
             color = lineColor.copy(alpha = 0.90f),
-            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawCircle(
+            color = lineColor,
+            radius = 2.2.dp.toPx(),
+            center = Offset(xEnd, yEnd)
         )
     }
 }

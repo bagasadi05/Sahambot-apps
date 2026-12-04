@@ -5,6 +5,9 @@
         <exclude domain="file" path="diagnostics/events.json" />
         <exclude domain="sharedpref" path="sahambot_prefs.preferences_pb" />
         <exclude domain="sharedpref" path="sahambot_fcm_prefs.xml" />
+        <exclude domain="sharedpref" path="sahambot_exit_binding_dedup.xml" />
+        <exclude domain="sharedpref" path="sahambot_worker_health.xml" />
+        <exclude domain="sharedpref" path="sahambot_widget_throttle.xml" />
         <exclude domain="database" path="." />
     </cloud-backup>
     <device-transfer>
@@ -12,6 +15,9 @@
         <exclude domain="file" path="diagnostics/events.json" />
         <exclude domain="sharedpref" path="sahambot_prefs.preferences_pb" />
         <exclude domain="sharedpref" path="sahambot_fcm_prefs.xml" />
+        <exclude domain="sharedpref" path="sahambot_exit_binding_dedup.xml" />
+        <exclude domain="sharedpref" path="sahambot_worker_health.xml" />
+        <exclude domain="sharedpref" path="sahambot_widget_throttle.xml" />
         <exclude domain="database" path="." />
     </device-transfer>
 </data-extraction-rules>

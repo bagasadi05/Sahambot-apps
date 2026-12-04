@@ -229,10 +229,17 @@ fun StockDetailScreen(
     val technicalListState = rememberLazyListState()
     val newsListState = rememberLazyListState()
     val shareAnalysisCard: () -> Unit = {
-        val header = activeDetail
+        val readyState = uiState.detailState as? UiLoadState.Ready
+        val header = readyState?.data
         if (header != null) {
             val aiSuccess = (uiState.aiDecisionState as? AiUiState.Success)?.data
-            val text = buildShareAnalysisText(header, aiSuccess?.verdict?.label, aiSuccess?.executiveSummary)
+            val text = buildShareAnalysisText(
+                detail = header,
+                aiAction = aiSuccess?.verdict?.label,
+                aiHeadline = aiSuccess?.executiveSummary,
+                dataSourceMode = userSettings.dataSourceMode,
+                sourceLabel = readyState.sourceLabel
+            )
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_SUBJECT, "Analisis Saham ${header.ticker} — SahamBot IDX")
@@ -286,7 +293,10 @@ fun StockDetailScreen(
             initialTp1 = levels?.tp1 ?: ((activeDetail.price ?: 0.0) * 1.06),
             onDismiss = { showLotCalculator = false },
             onSaveOrderToPortfolio = onSaveOrderToPortfolio,
-            onSavePositionWithStatus = onSavePositionWithStatus
+            onSavePositionWithStatus = onSavePositionWithStatus,
+            freeBalanceIdr = userSettings.freeBalanceIdr,
+            maxPositionCapPct = 0.25,
+            isFca = BeiPricing.isFcaBoard(activeDetail.board)
         )
     }
 
@@ -567,7 +577,8 @@ fun StockDetailScreen(
                             detail = detail,
                             uiState = uiState,
                             listState = chartListState,
-                            onSelectTimeframe = onSelectTimeframe
+                            onSelectTimeframe = onSelectTimeframe,
+                            onUpdateOverlays = onUpdateOverlays
                         )
                         DetailSubTab.QUANT_PRO -> QuantAndSevenLayerSubTab(
                             detail = detail,
@@ -769,8 +780,10 @@ private fun SummaryAndAiSubTab(
         item(key = "detail_compact_status_strip", contentType = "data_source") {
             var expandedStatus by remember(detail.ticker) { mutableStateOf(false) }
             val isNonSyariahWarn = !detail.isSyariah && userSettings.syariahOnlyDefault
-            val hasArbRisk = detail.levels?.arbGapRisk == true
-            val hasCacheNotice = dState.isFromCache && dState.notice != null
+            val detailLevels = detail.levels
+            val hasArbRisk = detailLevels?.arbGapRisk == true
+            val cacheNotice = dState.notice?.takeIf { dState.isFromCache }
+            val hasCacheNotice = cacheNotice != null
             val allVetos = detail.powerScore?.vetoReasons.orEmpty()
             val hasHardVeto = hasArbRisk || allVetos.any(::isHardVetoReason)
             val hasSoftVeto = !hasHardVeto && (allVetos.isNotEmpty() || isNonSyariahWarn || hasCacheNotice)
@@ -846,8 +859,8 @@ private fun SummaryAndAiSubTab(
                             hasFundamentals = detail.fundamental != null,
                             onRefresh = onRefresh
                         )
-                        if (hasCacheNotice && dState.notice != null) {
-                            OfflineCacheBanner(message = dState.notice)
+                        if (cacheNotice != null) {
+                            OfflineCacheBanner(message = cacheNotice)
                         }
                         if (isNonSyariahWarn) {
                             WarningBanner(
@@ -860,7 +873,7 @@ private fun SummaryAndAiSubTab(
                             IntradayWarningBanner(asOf = detail.asOf)
                         }
                         if (hasArbRisk) {
-                            val arbPct = detail.levels?.arbLimitPct?.toInt() ?: BeiPricing.arbLimitPctForPrice(
+                            val arbPct = detailLevels.arbLimitPct?.toInt() ?: BeiPricing.arbLimitPctForPrice(
                                 detail.price ?: 1000.0,
                                 BeiPricing.isFcaBoard(detail.board)
                             ).toInt()
@@ -1001,7 +1014,8 @@ private fun ChartAndLevelsSubTab(
     detail: StockDetailResponse,
     uiState: DetailUiState,
     listState: LazyListState,
-    onSelectTimeframe: (ChartTimeframe) -> Unit
+    onSelectTimeframe: (ChartTimeframe) -> Unit,
+    onUpdateOverlays: ((ChartOverlays) -> ChartOverlays) -> Unit
 ) {
     LazyColumn(
         state = listState,
@@ -1047,7 +1061,9 @@ private fun ChartAndLevelsSubTab(
         item(key = "chart_four_panel", contentType = "four_panel_chart") {
             FourPanelProChart(
                 candles = detail.candles,
-                levels = detail.levels
+                levels = detail.levels,
+                overlays = uiState.overlays,
+                onUpdateOverlays = { next -> onUpdateOverlays { next } }
             )
         }
     }
@@ -1951,7 +1967,9 @@ private fun HeaderQuickActionButton(
 private fun buildShareAnalysisText(
     detail: StockDetailResponse,
     aiAction: String?,
-    aiHeadline: String?
+    aiHeadline: String?,
+    dataSourceMode: DataSourceMode = DataSourceMode.STANDALONE_YAHOO,
+    sourceLabel: String? = null
 ): String {
     val lines = mutableListOf<String>()
     val syariahTag = if (detail.isSyariah) " [SYARIAH]" else ""
@@ -1981,7 +1999,11 @@ private fun buildShareAnalysisText(
     if (!aiAction.isNullOrBlank()) {
         lines.add("Putusan AI: $aiAction${if (!aiHeadline.isNullOrBlank()) " — $aiHeadline" else ""}")
     }
-    lines.add("Per: ${detail.asOf ?: "n/a"} (Yahoo Finance ~delay 15 mnt)")
+    val sourceNote = when (dataSourceMode) {
+        DataSourceMode.SAHAM_BOT_SERVER -> sourceLabel?.takeIf { it.isNotBlank() } ?: "SahamBot Server"
+        DataSourceMode.STANDALONE_YAHOO -> sourceLabel?.takeIf { it.isNotBlank() } ?: "Yahoo Finance ~delay 15 mnt"
+    }
+    lines.add("Per: ${detail.asOf ?: "n/a"} ($sourceNote)")
     lines.add("_Disclaimer: Alat bantu analisis SahamBot, bukan rekomendasi jual/beli._")
     return lines.joinToString("\n")
 }

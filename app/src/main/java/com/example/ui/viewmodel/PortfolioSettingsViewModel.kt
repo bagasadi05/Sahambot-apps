@@ -29,6 +29,7 @@ import com.example.domain.BeiPricing
 import com.example.notifications.SahamBotMessagingService
 import com.example.workers.MarketAutomationScheduler
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -84,12 +85,12 @@ data class SettingsUiState(
     val apiKeyInput: String = "",
     val backupBaseUrlInput: String = "",
     val backupApiKeyInput: String = "",
-    val capitalInput: String = "943000",
+    val capitalInput: String = "2500000",
     val freeBalanceInput: String = "",
-    val riskPctInput: String = "2.0",
+    val riskPctInput: String = "1.0",
     val syariahOnlyDefault: Boolean = true,
     val tradingProfile: TradingProfile = TradingProfile.SWING,
-    val themeMode: AppThemeMode = AppThemeMode.LIGHT,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
     val hidePortfolioBalance: Boolean = false,
     val appLockEnabled: Boolean = false,
     val backgroundAlertsEnabled: Boolean = true,
@@ -379,12 +380,11 @@ class PortfolioSettingsViewModel(
         val buyRounded = BeiPricing.roundToBeiFraction(rawBuyPrice)
         val totalLots = position.lots + addedLots
         val weightedAvg = ((position.lots * position.entryPrice) + (addedLots * buyRounded)) / totalLots.toDouble()
-        val newEntry = BeiPricing.roundToBeiFraction(weightedAvg)
         viewModelScope.launch {
             repository.updatePortfolioPosition(
                 position.copy(
                     lots = totalLots,
-                    entryPrice = newEntry,
+                    entryPrice = weightedAvg,
                     lastPrice = position.lastPrice ?: buyRounded,
                     notes = notes.trim()
                 )
@@ -415,6 +415,42 @@ class PortfolioSettingsViewModel(
 
     fun deleteRealizedTrade(id: Long) {
         viewModelScope.launch { repository.deleteRealizedTrade(id) }
+    }
+
+    fun addDividend(
+        ticker: String,
+        stockName: String = "",
+        lots: Int,
+        dividendPerShare: Double,
+        taxPct: Double = 10.0,
+        payDateWib: String,
+        notes: String = ""
+    ) {
+        val cleanTicker = ticker.uppercase().trim().removeSuffix(".JK")
+        if (cleanTicker.length < 3 || lots <= 0 || dividendPerShare <= 0.0) return
+        viewModelScope.launch {
+            repository.addDividend(
+                rawTicker = cleanTicker,
+                stockName = stockName,
+                lots = lots,
+                dividendPerShare = dividendPerShare,
+                taxPct = taxPct,
+                payDateWib = payDateWib,
+                notes = notes
+            )
+            _settingsState.update {
+                it.copy(savedBanner = "Dividen $cleanTicker ($lots lot) berhasil dicatat ke kalender.")
+            }
+        }
+    }
+
+    fun deleteDividend(id: Long) {
+        viewModelScope.launch {
+            repository.deleteDividend(id)
+            _settingsState.update {
+                it.copy(savedBanner = "Catatan dividen dihapus.")
+            }
+        }
     }
 
     // --- Price Alerts Actions ---
@@ -579,8 +615,17 @@ class PortfolioSettingsViewModel(
     }
 
     fun onRiskPctChanged(value: String) {
-        val filtered = value.filter { it.isDigit() || it == '.' }
-        _settingsState.update { it.copy(riskPctInput = filtered, savedBanner = null) }
+        val sb = StringBuilder()
+        var hasDot = false
+        for (ch in value) {
+            if (ch.isDigit()) {
+                sb.append(ch)
+            } else if (ch == '.' && !hasDot) {
+                hasDot = true
+                sb.append(ch)
+            }
+        }
+        _settingsState.update { it.copy(riskPctInput = sb.toString(), savedBanner = null) }
     }
 
     fun onSyariahDefaultChanged(enabled: Boolean) {
@@ -889,9 +934,9 @@ class PortfolioSettingsViewModel(
 
     fun saveSettings() {
         val s = _settingsState.value
-        val capital = s.capitalInput.toDoubleOrNull() ?: 943_000.0
+        val capital = s.capitalInput.toDoubleOrNull() ?: 2_500_000.0
         val freeBalance = s.freeBalanceInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-        val risk = s.riskPctInput.toDoubleOrNull() ?: 2.0
+        val risk = s.riskPctInput.toDoubleOrNull() ?: 1.0
         viewModelScope.launch {
             repository.saveDataSourceMode(s.dataSourceMode)
             repository.saveServerConfig(s.baseUrlInput, s.apiKeyInput, s.backupBaseUrlInput, s.backupApiKeyInput)
@@ -987,7 +1032,7 @@ class PortfolioSettingsViewModel(
 
     fun checkStockbitStatus() {
         stockbitActionJob?.cancel()
-        val job = viewModelScope.launch {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _isCheckingStockbit.value = true
             _settingsState.update { it.copy(isCheckingStockbit = true) }
             try {
@@ -1031,11 +1076,12 @@ class PortfolioSettingsViewModel(
             }
         }
         stockbitActionJob = job
+        job.start()
     }
 
     fun refreshStockbitSessionNow() {
         stockbitActionJob?.cancel()
-        val job = viewModelScope.launch {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _isCheckingStockbit.value = true
             _settingsState.update { it.copy(isCheckingStockbit = true) }
             try {
@@ -1094,6 +1140,7 @@ class PortfolioSettingsViewModel(
             }
         }
         stockbitActionJob = job
+        job.start()
     }
 
     fun analyzePortfolioWithAi(

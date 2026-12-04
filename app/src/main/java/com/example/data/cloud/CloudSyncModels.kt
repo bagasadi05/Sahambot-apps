@@ -74,7 +74,7 @@ data class CloudPositionItem(
         entryPrice = entryPrice,
         stopLoss = stopLoss.coerceAtLeast(0.0),
         takeProfit1 = takeProfit1.coerceAtLeast(0.0),
-        orderDateWib = orderDateWib.ifBlank { "2026-01-01" },
+        orderDateWib = orderDateWib.trim().takeIf { it.length >= 8 } ?: "2026-01-01",
         lastPrice = lastPrice,
         notes = notes,
         createdAt = if (localCreatedAt > 0L) localCreatedAt else System.currentTimeMillis()
@@ -114,8 +114,8 @@ data class CloudRealizedTradeItem(
         sellProceedsNetIdr = sellProceedsNetIdr,
         realizedPnlIdr = realizedPnlIdr,
         realizedPnlPct = realizedPnlPct,
-        buyDateWib = buyDateWib.ifBlank { "2026-01-01" },
-        sellDateWib = sellDateWib.ifBlank { "2026-01-01" },
+        buyDateWib = buyDateWib.trim().takeIf { it.length >= 8 } ?: "2026-01-01",
+        sellDateWib = sellDateWib.trim().takeIf { it.length >= 8 } ?: "2026-01-01",
         notes = notes,
         closedAt = if (closedAt > 0L) closedAt else System.currentTimeMillis()
     )
@@ -147,7 +147,7 @@ data class CloudDividendItem(
         grossAmountIdr = grossAmountIdr,
         taxPct = taxPct.coerceIn(0.0, 50.0),
         netAmountIdr = netAmountIdr,
-        payDateWib = payDateWib.ifBlank { "2026-01-01" },
+        payDateWib = payDateWib.trim().takeIf { it.length >= 8 } ?: "2026-01-01",
         notes = notes,
         recordedAt = if (recordedAt > 0L) recordedAt else System.currentTimeMillis()
     )
@@ -206,26 +206,40 @@ data class CloudSyariahOverrideItem(
 }
 
 internal object CloudPayloadBuilder {
+    private const val FALLBACK_DATE_WIB = "2026-01-01"
+
+    private fun finiteOr(value: Double, fallback: Double): Double =
+        if (value.isFinite()) value else fallback
+
+    private fun finiteOrNull(value: Double?): Double? =
+        value?.takeIf { it.isFinite() }
+
+    private fun sanitizeDateWib(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.length >= 8) trimmed.take(24) else FALLBACK_DATE_WIB
+    }
+
     fun sanitizeDocId(raw: String): String {
         val clean = raw.uppercase().replace(Regex("[^A-Z0-9_\\-]"), "_")
         return clean.take(120).ifBlank { "doc_${System.currentTimeMillis()}" }
     }
 
     fun sanitizeTicker(raw: String): String {
-        return raw.uppercase().trim().removeSuffix(".JK")
+        val cleaned = raw.uppercase().trim().removeSuffix(".JK")
             .replace(Regex("[^A-Z0-9\\-\\.]"), "")
             .take(12)
-            .ifBlank { "IDX" }
+        return if (cleaned.length >= 2) cleaned else "IDX"
     }
 
     fun watchlistCreateMap(uid: String, item: WatchlistEntity): Map<String, Any> {
+        val safeTicker = sanitizeTicker(item.ticker)
         val raw = mutableMapOf<String, Any?>(
             "userId" to uid,
-            "ticker" to sanitizeTicker(item.ticker),
-            "name" to item.name.ifBlank { item.ticker }.take(140),
+            "ticker" to safeTicker,
+            "name" to item.name.trim().ifBlank { safeTicker }.take(140),
             "syariah" to item.isSyariah,
-            "lastPrice" to item.lastPrice?.takeIf { it >= 0.0 },
-            "changePercent" to item.changePercent?.coerceIn(-100.0, 1000.0),
+            "lastPrice" to finiteOrNull(item.lastPrice)?.takeIf { it >= 0.0 },
+            "changePercent" to finiteOrNull(item.changePercent)?.coerceIn(-100.0, 1000.0),
             "verdict" to item.verdict?.take(40),
             "powerScore" to item.powerScore?.coerceIn(0, 100),
             "asOf" to item.asOf?.take(40),
@@ -238,11 +252,12 @@ internal object CloudPayloadBuilder {
     }
 
     fun watchlistUpdateMap(item: WatchlistEntity): Map<String, Any> {
+        val safeTicker = sanitizeTicker(item.ticker)
         val raw = mutableMapOf<String, Any?>(
-            "name" to item.name.ifBlank { item.ticker }.take(140),
+            "name" to item.name.trim().ifBlank { safeTicker }.take(140),
             "syariah" to item.isSyariah,
-            "lastPrice" to item.lastPrice?.takeIf { it >= 0.0 },
-            "changePercent" to item.changePercent?.coerceIn(-100.0, 1000.0),
+            "lastPrice" to finiteOrNull(item.lastPrice)?.takeIf { it >= 0.0 },
+            "changePercent" to finiteOrNull(item.changePercent)?.coerceIn(-100.0, 1000.0),
             "verdict" to item.verdict?.take(40),
             "powerScore" to item.powerScore?.coerceIn(0, 100),
             "asOf" to item.asOf?.take(40),
@@ -254,19 +269,20 @@ internal object CloudPayloadBuilder {
     }
 
     fun positionCreateMap(uid: String, item: PortfolioPositionEntity): Map<String, Any> {
+        val safeTicker = sanitizeTicker(item.ticker)
         val raw = mutableMapOf<String, Any?>(
             "userId" to uid,
-            "ticker" to sanitizeTicker(item.ticker),
-            "name" to item.name.ifBlank { item.ticker }.take(140),
+            "ticker" to safeTicker,
+            "name" to item.name.trim().ifBlank { safeTicker }.take(140),
             "syariah" to item.isSyariah,
             "status" to if (item.status == "OPEN") "OPEN" else "MATCHED",
             "orderValidity" to if (item.orderValidity == "DAY") "DAY" else "GTC",
             "lots" to item.lots.coerceIn(1, 10_000_000),
-            "entryPrice" to item.entryPrice.coerceAtLeast(1.0),
-            "stopLoss" to item.stopLoss.coerceAtLeast(0.0),
-            "takeProfit1" to item.takeProfit1.coerceAtLeast(0.0),
-            "orderDateWib" to item.orderDateWib.ifBlank { "2026-01-01" }.take(24),
-            "lastPrice" to item.lastPrice?.takeIf { it >= 0.0 },
+            "entryPrice" to finiteOr(item.entryPrice, 1.0).coerceAtLeast(1.0),
+            "stopLoss" to finiteOr(item.stopLoss, 0.0).coerceAtLeast(0.0),
+            "takeProfit1" to finiteOr(item.takeProfit1, 0.0).coerceAtLeast(0.0),
+            "orderDateWib" to sanitizeDateWib(item.orderDateWib),
+            "lastPrice" to finiteOrNull(item.lastPrice)?.takeIf { it >= 0.0 },
             "notes" to item.notes.take(400),
             "localCreatedAt" to item.createdAt.coerceAtLeast(0L),
             "createdAt" to FieldValue.serverTimestamp(),
@@ -277,17 +293,18 @@ internal object CloudPayloadBuilder {
     }
 
     fun positionUpdateMap(item: PortfolioPositionEntity): Map<String, Any> {
+        val safeTicker = sanitizeTicker(item.ticker)
         val raw = mutableMapOf<String, Any?>(
-            "name" to item.name.ifBlank { item.ticker }.take(140),
+            "name" to item.name.trim().ifBlank { safeTicker }.take(140),
             "syariah" to item.isSyariah,
             "status" to if (item.status == "OPEN") "OPEN" else "MATCHED",
             "orderValidity" to if (item.orderValidity == "DAY") "DAY" else "GTC",
             "lots" to item.lots.coerceIn(1, 10_000_000),
-            "entryPrice" to item.entryPrice.coerceAtLeast(1.0),
-            "stopLoss" to item.stopLoss.coerceAtLeast(0.0),
-            "takeProfit1" to item.takeProfit1.coerceAtLeast(0.0),
-            "orderDateWib" to item.orderDateWib.ifBlank { "2026-01-01" }.take(24),
-            "lastPrice" to item.lastPrice?.takeIf { it >= 0.0 },
+            "entryPrice" to finiteOr(item.entryPrice, 1.0).coerceAtLeast(1.0),
+            "stopLoss" to finiteOr(item.stopLoss, 0.0).coerceAtLeast(0.0),
+            "takeProfit1" to finiteOr(item.takeProfit1, 0.0).coerceAtLeast(0.0),
+            "orderDateWib" to sanitizeDateWib(item.orderDateWib),
+            "lastPrice" to finiteOrNull(item.lastPrice)?.takeIf { it >= 0.0 },
             "notes" to item.notes.take(400),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -295,52 +312,75 @@ internal object CloudPayloadBuilder {
         return raw.filterValues { it != null } as Map<String, Any>
     }
 
-    fun realizedTradeCreateMap(uid: String, item: RealizedTradeEntity): Map<String, Any> = mapOf(
-        "userId" to uid,
-        "ticker" to sanitizeTicker(item.ticker),
-        "name" to item.name.ifBlank { item.ticker }.take(140),
-        "syariah" to item.isSyariah,
-        "lots" to item.lots.coerceIn(1, 10_000_000),
-        "entryPrice" to item.entryPrice.coerceAtLeast(1.0),
-        "exitPrice" to item.exitPrice.coerceAtLeast(1.0),
-        "buyCostIdr" to item.buyCostIdr.coerceAtLeast(0.0),
-        "sellProceedsNetIdr" to item.sellProceedsNetIdr.coerceAtLeast(0.0),
-        "realizedPnlIdr" to item.realizedPnlIdr,
-        "realizedPnlPct" to item.realizedPnlPct,
-        "buyDateWib" to item.buyDateWib.ifBlank { "2026-01-01" }.take(24),
-        "sellDateWib" to item.sellDateWib.ifBlank { "2026-01-01" }.take(24),
+    fun realizedTradeCreateMap(uid: String, item: RealizedTradeEntity): Map<String, Any> {
+        val safeTicker = sanitizeTicker(item.ticker)
+        return mapOf(
+            "userId" to uid,
+            "ticker" to safeTicker,
+            "name" to item.name.trim().ifBlank { safeTicker }.take(140),
+            "syariah" to item.isSyariah,
+            "lots" to item.lots.coerceIn(1, 10_000_000),
+            "entryPrice" to finiteOr(item.entryPrice, 1.0).coerceAtLeast(1.0),
+            "exitPrice" to finiteOr(item.exitPrice, 1.0).coerceAtLeast(1.0),
+            "buyCostIdr" to finiteOr(item.buyCostIdr, 0.0).coerceAtLeast(0.0),
+            "sellProceedsNetIdr" to finiteOr(item.sellProceedsNetIdr, 0.0).coerceAtLeast(0.0),
+            "realizedPnlIdr" to finiteOr(item.realizedPnlIdr, 0.0),
+            "realizedPnlPct" to finiteOr(item.realizedPnlPct, 0.0),
+            "buyDateWib" to sanitizeDateWib(item.buyDateWib),
+            "sellDateWib" to sanitizeDateWib(item.sellDateWib),
+            "notes" to item.notes.take(400),
+            "closedAt" to item.closedAt.coerceAtLeast(0L),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun realizedTradeUpdateMap(item: RealizedTradeEntity): Map<String, Any> = mapOf(
         "notes" to item.notes.take(400),
-        "closedAt" to item.closedAt.coerceAtLeast(0L),
-        "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     )
 
-    fun dividendCreateMap(uid: String, item: DividendEntity): Map<String, Any> = mapOf(
-        "userId" to uid,
-        "ticker" to sanitizeTicker(item.ticker),
-        "name" to item.name.ifBlank { item.ticker }.take(140),
+    fun dividendCreateMap(uid: String, item: DividendEntity): Map<String, Any> {
+        val safeTicker = sanitizeTicker(item.ticker)
+        return mapOf(
+            "userId" to uid,
+            "ticker" to safeTicker,
+            "name" to item.name.trim().ifBlank { safeTicker }.take(140),
+            "lots" to item.lots.coerceIn(1, 10_000_000),
+            "dividendPerShare" to finiteOr(item.dividendPerShare, 0.01).coerceAtLeast(0.01),
+            "grossAmountIdr" to finiteOr(item.grossAmountIdr, 0.0).coerceAtLeast(0.0),
+            "taxPct" to finiteOr(item.taxPct, 0.0).coerceIn(0.0, 50.0),
+            "netAmountIdr" to finiteOr(item.netAmountIdr, 0.0).coerceAtLeast(0.0),
+            "payDateWib" to sanitizeDateWib(item.payDateWib),
+            "notes" to item.notes.take(400),
+            "recordedAt" to item.recordedAt.coerceAtLeast(0L),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun dividendUpdateMap(item: DividendEntity): Map<String, Any> = mapOf(
         "lots" to item.lots.coerceIn(1, 10_000_000),
-        "dividendPerShare" to item.dividendPerShare.coerceAtLeast(0.01),
-        "grossAmountIdr" to item.grossAmountIdr.coerceAtLeast(0.0),
-        "taxPct" to item.taxPct.coerceIn(0.0, 50.0),
-        "netAmountIdr" to item.netAmountIdr.coerceAtLeast(0.0),
-        "payDateWib" to item.payDateWib.ifBlank { "2026-01-01" }.take(24),
+        "dividendPerShare" to finiteOr(item.dividendPerShare, 0.01).coerceAtLeast(0.01),
+        "grossAmountIdr" to finiteOr(item.grossAmountIdr, 0.0).coerceAtLeast(0.0),
+        "taxPct" to finiteOr(item.taxPct, 0.0).coerceIn(0.0, 50.0),
+        "netAmountIdr" to finiteOr(item.netAmountIdr, 0.0).coerceAtLeast(0.0),
+        "payDateWib" to sanitizeDateWib(item.payDateWib),
         "notes" to item.notes.take(400),
-        "recordedAt" to item.recordedAt.coerceAtLeast(0L),
-        "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     )
 
     fun priceAlertCreateMap(uid: String, item: PriceAlertEntity): Map<String, Any> {
+        val safeTicker = sanitizeTicker(item.ticker)
         val raw = mutableMapOf<String, Any?>(
             "userId" to uid,
-            "ticker" to sanitizeTicker(item.ticker),
-            "stockName" to item.stockName.ifBlank { item.ticker }.take(140),
+            "ticker" to safeTicker,
+            "stockName" to item.stockName.trim().ifBlank { safeTicker }.take(140),
             "condition" to if (item.condition == "BELOW") "BELOW" else "ABOVE",
-            "targetPrice" to item.targetPrice.coerceAtLeast(1.0),
+            "targetPrice" to finiteOr(item.targetPrice, 1.0).coerceAtLeast(1.0),
             "active" to item.isActive,
             "triggeredAt" to item.triggeredAt?.takeIf { it >= 0L },
-            "triggeredPrice" to item.triggeredPrice?.takeIf { it >= 0.0 },
+            "triggeredPrice" to finiteOrNull(item.triggeredPrice)?.takeIf { it >= 0.0 },
             "notes" to item.notes.take(400),
             "localCreatedAt" to item.createdAt.coerceAtLeast(0L),
             "createdAt" to FieldValue.serverTimestamp(),
@@ -351,18 +391,19 @@ internal object CloudPayloadBuilder {
     }
 
     fun priceAlertUpdateMap(item: PriceAlertEntity): Map<String, Any> {
-        val raw = mutableMapOf<String, Any?>(
-            "stockName" to item.stockName.ifBlank { item.ticker }.take(140),
+        val safeTicker = sanitizeTicker(item.ticker)
+        val triggeredAtVal: Any = item.triggeredAt?.takeIf { it >= 0L } ?: FieldValue.delete()
+        val triggeredPriceVal: Any = finiteOrNull(item.triggeredPrice)?.takeIf { it >= 0.0 } ?: FieldValue.delete()
+        return mapOf(
+            "stockName" to item.stockName.trim().ifBlank { safeTicker }.take(140),
             "condition" to if (item.condition == "BELOW") "BELOW" else "ABOVE",
-            "targetPrice" to item.targetPrice.coerceAtLeast(1.0),
+            "targetPrice" to finiteOr(item.targetPrice, 1.0).coerceAtLeast(1.0),
             "active" to item.isActive,
-            "triggeredAt" to item.triggeredAt?.takeIf { it >= 0L },
-            "triggeredPrice" to item.triggeredPrice?.takeIf { it >= 0.0 },
+            "triggeredAt" to triggeredAtVal,
+            "triggeredPrice" to triggeredPriceVal,
             "notes" to item.notes.take(400),
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        @Suppress("UNCHECKED_CAST")
-        return raw.filterValues { it != null } as Map<String, Any>
     }
 
     fun syariahOverrideCreateMap(uid: String, item: SyariahOverrideEntity): Map<String, Any> = mapOf(

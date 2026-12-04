@@ -616,6 +616,13 @@ class VerdictGateHardeningTest {
         assertEquals(AiVerdict.STRONG_BUY, guardedSparse.verdict)
 
         // LocalAnalyticsEngine respects syariahOnly = false vs syariahOnly = true for non-Syariah stocks
+        val strongFund = FundamentalDto(
+            roePct = 20.0,
+            per = 11.5,
+            pbv = 1.6,
+            derRatio = 0.45,
+            dividendYieldPct = 4.2
+        )
         val nonSyariahCapped = LocalAnalyticsEngine.analyzeStock(
             ticker = "BBCA",
             name = "Bank Central Asia Tbk",
@@ -625,12 +632,27 @@ class VerdictGateHardeningTest {
             bars = bars,
             ihsgBars = ihsg,
             regimeStatus = "RISK_ON",
+            fundamental = strongFund,
             tradingProfile = TradingProfile.SWING,
             nowMillis = 0L,
             syariahOnly = true
         )
         assertNotEquals("LAYAK", nonSyariahCapped.screenerItem.verdict)
 
+        val syariahBaseline = LocalAnalyticsEngine.analyzeStock(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk",
+            sector = "Keuangan",
+            board = "Utama",
+            isSyariah = true,
+            bars = bars,
+            ihsgBars = ihsg,
+            regimeStatus = "RISK_ON",
+            fundamental = strongFund,
+            tradingProfile = TradingProfile.SWING,
+            nowMillis = 0L,
+            syariahOnly = true
+        )
         val nonSyariahAllowed = LocalAnalyticsEngine.analyzeStock(
             ticker = "BBCA",
             name = "Bank Central Asia Tbk",
@@ -640,15 +662,14 @@ class VerdictGateHardeningTest {
             bars = bars,
             ihsgBars = ihsg,
             regimeStatus = "RISK_ON",
+            fundamental = strongFund,
             tradingProfile = TradingProfile.SWING,
             nowMillis = 0L,
             syariahOnly = false
         )
-        // When syariahOnly == false, non-Syariah stock is not artificially capped by Syariah rule
-        assertEquals(
-            if (nonSyariahAllowed.screenerItem.vetoCapped) "TUNGGU" else "LAYAK",
-            nonSyariahAllowed.screenerItem.verdict
-        )
+        // When syariahOnly == false, non-Syariah stock matches the exact same verdict as a Syariah stock (no Syariah cap)
+        assertEquals(syariahBaseline.screenerItem.verdict, nonSyariahAllowed.screenerItem.verdict)
+        assertEquals(syariahBaseline.screenerItem.powerScore, nonSyariahAllowed.screenerItem.powerScore)
     }
 
     @Test

@@ -107,39 +107,49 @@ def capture_daily_warehouse(
     now_wib = datetime.now(WIB_TZ)
     captured_date = now_wib.strftime("%Y-%m-%d")
 
-    ara_list: list[dict[str, Any]] = []
-    arb_list: list[dict[str, Any]] = []
-    checked = 0
-    latest_trade_date = captured_date
-    ff_saved = 0
-    cat_saved = 0
-
+    bar_snapshots: list[tuple[str, str, float, float]] = []
+    ticker_trade_dates: dict[str, str] = {}
     for raw_t in tickers:
         t = normalize_symbol(raw_t)
-        bars = load_cached(t, db_path=db_path)
+        bars = load_cached(t, db_path=db_path, min_bars=2)
         if bars and len(bars) >= 2:
-            checked += 1
             prev_c = float(bars[-2]["close"])
             last_b = bars[-1]
             last_c = float(last_b["close"])
             td = str(last_b["timestamp"])[:10]
-            if td > latest_trade_date or checked == 1:
-                latest_trade_date = td
-            if prev_c > 0:
-                chg_pct = ((last_c / prev_c) - 1.0) * 100.0
-                ara_lim = _ara_limit_pct(prev_c)
-                if chg_pct >= ara_lim - 1.0:
-                    ara_list.append({"ticker": t, "close": last_c, "chg_pct": round(chg_pct, 2)})
-                elif chg_pct <= -14.5:  # BEI ARB 15% threshold (with 0.5% tick tolerance)
-                    arb_list.append({"ticker": t, "close": last_c, "chg_pct": round(chg_pct, 2)})
+            bar_snapshots.append((t, td, prev_c, last_c))
+            ticker_trade_dates[t] = td
 
-        # Foreign flow from Stockbit broker_snapshot already captured today (zero extra rate-limit load)
+    latest_trade_date = max((td for _, td, _, _ in bar_snapshots), default=captured_date)
+
+    ara_list: list[dict[str, Any]] = []
+    arb_list: list[dict[str, Any]] = []
+    checked = 0
+    for t, td, prev_c, last_c in bar_snapshots:
+        if td != latest_trade_date:
+            continue
+        checked += 1
+        if prev_c > 0:
+            chg_pct = ((last_c / prev_c) - 1.0) * 100.0
+            ara_lim = _ara_limit_pct(prev_c)
+            if chg_pct >= ara_lim - 1.0:
+                ara_list.append({"ticker": t, "close": last_c, "chg_pct": round(chg_pct, 2)})
+            elif chg_pct <= -14.5:  # BEI ARB 15% threshold (with 0.5% tick tolerance)
+                arb_list.append({"ticker": t, "close": last_c, "chg_pct": round(chg_pct, 2)})
+
+    ff_saved = 0
+    cat_saved = 0
+    for raw_t in tickers:
+        t = normalize_symbol(raw_t)
+        snap_date = ticker_trade_dates.get(t) or latest_trade_date
+
+        # Foreign flow from Stockbit broker_snapshot matching the latest bar trade date (zero extra rate-limit load)
         if stockbit_provider is not None:
             try:
                 conn = get_conn(db_path)
                 snap = conn.execute(
                     "SELECT signal_date, snapshot_json FROM broker_snapshot WHERE ticker=? AND signal_date=? ORDER BY id DESC LIMIT 1",
-                    (t, captured_date),
+                    (t, snap_date),
                 ).fetchone()
                 if snap and snap["snapshot_json"]:
                     payload = json.loads(snap["snapshot_json"])
@@ -159,15 +169,20 @@ def capture_daily_warehouse(
                             )
                             if cur.rowcount > 0:
                                 ff_saved += 1
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("Warehouse foreign flow capture failed for %s: %s", t, exc)
 
         # Weekly/explicit corporate catalyst archive (dividends, splits, RUPS metadata)
         if capture_catalysts and market_service is not None:
             try:
                 ca = market_service.get_corporate_actions(t)
-                events = (ca.get("dividends") or []) + (ca.get("splits") or [])
-                for ev in events[-10:]:
+                raw_events = (ca.get("dividends") or []) + (ca.get("splits") or [])
+                events = sorted(
+                    raw_events,
+                    key=lambda ev: str(ev.get("exDate") or ev.get("date") or "")[:10],
+                    reverse=True,
+                )
+                for ev in events[:10]:
                     ev_type = str(ev.get("type") or "EVENT").upper()
                     ev_date = str(ev.get("exDate") or ev.get("date") or "")[:10]
                     if not ev_date:
@@ -183,26 +198,27 @@ def capture_daily_warehouse(
                         )
                         if cur.rowcount > 0:
                             cat_saved += 1
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("Warehouse corporate catalyst capture failed for %s: %s", t, exc)
 
-    with tx(db_path) as cx:
-        cx.execute(
-            """
-            INSERT OR REPLACE INTO daily_market_extremes
-            (trade_date, universe_checked, ara_count, arb_count, ara_tickers_json, arb_tickers_json, snapshot_json)
-            VALUES (?,?,?,?,?,?,?)
-            """,
-            (
-                latest_trade_date,
-                checked,
-                len(ara_list),
-                len(arb_list),
-                json.dumps([x["ticker"] for x in ara_list], ensure_ascii=False),
-                json.dumps([x["ticker"] for x in arb_list], ensure_ascii=False),
-                json.dumps({"ara": ara_list, "arb": arb_list}, ensure_ascii=False),
-            ),
-        )
+    if checked > 0:
+        with tx(db_path) as cx:
+            cx.execute(
+                """
+                INSERT OR REPLACE INTO daily_market_extremes
+                (trade_date, universe_checked, ara_count, arb_count, ara_tickers_json, arb_tickers_json, snapshot_json)
+                VALUES (?,?,?,?,?,?,?)
+                """,
+                (
+                    latest_trade_date,
+                    checked,
+                    len(ara_list),
+                    len(arb_list),
+                    json.dumps([x["ticker"] for x in ara_list], ensure_ascii=False),
+                    json.dumps([x["ticker"] for x in arb_list], ensure_ascii=False),
+                    json.dumps({"ara": ara_list, "arb": arb_list}, ensure_ascii=False),
+                ),
+            )
 
     stats = {
         "trade_date": latest_trade_date,

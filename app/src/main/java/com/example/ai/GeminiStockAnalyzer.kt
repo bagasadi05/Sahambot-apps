@@ -179,15 +179,57 @@ class GeminiStockAnalyzer {
     internal fun isServerProxyActive(): Boolean =
         serverMode == DataSourceMode.SAHAM_BOT_SERVER && serverBaseUrl.isNotBlank()
 
-    private fun cleanJsonPayload(raw: String): String {
+    internal fun cleanJsonPayload(raw: String): String {
         val trimmed = raw.trim()
-        if (!trimmed.startsWith("```")) return trimmed
-        return trimmed
-            .removePrefix("```json")
-            .removePrefix("```JSON")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
+        if (trimmed.isEmpty()) return trimmed
+
+        // First strip wrapping markdown fences if the entire payload is fenced
+        val unfenced = if (trimmed.startsWith("```")) {
+            val withoutOpen = trimmed
+                .removePrefix("```json")
+                .removePrefix("```JSON")
+                .removePrefix("```")
+                .trimStart('\r', '\n', ' ')
+            val closeFenceIdx = withoutOpen.lastIndexOf("```")
+            if (closeFenceIdx >= 0) withoutOpen.substring(0, closeFenceIdx).trim() else withoutOpen.trim()
+        } else {
+            // Also check for an embedded ```json ... ``` block inside prose
+            val fenceRegex = Regex("```(?:json|JSON)?\\s*([\\s\\S]*?)```")
+            fenceRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim() ?: trimmed
+        }
+
+        // Extract the first balanced JSON object {...} or array [...] respecting JSON string literals
+        val startIdx = unfenced.indexOfFirst { it == '{' || it == '[' }
+        if (startIdx < 0) return unfenced
+        val openChar = unfenced[startIdx]
+        val closeChar = if (openChar == '{') '}' else ']'
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in startIdx until unfenced.length) {
+            val ch = unfenced[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+            } else {
+                when (ch) {
+                    '"' -> inString = true
+                    openChar -> depth++
+                    closeChar -> {
+                        depth--
+                        if (depth == 0) {
+                            return unfenced.substring(startIdx, i + 1).trim()
+                        }
+                    }
+                }
+            }
+        }
+        return unfenced.substring(startIdx).trim()
     }
 
     private val stockDecisionSchema by lazy {

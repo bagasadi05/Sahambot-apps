@@ -1339,7 +1339,7 @@ private fun PortfolioPositionCard(
                                     partialHit && pos.lots == 1 -> "Target Exit Tercapai (1 lot: jual 100%)"
                                     partialHit -> "Exit Parsial: 50% Target Tercapai"
                                     pos.lots == 1 -> "Rencana Exit (1 lot: jual 100%)"
-                                    else -> "Rencana Exit 2-Segmen (exit_partial)"
+                                    else -> "Rencana Exit 2-Segmen (Strategi Exit Parsial 50%)"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
@@ -1506,6 +1506,32 @@ private fun PortfolioPositionCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = onEdit,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = SubtleSurface,
+                        contentColor = TextPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 4.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("edit_position_${pos.id}")
+                ) {
+                    Icon(
+                        Icons.Rounded.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        "Edit Order",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }

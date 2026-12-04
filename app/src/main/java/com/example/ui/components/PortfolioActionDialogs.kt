@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -45,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -54,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.PortfolioPositionEntity
 import com.example.data.local.RealizedTradeEntity
 import com.example.domain.BeiPricing
+import com.example.notifications.PriceAlertNotifier
 import com.example.ui.theme.CoralBearish
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ElevatedNavy
@@ -246,15 +252,20 @@ fun EditPositionDialog(
             }
         },
         confirmButton = {
+            val editLots = lotsText.toIntOrNull() ?: 0
+            val editEntry = entryText.toDoubleOrNull() ?: 0.0
+            val isEditConfirmEnabled = if (mode == 0) {
+                editLots > 0 && editEntry > 0.0
+            } else {
+                addLots > 0 && addPrice > 0.0
+            }
             Button(
                 onClick = {
                     if (mode == 0) {
-                        val lots = lotsText.toIntOrNull() ?: 0
-                        val entry = entryText.toDoubleOrNull() ?: 0.0
                         val sl = slText.toDoubleOrNull() ?: 0.0
                         val tp = tpText.toDoubleOrNull() ?: 0.0
-                        if (lots > 0 && entry > 0.0) {
-                            onSaveEdit(lots, entry, sl, tp, notes)
+                        if (editLots > 0 && editEntry > 0.0) {
+                            onSaveEdit(editLots, editEntry, sl, tp, notes)
                         }
                     } else {
                         if (addLots > 0 && addPrice > 0.0) {
@@ -262,6 +273,7 @@ fun EditPositionDialog(
                         }
                     }
                 },
+                enabled = isEditConfirmEnabled,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ElectricCyan,
@@ -298,11 +310,14 @@ fun ClosePositionDialog(
     }
     var notes by remember { mutableStateOf(position.notes) }
 
-    val sellLots = (sellLotsText.toIntOrNull() ?: 0).coerceIn(0, position.lots)
+    val rawSellLots = sellLotsText.toIntOrNull() ?: 0
+    val exceedsOwnedLots = rawSellLots > position.lots
+    val sellLots = rawSellLots.coerceIn(0, position.lots)
     val sellPrice = sellPriceText.toDoubleOrNull() ?: 0.0
+    val isValidClose = rawSellLots in 1..position.lots && sellPrice > 0.0
     val roundedSell = if (sellPrice > 0.0) BeiPricing.roundToBeiFraction(sellPrice) else 0.0
-    val (previewPnl, previewPct) = if (sellLots > 0 && roundedSell > 0.0) {
-        BeiPricing.calculateMatchedNetPnl(sellLots, position.entryPrice, roundedSell)
+    val (previewPnl, previewPct) = if (isValidClose && roundedSell > 0.0) {
+        BeiPricing.calculateMatchedNetPnl(rawSellLots, position.entryPrice, roundedSell)
     } else 0.0 to 0.0
     val pnlColor = if (previewPnl >= 0.0) EmeraldBullish else CoralBearish
 
@@ -335,7 +350,7 @@ fun ClosePositionDialog(
                     if (position.lots >= 2) {
                         val half = (position.lots / 2).coerceAtLeast(1)
                         FilterChip(
-                            selected = sellLots == half && sellLots < position.lots,
+                            selected = !exceedsOwnedLots && sellLots == half && sellLots < position.lots,
                             onClick = { sellLotsText = half.toString() },
                             shape = CircleShape,
                             label = { Text("50% ($half lot)", style = MaterialTheme.typography.labelSmall) },
@@ -347,7 +362,7 @@ fun ClosePositionDialog(
                         )
                     }
                     FilterChip(
-                        selected = sellLots == position.lots,
+                        selected = !exceedsOwnedLots && sellLots == position.lots,
                         onClick = { sellLotsText = position.lots.toString() },
                         shape = CircleShape,
                         label = { Text("Semua (${position.lots} lot)", style = MaterialTheme.typography.labelSmall) },
@@ -364,6 +379,7 @@ fun ClosePositionDialog(
                         value = sellLotsText,
                         onValueChange = { sellLotsText = it.filter(Char::isDigit).take(6) },
                         label = { Text("Lot Dijual") },
+                        isError = exceedsOwnedLots,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(0.9f)
@@ -375,6 +391,14 @@ fun ClosePositionDialog(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1.3f)
+                    )
+                }
+
+                if (exceedsOwnedLots) {
+                    Text(
+                        text = "Jumlah lot ($rawSellLots) melebihi kepemilikan (${position.lots} lot).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CoralBearish
                     )
                 }
 
@@ -412,7 +436,7 @@ fun ClosePositionDialog(
                                 color = pnlColor
                             )
                         }
-                        if (sellLots in 1 until position.lots) {
+                        if (!exceedsOwnedLots && sellLots in 1 until position.lots) {
                             Text(
                                 text = "Sisa posisi setelah jual sebagian: ${position.lots - sellLots} lot",
                                 style = MaterialTheme.typography.labelSmall,
@@ -434,11 +458,11 @@ fun ClosePositionDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (sellLots > 0 && sellPrice > 0.0) {
-                        onConfirmClose(sellLots, sellPrice, notes)
+                    if (isValidClose) {
+                        onConfirmClose(rawSellLots, sellPrice, notes)
                     }
                 },
-                enabled = sellLots > 0 && sellPrice > 0.0,
+                enabled = isValidClose,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = EmeraldBullish,
@@ -591,6 +615,7 @@ fun AddPortfolioPositionDialog(
         tp1: Double
     ) -> Unit = { _, _, _, _ -> }
 ) {
+    val context = LocalContext.current
     var ticker by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var isSyariah by rememberSaveable { mutableStateOf(true) }
@@ -602,6 +627,17 @@ fun AddPortfolioPositionDialog(
     var tp1Str by rememberSaveable { mutableStateOf("") }
     var notes by rememberSaveable { mutableStateOf("") }
     var autoCreateSlTpAlerts by rememberSaveable { mutableStateOf(true) }
+    var pendingSaveAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        pendingSaveAction?.invoke()
+        pendingSaveAction = null
+    }
+
+    val cleanTicker = ticker.trim()
+    val isTickerTooShort = cleanTicker.isNotEmpty() && cleanTicker.length < 3
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -627,6 +663,10 @@ fun AddPortfolioPositionDialog(
                     value = ticker,
                     onValueChange = { ticker = it.uppercase().replace(ADD_POSITION_TICKER_REGEX, "").take(6) },
                     label = { Text("Kode Saham (cth: BBCA)") },
+                    isError = isTickerTooShort,
+                    supportingText = if (isTickerTooShort) {
+                        { Text("Minimal 3 karakter kode saham", color = CoralBearish) }
+                    } else null,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -808,23 +848,35 @@ fun AddPortfolioPositionDialog(
                     val entryVal = entryStr.toDoubleOrNull() ?: 0.0
                     val slVal = slStr.toDoubleOrNull() ?: 0.0
                     val tp1Val = tp1Str.toDoubleOrNull() ?: 0.0
-                    onSave(
-                        ticker,
-                        name,
-                        isSyariah,
-                        status,
-                        validity,
-                        lotsVal,
-                        entryVal,
-                        slVal,
-                        tp1Val,
-                        notes
-                    )
-                    if (autoCreateSlTpAlerts && (slVal > 0.0 || tp1Val > 0.0)) {
-                        onAutoCreateSlTpAlerts(ticker, name, slVal, tp1Val)
+                    val shouldCreateAlerts = autoCreateSlTpAlerts && (slVal > 0.0 || tp1Val > 0.0)
+                    val commitSave = {
+                        onSave(
+                            cleanTicker,
+                            name,
+                            isSyariah,
+                            status,
+                            validity,
+                            lotsVal,
+                            entryVal,
+                            slVal,
+                            tp1Val,
+                            notes
+                        )
+                        if (shouldCreateAlerts) {
+                            onAutoCreateSlTpAlerts(cleanTicker, name, slVal, tp1Val)
+                        }
+                    }
+                    if (shouldCreateAlerts &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !PriceAlertNotifier.hasNotificationPermission(context)
+                    ) {
+                        pendingSaveAction = commitSave
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        commitSave()
                     }
                 },
-                enabled = ticker.isNotBlank() && (lotsStr.toIntOrNull() ?: 0) > 0 && (entryStr.toDoubleOrNull() ?: 0.0) > 0.0,
+                enabled = cleanTicker.length >= 3 && (lotsStr.toIntOrNull() ?: 0) > 0 && (entryStr.toDoubleOrNull() ?: 0.0) > 0.0,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = MaterialTheme.colorScheme.onPrimary),
                 modifier = Modifier.heightIn(min = 48.dp)

@@ -14,6 +14,7 @@ import com.example.data.remote.ScreenerItemDto
 import com.example.data.remote.StockDetailResponse
 import com.example.data.remote.YahooFinanceClient
 import com.example.data.remote.YahooFinanceMapper
+import com.example.domain.BeiPricing
 import com.example.domain.IdxIcSector
 import com.example.domain.IdxMarketHours
 import com.example.domain.IdxSyariahUniverse
@@ -59,6 +60,16 @@ class SevenLayerCoordinator(
 ) {
     private val newsCache = ConcurrentHashMap<String, Pair<Long, NewsSentimentSummary>>()
     private val rankCache = ConcurrentHashMap<String, RelativeTwelveFactorRank>()
+    private val fullOhlcvRankKeys = ConcurrentHashMap.newKeySet<String>()
+
+    private inline fun <T> runSuspendCatching(block: () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
 
     fun observeSignalHistory(): Flow<List<SignalHistoryEntity>> = signalHistoryDao.observeAll()
     fun observeAlertStatusLogs(): Flow<List<AlertStatusLogEntity>> = alertStatusLogDao.observeAll()
@@ -126,9 +137,18 @@ class SevenLayerCoordinator(
             )
         }
         val ranked = TwelveFactorCrossSectionalEngine.rankUniverse(rawList)
-        rankCache.clear()
-        rankCache.putAll(ranked)
-        return ranked
+        val merged = LinkedHashMap<String, RelativeTwelveFactorRank>(ranked.size)
+        ranked.forEach { (ticker, fastRank) ->
+            val clean = ticker.trim().uppercase().removeSuffix(".JK")
+            val existingFull = if (fullOhlcvRankKeys.contains(clean)) rankCache[clean] else null
+            if (existingFull != null) {
+                merged[ticker] = existingFull
+            } else {
+                rankCache[clean] = fastRank
+                merged[ticker] = fastRank
+            }
+        }
+        return merged
     }
 
     suspend fun computeFullOhlcvCrossSectionalRanks(
@@ -168,8 +188,11 @@ class SevenLayerCoordinator(
 
         val ranked = TwelveFactorCrossSectionalEngine.rankUniverse(rawList)
         if (ranked.isNotEmpty()) {
-            rankCache.clear()
-            rankCache.putAll(ranked)
+            ranked.forEach { (ticker, rank) ->
+                val clean = ticker.trim().uppercase().removeSuffix(".JK")
+                rankCache[clean] = rank
+                fullOhlcvRankKeys.add(clean)
+            }
         }
         ranked
     }
@@ -183,7 +206,7 @@ class SevenLayerCoordinator(
         forceRefreshNews: Boolean = false
     ): SevenLayerStockReport = withContext(Dispatchers.IO) {
         val news = fetchTickerNewsSummary(detail.ticker, detail.name, forceRefreshNews)
-        val bars = detail.candles.mapNotNull { c ->
+        val detailBars = detail.candles.mapNotNull { c ->
             val o = c.open ?: c.close ?: return@mapNotNull null
             val h = c.high ?: c.close ?: return@mapNotNull null
             val l = c.low ?: c.close ?: return@mapNotNull null
@@ -197,6 +220,15 @@ class SevenLayerCoordinator(
                 volume = c.volume ?: 0L
             )
         }
+        val bars = if (detailBars.isEmpty() || isWeeklyBarSeries(detailBars)) {
+            val dailyBars = fetchDailyBarsSafe(
+                symbol = YahooFinanceClient.toYahooIdxSymbol(detail.ticker),
+                range = "1y"
+            )
+            if (dailyBars.size >= 20) dailyBars else detailBars
+        } else {
+            detailBars
+        }
         val rank = getCachedRank(detail.ticker)
         SevenLayerProEngine.buildSevenLayerReport(
             detail = detail,
@@ -205,6 +237,22 @@ class SevenLayerCoordinator(
             newsSummary = news,
             relativeRank = rank
         )
+    }
+
+    private fun isWeeklyBarSeries(bars: List<RawBar>): Boolean {
+        if (bars.size < 3) return false
+        val sample = bars.takeLast(12)
+        val gapsDays = mutableListOf<Long>()
+        for (i in 1 until sample.size) {
+            val prevMs = IdxMarketHours.parseDateWibMillis(sample[i - 1].timestamp.take(10)) ?: continue
+            val currMs = IdxMarketHours.parseDateWibMillis(sample[i].timestamp.take(10)) ?: continue
+            val diffDays = (currMs - prevMs) / (24L * 60L * 60L * 1000L)
+            if (diffDays > 0L) gapsDays.add(diffDays)
+        }
+        if (gapsDays.isEmpty()) return false
+        gapsDays.sort()
+        val medianGapDays = gapsDays[gapsDays.size / 2]
+        return medianGapDays >= 5L
     }
 
     suspend fun logQualifiedSignals(
@@ -229,32 +277,46 @@ class SevenLayerCoordinator(
                     evaluatedAfter20d = false,
                     status = "PENDING"
                 )
-                runCatching { signalHistoryDao.insertIfAbsent(entity) }
+                runSuspendCatching { signalHistoryDao.insertIfAbsent(entity) }
             }
         }
     }
 
     suspend fun evaluateAndBuildLiveScorecard(): LiveScorecardSummary = withContext(Dispatchers.IO) {
         val todayWib = IdxMarketHours.formatDateWib()
-        val pending = runCatching { signalHistoryDao.getPendingSignals() }.getOrDefault(emptyList())
+        val pending = runSuspendCatching { signalHistoryDao.getPendingSignals() }.getOrDefault(emptyList())
         val maturedPending = pending.filter {
             IdxMarketHours.tradingDaysBetween(it.signalDateWib, todayWib) >= 20
         }
 
         if (maturedPending.isNotEmpty()) {
-            val ihsgBars = fetchDailyBarsSafe("^JKSE")
+            val nowMs = System.currentTimeMillis()
+            val sixMonthsCutoffMs = 150L * 24L * 60L * 60L * 1000L
+            val targetSignals = maturedPending.take(100)
+            val needsTwoYearIhsg = targetSignals.any { sig ->
+                val sigMs = IdxMarketHours.parseDateWibMillis(sig.signalDateWib.take(10)) ?: 0L
+                sigMs <= 0L || (nowMs - sigMs) >= sixMonthsCutoffMs
+            }
+            val ihsgBars = fetchDailyBarsSafe("^JKSE", range = if (needsTwoYearIhsg) "2y" else "6mo")
             val sem = Semaphore(4)
             coroutineScope {
-                maturedPending.take(100).map { sig ->
+                targetSignals.map { sig ->
                     async {
                         sem.withPermit {
-                            val bars = fetchDailyBarsSafe("${sig.ticker}.JK")
+                            val sigMs = IdxMarketHours.parseDateWibMillis(sig.signalDateWib.take(10)) ?: 0L
+                            val stockRange = if (sigMs <= 0L || (nowMs - sigMs) >= sixMonthsCutoffMs) "2y" else "6mo"
+                            val bars = fetchDailyBarsSafe(
+                                symbol = YahooFinanceClient.toYahooIdxSymbol(sig.ticker),
+                                range = stockRange
+                            )
                             val targetDate = IdxMarketHours.addTradingDaysWib(sig.signalDateWib, 20)
                             val evalBar = bars.firstOrNull { it.timestamp.take(10) >= targetDate }
                             val ihsgStart = ihsgBars.firstOrNull { it.timestamp.take(10) >= sig.signalDateWib }?.close
                             val ihsgEnd = ihsgBars.firstOrNull { it.timestamp.take(10) >= targetDate }?.close
                             if (evalBar != null && sig.entryPrice > 0.0) {
-                                val ret20 = ((evalBar.close - sig.entryPrice) / sig.entryPrice) * 100.0
+                                val buyCost = sig.entryPrice * (1.0 + BeiPricing.BUY_FEE_RATE)
+                                val sellProceeds = evalBar.close * (1.0 - BeiPricing.SELL_FEE_RATE)
+                                val ret20 = ((sellProceeds - buyCost) / buyCost) * 100.0
                                 val ihsgRet20 = if (ihsgStart != null && ihsgStart > 0.0 && ihsgEnd != null) {
                                     ((ihsgEnd - ihsgStart) / ihsgStart) * 100.0
                                 } else 0.0
@@ -266,7 +328,7 @@ class SevenLayerCoordinator(
             }
         }
 
-        val all = runCatching { signalHistoryDao.getAllOnce() }.getOrDefault(emptyList())
+        val all = runSuspendCatching { signalHistoryDao.getAllOnce() }.getOrDefault(emptyList())
         val evaluatedPoints = all
             .filter { it.evaluatedAfter20d && it.return20dPct != null }
             .map {
@@ -299,7 +361,7 @@ class SevenLayerCoordinator(
             )
         }
 
-        val tickers = active.map { it.ticker.uppercase() }.distinct()
+        val tickers = active.map { it.ticker.uppercase().trim().removeSuffix(".JK") }.distinct()
         val sem = Semaphore(4)
         val returnsByTicker = ConcurrentHashMap<String, List<Double>>()
 
@@ -308,7 +370,9 @@ class SevenLayerCoordinator(
             val tickerJobs = tickers.map { t ->
                 async {
                     sem.withPermit {
-                        returnsByTicker[t] = toDailyReturns(fetchDailyBarsSafe("$t.JK"))
+                        returnsByTicker[t] = toDailyReturns(
+                            fetchDailyBarsSafe(YahooFinanceClient.toYahooIdxSymbol(t))
+                        )
                     }
                 }
             }
@@ -339,12 +403,12 @@ class SevenLayerCoordinator(
             val sem = Semaphore(4)
             coroutineScope {
                 val ihsgDeferred = async {
-                    sem.withPermit { fetchDailyBarsSafe("^JKSE", range = "1y") }
+                    sem.withPermit { fetchDailyBarsSafe("^JKSE", range = "2y") }
                 }
                 val stockDeferreds = syariahLiquidTickers.map { tk ->
                     async {
                         sem.withPermit {
-                            tk to fetchDailyBarsSafe(YahooFinanceClient.toYahooIdxSymbol(tk), range = "1y")
+                            tk to fetchDailyBarsSafe(YahooFinanceClient.toYahooIdxSymbol(tk), range = "2y")
                         }
                     }
                 }

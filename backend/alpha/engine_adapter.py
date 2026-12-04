@@ -42,6 +42,20 @@ class ScoringEngine(Protocol):
     def evaluate(self, ctx: SignalContext) -> SignalResult: ...
 
 
+VETO_SEVERITY_ORDER: tuple[str, ...] = (
+    "IHSG_BEARISH",
+    "ILLIQUID",
+    "FALLING_KNIFE",
+    "DEAD_CAT_BOUNCE",
+    "PASSED_TP1",
+    "RR_THIN",
+    "SLIGHTLY_LATE",
+    "RSI_OVERBOUGHT",
+    "STOCH_OVERBOUGHT",
+)
+_VETO_PRIORITY_MAP: dict[str, int] = {code: idx for idx, code in enumerate(VETO_SEVERITY_ORDER)}
+
+
 def normalize_veto_code(reason: str) -> str:
     r = reason.lower()
     if "tp1" in r:
@@ -56,11 +70,23 @@ def normalize_veto_code(reason: str) -> str:
         return "STOCH_OVERBOUGHT"
     if "falling knife" in r:
         return "FALLING_KNIFE"
+    if "dead cat" in r:
+        return "DEAD_CAT_BOUNCE"
     if "likuiditas" in r:
         return "ILLIQUID"
     if "regime ihsg" in r:
         return "IHSG_BEARISH"
     return reason.strip()[:32]
+
+
+def select_primary_veto(veto_codes: list[str]) -> Optional[str]:
+    """Select the highest-severity veto code using explicit priority instead of alphabetical order."""
+    if not veto_codes:
+        return None
+    return min(
+        veto_codes,
+        key=lambda code: (_VETO_PRIORITY_MAP.get(code, len(VETO_SEVERITY_ORDER)), code),
+    )
 
 
 def _sma_last(values: list[float], period: int) -> Optional[float]:
@@ -70,7 +96,10 @@ def _sma_last(values: list[float], period: int) -> Optional[float]:
 
 
 def compute_ihsg_regime_pit(ihsg_bars: list[dict[str, Any]]) -> tuple[float, str]:
-    """Compute point-in-time IHSG 20-day return (%) and regime from sliced IHSG bars."""
+    """Compute point-in-time IHSG 20-day return (%) and regime from sliced IHSG bars.
+
+    Aligned with frozen providers.py:1398-1417 so live screener and alpha engine agree.
+    """
     closes = [float(b["close"]) for b in ihsg_bars]
     if not closes:
         return 0.0, "NEUTRAL"
@@ -79,10 +108,13 @@ def compute_ihsg_regime_pit(ihsg_bars: list[dict[str, Any]]) -> tuple[float, str
     sma50 = _sma_last(closes, 50)
     sma200 = _sma_last(closes, 200)
     if sma50 is not None and sma200 is not None:
-        if last_c < sma50 and last_c < sma200:
-            return ret20, "BEARISH"
         if last_c > sma50 and sma50 > sma200:
             return ret20, "BULLISH"
+        if last_c < sma50 and sma50 < sma200:
+            return ret20, "BEARISH"
+        return ret20, "NEUTRAL"
+    if sma50 is not None:
+        return ret20, ("BULLISH" if last_c >= sma50 else "BEARISH")
     return ret20, "NEUTRAL"
 
 
@@ -143,7 +175,11 @@ class SahamBotEngine:
         cek = raw.get("cek") or {}
 
         raw_vetos = list(power.get("vetoReasons") or [])
-        veto_codes = sorted({normalize_veto_code(v) for v in raw_vetos})
+        veto_codes = sorted(
+            {normalize_veto_code(v) for v in raw_vetos},
+            key=lambda code: (_VETO_PRIORITY_MAP.get(code, len(VETO_SEVERITY_ORDER)), code),
+        )
+        veto_primary = select_primary_veto(veto_codes)
 
         fund_val = pillars.get("fundamental")
         pillar_map: dict[str, Optional[float]] = {
@@ -165,6 +201,22 @@ class SahamBotEngine:
         score_final = float(power.get("pct") or 0.0)
         confidence = compute_confidence(active_vals, len(veto_codes))
 
+        entry_ref = float(ctx.bars[-1]["close"])
+        raw_sl = levels.get("sl1xAtr")
+        stop_loss = float(raw_sl) if raw_sl is not None else None
+        if stop_loss is not None and (not math.isfinite(stop_loss) or stop_loss <= 0.0 or stop_loss >= entry_ref):
+            stop_loss = None
+
+        raw_tp1 = levels.get("tp1")
+        tp1 = float(raw_tp1) if raw_tp1 is not None else None
+        if tp1 is not None and (not math.isfinite(tp1) or tp1 <= entry_ref):
+            tp1 = None
+
+        raw_tp2 = levels.get("tp2")
+        tp2 = float(raw_tp2) if raw_tp2 is not None else None
+        if tp2 is not None and (not math.isfinite(tp2) or tp2 <= entry_ref or (tp1 is not None and tp2 < tp1)):
+            tp2 = None
+
         return SignalResult(
             score_raw=score_raw,
             score_final=score_final,
@@ -173,12 +225,12 @@ class SahamBotEngine:
             regime_stock=stock_regime,
             regime_ihsg=ihsg_regime,
             vetos_active=veto_codes,
-            veto_primary=veto_codes[0] if veto_codes else None,
+            veto_primary=veto_primary,
             pillar_scores=pillar_map,
             active_pillars=active_pillars,
-            entry_ref=float(ctx.bars[-1]["close"]),
-            stop_loss=levels.get("sl1xAtr"),
-            tp1=levels.get("tp1"),
-            tp2=levels.get("tp2"),
+            entry_ref=entry_ref,
+            stop_loss=stop_loss,
+            tp1=tp1,
+            tp2=tp2,
             net_rr=levels.get("netRiskRewardRatio"),
         )

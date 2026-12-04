@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -10,6 +12,17 @@ import time
 from abc import ABC, abstractmethod
 from collections import OrderedDict
 from typing import Any, Optional
+
+
+def _sanitize_json_value(obj: Any) -> Any:
+    """Recursively convert non-finite floats (NaN/Inf) to None for strict JSON safety."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_value(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json_value(v) for v in obj]
+    return obj
 
 
 class BaseTTLCache(ABC):
@@ -65,16 +78,17 @@ class TTLCache(BaseTTLCache):
                 return None
             self._store.move_to_end(key)
             self._hits += 1
-            return value
+            return copy.deepcopy(value)
 
     def set(self, key: str, value: Any, ttl: Optional[float] = None) -> None:
         effective_ttl = self.default_ttl if ttl is None else float(ttl)
-        if effective_ttl <= 0:
+        if not math.isfinite(effective_ttl) or effective_ttl <= 0:
             self.delete(key)
             return
         expires_at = time.monotonic() + effective_ttl
+        stored = copy.deepcopy(value)
         with self._lock:
-            self._store[key] = (expires_at, value)
+            self._store[key] = (expires_at, stored)
             self._store.move_to_end(key)
             while len(self._store) > self.max_entries:
                 self._store.popitem(last=False)
@@ -118,10 +132,13 @@ class SQLiteTTLCache(BaseTTLCache):
         db_path: str = "cache.db",
         default_ttl: float = 300.0,
         max_entries: int = 2048,
+        prune_interval: int = 50,
     ) -> None:
         self.db_path = db_path
         self.default_ttl = float(default_ttl)
         self.max_entries = max(1, int(max_entries))
+        self._prune_interval = max(1, int(prune_interval))
+        self._writes_since_prune = 0
         self._lock = threading.RLock()
         self._hits = 0
         self._misses = 0
@@ -148,6 +165,8 @@ class SQLiteTTLCache(BaseTTLCache):
                 "CREATE INDEX IF NOT EXISTS idx_ttl_cache_expires ON ttl_cache(expires_at)"
             )
             self._conn.commit()
+            row = self._conn.execute("SELECT COUNT(*) FROM ttl_cache").fetchone()
+            self._approx_entries = int(row[0]) if row else 0
 
     def get(self, key: str) -> Optional[Any]:
         now = time.time()
@@ -163,6 +182,7 @@ class SQLiteTTLCache(BaseTTLCache):
             if expires_at <= now:
                 self._conn.execute("DELETE FROM ttl_cache WHERE cache_key = ?", (key,))
                 self._conn.commit()
+                self._approx_entries = max(0, self._approx_entries - 1)
                 self._misses += 1
                 return None
             self._hits += 1
@@ -170,12 +190,15 @@ class SQLiteTTLCache(BaseTTLCache):
 
     def set(self, key: str, value: Any, ttl: Optional[float] = None) -> None:
         effective_ttl = self.default_ttl if ttl is None else float(ttl)
-        if effective_ttl <= 0:
+        if not math.isfinite(effective_ttl) or effective_ttl <= 0:
             self.delete(key)
             return
         now = time.time()
         expires_at = now + effective_ttl
-        payload = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        try:
+            payload = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        except ValueError:
+            payload = json.dumps(_sanitize_json_value(value), ensure_ascii=False, allow_nan=False)
         with self._lock:
             self._conn.execute(
                 """
@@ -187,29 +210,44 @@ class SQLiteTTLCache(BaseTTLCache):
                 """,
                 (key, payload, expires_at),
             )
-            # Automatically prune expired rows and enforce max_entries cap
-            self._conn.execute("DELETE FROM ttl_cache WHERE expires_at <= ?", (now,))
-            row = self._conn.execute("SELECT COUNT(*) FROM ttl_cache").fetchone()
-            count = int(row[0]) if row else 0
-            if count > self.max_entries:
-                overflow = count - self.max_entries
-                self._conn.execute(
-                    """
-                    DELETE FROM ttl_cache
-                    WHERE cache_key IN (
-                        SELECT cache_key FROM ttl_cache
-                        ORDER BY expires_at ASC
-                        LIMIT ?
-                    )
-                    """,
-                    (overflow,),
+            self._writes_since_prune += 1
+            self._approx_entries += 1
+            # Throttle expired-row cleanup/eviction instead of scanning on every single write
+            should_prune = (
+                self._writes_since_prune >= self._prune_interval
+                or (
+                    self.max_entries < self._prune_interval
+                    and self._approx_entries > self.max_entries
                 )
+            )
+            if should_prune:
+                self._writes_since_prune = 0
+                self._conn.execute("DELETE FROM ttl_cache WHERE expires_at <= ?", (now,))
+                row = self._conn.execute("SELECT COUNT(*) FROM ttl_cache").fetchone()
+                count = int(row[0]) if row else 0
+                if count > self.max_entries:
+                    overflow = count - self.max_entries
+                    self._conn.execute(
+                        """
+                        DELETE FROM ttl_cache
+                        WHERE cache_key IN (
+                            SELECT cache_key FROM ttl_cache
+                            ORDER BY expires_at ASC
+                            LIMIT ?
+                        )
+                        """,
+                        (overflow,),
+                    )
+                    count = self.max_entries
+                self._approx_entries = count
             self._conn.commit()
 
     def delete(self, key: str) -> None:
         with self._lock:
-            self._conn.execute("DELETE FROM ttl_cache WHERE cache_key = ?", (key,))
+            cur = self._conn.execute("DELETE FROM ttl_cache WHERE cache_key = ?", (key,))
             self._conn.commit()
+            if cur.rowcount:
+                self._approx_entries = max(0, self._approx_entries - cur.rowcount)
 
     def clear(self) -> None:
         with self._lock:
@@ -217,6 +255,8 @@ class SQLiteTTLCache(BaseTTLCache):
             self._conn.commit()
             self._hits = 0
             self._misses = 0
+            self._writes_since_prune = 0
+            self._approx_entries = 0
 
     def purge_expired(self) -> int:
         now = time.time()
@@ -225,7 +265,9 @@ class SQLiteTTLCache(BaseTTLCache):
                 "DELETE FROM ttl_cache WHERE expires_at <= ?", (now,)
             )
             self._conn.commit()
-            return cur.rowcount or 0
+            removed = cur.rowcount or 0
+            self._approx_entries = max(0, self._approx_entries - removed)
+            return removed
 
     def stats(self) -> dict[str, Any]:
         with self._lock:

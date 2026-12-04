@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import com.example.ai.GeminiStockAnalyzer
+import com.example.ai.configureAppCheck
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.local.DataSourceMode
 import com.example.data.local.SahamBotDatabase
@@ -55,6 +56,7 @@ class SahamBotApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         ProductionDiagnostics.install(this)
+        configureAppCheck(this, null)
         PriceAlertNotifier.ensureChannel(this)
         appScope.launch {
             runCatching {

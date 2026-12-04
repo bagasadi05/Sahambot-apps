@@ -24,17 +24,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +50,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -318,8 +323,22 @@ fun CompareStocksSubTab(
     onToggleTicker: (String) -> Unit,
     onOpenTicker: (String) -> Unit
 ) {
+    var searchQuery by remember { mutableStateOf("") }
     val compared = remember(selectedTickers, allItems) {
         selectedTickers.mapNotNull { t -> allItems.firstOrNull { it.ticker.equals(t, ignoreCase = true) } }
+    }
+    val selectableItems = remember(allItems, selectedTickers, searchQuery) {
+        val q = searchQuery.trim()
+        val selectedSet = selectedTickers.map { it.uppercase(Locale.US) }.toSet()
+        val filtered = if (q.isEmpty()) {
+            allItems
+        } else {
+            allItems.filter { item ->
+                item.ticker.contains(q, ignoreCase = true) ||
+                    item.name.orEmpty().contains(q, ignoreCase = true)
+            }
+        }
+        filtered.sortedByDescending { selectedSet.contains(it.ticker.uppercase(Locale.US)) }
     }
 
     LazyColumn(
@@ -351,21 +370,71 @@ fun CompareStocksSubTab(
                             bg = CyanMuted
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        allItems.take(20).forEach { item ->
-                            val picked = selectedTickers.contains(item.ticker.uppercase())
-                            FilterChip(
-                                selected = picked,
-                                onClick = { onToggleTicker(item.ticker) },
-                                label = { Text(item.ticker, fontWeight = FontWeight.SemiBold) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CyanMuted,
-                                    selectedLabelColor = ElectricCyan
-                                )
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                "Cari kode atau nama emiten (${allItems.size} tersedia)...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Hapus pencarian",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ElectricCyan,
+                            unfocusedBorderColor = HairlineBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (selectableItems.isEmpty()) {
+                        Text(
+                            text = "Tidak ada emiten yang cocok dengan \"$searchQuery\".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
+                        )
+                    } else {
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(selectableItems, key = { it.ticker }) { item ->
+                                val picked = selectedTickers.any { it.equals(item.ticker, ignoreCase = true) }
+                                FilterChip(
+                                    selected = picked,
+                                    onClick = { onToggleTicker(item.ticker) },
+                                    label = { Text(item.ticker, fontWeight = FontWeight.SemiBold) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CyanMuted,
+                                        selectedLabelColor = ElectricCyan
+                                    )
+                                )
+                            }
                         }
                     }
                 }
@@ -536,7 +605,7 @@ fun AnalysisSevenLayerDeepPanel(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(ObsidianBg),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (isLoading) {
@@ -1338,7 +1407,8 @@ fun PortfolioRiskAndJournalSubTab(
     isLoadingRisk: Boolean,
     onRefreshRisk: () -> Unit,
     onOpenTicker: (String) -> Unit,
-    onCopiedCsv: (String) -> Unit = {}
+    onCopiedCsv: (String) -> Unit = {},
+    hideBalance: Boolean = false
 ) {
     val clipboard = LocalClipboardManager.current
     val activePositions = remember(positions) {
@@ -1578,14 +1648,14 @@ fun PortfolioRiskAndJournalSubTab(
                     kpiBg = CyanMuted,
                     initiallyExpanded = true
                 ) {
-                    PortfolioProChartsSection(riskAnalytics = r)
+                    PortfolioProChartsSection(riskAnalytics = r, hideBalance = hideBalance)
                 }
             }
         }
 
         // 2c. Portfolio Stress Test BEI (5 Skenario Guncangan)
         item(key = "portfolio_stress_test", contentType = "portfolio_stress_test") {
-            PortfolioStressTestCard(report = stressTestReport)
+            PortfolioStressTestCard(report = stressTestReport, hideBalance = hideBalance)
         }
 
         // 3. Jurnal Eksekusi (MAE / MFE / Slippage) + Expandable Trade Detail Rows + Ekspor CSV
@@ -1639,8 +1709,9 @@ fun PortfolioRiskAndJournalSubTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Net Realized P&L", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                            val netRealizedText = if (hideBalance) "Rp ••••••" else BeiPricing.formatIdr(journal.totalRealizedPnlIdr)
                             Text(
-                                text = "${BeiPricing.formatIdr(journal.totalRealizedPnlIdr)} • Alpha ${String.format(Locale.US, "%+.2f%%", journal.avgAlphaVsIhsgPct)}",
+                                text = "$netRealizedText • Alpha ${String.format(Locale.US, "%+.2f%%", journal.avgAlphaVsIhsgPct)}",
                                 style = MonoLabelSmallStyle,
                                 fontWeight = FontWeight.Bold,
                                 color = pnlColor

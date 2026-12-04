@@ -273,51 +273,49 @@ class SettingsDataStore(private val context: Context) {
         backupBaseUrl: String = "",
         backupApiKey: String = ""
     ) {
+        val cleanKey = apiKey.trim()
+        val encryptedKey = CryptoHelper.encryptOrNull(cleanKey)
+        val cleanBackupKey = backupApiKey.trim()
+        val encryptedBackupKey = CryptoHelper.encryptOrNull(cleanBackupKey)
         context.dataStore.edit { prefs ->
             prefs[Keys.BASE_URL] = baseUrl.trim()
-            prefs[Keys.API_KEY_ENC] = CryptoHelper.encrypt(apiKey.trim())
+            if (encryptedKey != null) {
+                prefs[Keys.API_KEY_ENC] = encryptedKey
+            }
             prefs[Keys.BACKUP_BASE_URL] = backupBaseUrl.trim()
-            prefs[Keys.BACKUP_API_KEY_ENC] = CryptoHelper.encrypt(backupApiKey.trim())
+            if (encryptedBackupKey != null) {
+                prefs[Keys.BACKUP_API_KEY_ENC] = encryptedBackupKey
+            }
         }
     }
 
     suspend fun updateStockbitAccessToken(token: String) {
         val cleaned = StockbitJwtHelper.stripBearerPrefix(token)
+        val encrypted = CryptoHelper.encryptOrNull(cleaned) ?: return
         context.dataStore.edit { prefs ->
-            prefs[Keys.STOCKBIT_ACCESS_TOKEN_ENC] = if (cleaned.isEmpty()) {
-                ""
-            } else {
-                CryptoHelper.encrypt(cleaned)
-            }
+            prefs[Keys.STOCKBIT_ACCESS_TOKEN_ENC] = encrypted
         }
     }
 
     suspend fun updateStockbitRefreshToken(token: String) {
         val cleaned = StockbitJwtHelper.stripBearerPrefix(token)
+        val encrypted = CryptoHelper.encryptOrNull(cleaned) ?: return
         context.dataStore.edit { prefs ->
-            prefs[Keys.STOCKBIT_REFRESH_TOKEN_ENC] = if (cleaned.isEmpty()) {
-                ""
-            } else {
-                CryptoHelper.encrypt(cleaned)
-            }
+            prefs[Keys.STOCKBIT_REFRESH_TOKEN_ENC] = encrypted
         }
     }
 
     suspend fun updateStockbitTokens(accessToken: String, refreshToken: String? = null) {
         val cleanedAccess = StockbitJwtHelper.stripBearerPrefix(accessToken)
+        val encryptedAccess = CryptoHelper.encryptOrNull(cleanedAccess)
         val cleanedRefresh = refreshToken?.let { StockbitJwtHelper.stripBearerPrefix(it) }
+        val encryptedRefresh = cleanedRefresh?.let { CryptoHelper.encryptOrNull(it) }
         context.dataStore.edit { prefs ->
-            prefs[Keys.STOCKBIT_ACCESS_TOKEN_ENC] = if (cleanedAccess.isEmpty()) {
-                ""
-            } else {
-                CryptoHelper.encrypt(cleanedAccess)
+            if (encryptedAccess != null) {
+                prefs[Keys.STOCKBIT_ACCESS_TOKEN_ENC] = encryptedAccess
             }
-            if (cleanedRefresh != null) {
-                prefs[Keys.STOCKBIT_REFRESH_TOKEN_ENC] = if (cleanedRefresh.isEmpty()) {
-                    ""
-                } else {
-                    CryptoHelper.encrypt(cleanedRefresh)
-                }
+            if (cleanedRefresh != null && encryptedRefresh != null) {
+                prefs[Keys.STOCKBIT_REFRESH_TOKEN_ENC] = encryptedRefresh
             }
         }
     }
@@ -390,16 +388,26 @@ class SettingsDataStore(private val context: Context) {
             .distinct()
             .take(3)
             .joinToString(",")
+        val encryptedBackupApiKey = if (backup.apiKey.isNotBlank()) {
+            CryptoHelper.encryptOrNull(backup.apiKey.trim())
+        } else {
+            null
+        }
+        val safeCapital = backup.defaultCapitalIdr.takeIf { it.isFinite() }?.coerceAtLeast(100_000.0) ?: 2_500_000.0
+        val safeRisk = backup.defaultRiskPct.takeIf { it.isFinite() }?.coerceIn(0.25, 10.0) ?: 1.0
+        val safeFreeBalance = backup.freeBalanceIdr.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
 
         context.dataStore.edit { prefs ->
             prefs[Keys.DATA_SOURCE_MODE] = dataSourceMode.name
             prefs[Keys.EXPERIENCE_MODE] = experienceMode.name
             prefs[Keys.BASE_URL] = backup.baseUrl.trim()
-            if (backup.apiKey.isNotBlank()) {
-                prefs[Keys.API_KEY_ENC] = CryptoHelper.encrypt(backup.apiKey.trim())
+            prefs[Keys.BACKUP_BASE_URL] = backup.backupBaseUrl.trim()
+            if (encryptedBackupApiKey != null) {
+                prefs[Keys.API_KEY_ENC] = encryptedBackupApiKey
             }
-            prefs[Keys.DEFAULT_CAPITAL_IDR] = backup.defaultCapitalIdr.coerceAtLeast(100_000.0)
-            prefs[Keys.DEFAULT_RISK_PCT] = backup.defaultRiskPct.coerceIn(0.25, 10.0)
+            prefs[Keys.DEFAULT_CAPITAL_IDR] = safeCapital
+            prefs[Keys.FREE_BALANCE_IDR] = safeFreeBalance
+            prefs[Keys.DEFAULT_RISK_PCT] = safeRisk
             prefs[Keys.SYARIAH_ONLY_DEFAULT] = backup.syariahOnlyDefault
             prefs[Keys.TRADING_PROFILE] = tradingProfile.name
             prefs[Keys.THEME_MODE] = themeMode.name
@@ -414,7 +422,8 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.WIDGET_DISPLAY_MODE] = widgetDisplayMode.name
             prefs[Keys.WIDGET_PINNED_TICKERS] = cleanedTickers
             prefs[Keys.WIDGET_HIDE_AMOUNTS] = backup.widgetHideAmounts
-            // Intentionally preserve existing Keys.STOCKBIT_ACCESS_TOKEN_ENC and Keys.STOCKBIT_REFRESH_TOKEN_ENC on device during restore.
+            // Intentionally preserve existing Keys.STOCKBIT_ACCESS_TOKEN_ENC, Keys.STOCKBIT_REFRESH_TOKEN_ENC,
+            // and Keys.BACKUP_API_KEY_ENC on device during restore.
         }
     }
 }
@@ -454,7 +463,19 @@ object StockbitJwtHelper {
         return if (diffSec <= 0L) 0L else diffSec / 60L
     }
 
+    @android.annotation.SuppressLint("NewApi")
     private fun decodeBase64Url(segment: String): ByteArray? {
+        // On real Android devices (API 24+), use android.util.Base64 directly to avoid
+        // NoClassDefFoundError for java.util.Base64 on API 24-25. On pure JVM unit tests
+        // (SDK_INT == 0 where android.util.Base64 is unmocked), fall back to java.util.Base64.
+        if (android.os.Build.VERSION.SDK_INT > 0) {
+            return runCatching {
+                android.util.Base64.decode(
+                    segment,
+                    android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+                )
+            }.getOrNull()
+        }
         val padded = when (segment.length % 4) {
             2 -> "$segment=="
             3 -> "$segment="
@@ -462,11 +483,6 @@ object StockbitJwtHelper {
         }
         return runCatching {
             java.util.Base64.getUrlDecoder().decode(padded)
-        }.recoverCatching {
-            android.util.Base64.decode(
-                segment,
-                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-            )
         }.getOrNull()
     }
 }

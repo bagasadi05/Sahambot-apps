@@ -10,15 +10,14 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlin.coroutines.resume
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Firebase Cloud Messaging service for receiving server-pushed morning/closing briefs
@@ -26,26 +25,26 @@ import kotlinx.coroutines.withTimeout
  */
 class SahamBotMessagingService : FirebaseMessagingService() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         if (token.isBlank()) return
         saveTokenLocally(applicationContext, token)
-        serviceScope.launch {
-            runCatching {
-                val settings = SettingsDataStore(applicationContext).settingsFlow.first()
-                if (settings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER &&
-                    settings.baseUrl.isNotBlank()
-                ) {
-                    val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-                    api.registerDeviceToken(
-                        DeviceRegisterRequest(
-                            token = token,
-                            platform = "android",
-                            appVersion = BuildConfig.VERSION_NAME
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(8_000L) {
+                    val settings = SettingsDataStore(applicationContext).settingsFlow.first()
+                    if (settings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER &&
+                        settings.baseUrl.isNotBlank()
+                    ) {
+                        val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
+                        api.registerDeviceToken(
+                            DeviceRegisterRequest(
+                                token = token,
+                                platform = "android",
+                                appVersion = BuildConfig.VERSION_NAME
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
@@ -68,8 +67,18 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                 ?: return@runCatching
 
             val ticker = data["ticker"]?.takeIf { it.isNotBlank() }
-            val messageType = data["type"]?.lowercase().orEmpty()
-            val notificationId = 70_000 + ((System.currentTimeMillis() % 20_000L).toInt())
+            val messageType = data["type"]?.trim()?.lowercase().orEmpty()
+            val explicitTargetTab = data["target_tab"]?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
+                ?: data["targetTab"]?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
+            val resolvedTargetTab = explicitTargetTab ?: when (messageType) {
+                "morning_brief" -> PriceAlertNotifier.TARGET_TAB_MARKET
+                "closing_brief", "report" -> PriceAlertNotifier.TARGET_TAB_RESEARCH
+                "portfolio", "sl_tp_breach" -> PriceAlertNotifier.TARGET_TAB_PORTFOLIO
+                else -> null
+            }
+            // Dedicated 92_000..98_999 range for FCM push (avoids 10k-59k price alerts, 71k-72k exit alerts,
+            // 80k-84k scheduled 9-type alerts, and 90_830 / 91_615 scheduled daily reports).
+            val notificationId = 92_000 + ((System.currentTimeMillis() % 7_000L).toInt())
 
             if (messageType == "morning_brief" ||
                 messageType == "closing_brief" ||
@@ -79,7 +88,8 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                     context = context,
                     notificationId = notificationId,
                     title = title,
-                    body = body
+                    body = body,
+                    targetTab = resolvedTargetTab
                 )
             } else {
                 PriceAlertNotifier.notifyStatusChangeAlert(
@@ -91,11 +101,6 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                 )
             }
         }
-    }
-
-    override fun onDestroy() {
-        serviceScope.cancel()
-        super.onDestroy()
     }
 
     companion object {
@@ -126,9 +131,11 @@ class SahamBotMessagingService : FirebaseMessagingService() {
         suspend fun syncCurrentTokenToServer(context: Context): Result<String> =
             withContext(Dispatchers.IO) {
                 val appContext = context.applicationContext
-                val settings = runCatching {
+                val settings = try {
                     SettingsDataStore(appContext).settingsFlow.first()
-                }.getOrElse {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
                     return@withContext Result.failure(
                         IllegalStateException("Gagal membaca pengaturan sumber data lokal.")
                     )
@@ -148,7 +155,7 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                     )
                 }
 
-                val token = runCatching {
+                val token = try {
                     withTimeout(10_000L) {
                         suspendCancellableCoroutine<String> { cont ->
                             val task = FirebaseMessaging.getInstance().token
@@ -168,7 +175,9 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                             }
                         }
                     }
-                }.getOrElse {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
                     return@withContext Result.failure(
                         IllegalStateException("Firebase Push FCM belum tersedia di perangkat ini.")
                     )
@@ -176,7 +185,7 @@ class SahamBotMessagingService : FirebaseMessagingService() {
 
                 saveTokenLocally(appContext, token)
 
-                runCatching {
+                try {
                     val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
                     val response = api.registerDeviceToken(
                         DeviceRegisterRequest(
@@ -186,13 +195,16 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                         )
                     )
                     val count = response.registeredDevices ?: 1
-                    if (response.fcmConfigured == false) {
+                    val message = if (response.fcmConfigured == false) {
                         "Token tersimpan di server ($count perangkat), namun kredensial FCM server belum diisi."
                     } else {
                         "Token Push FCM berhasil disinkronkan ($count perangkat terdaftar)."
                     }
-                }.recoverCatching { err ->
-                    throw DynamicServerClient.toDiagnosticMessage(err)
+                    Result.success(message)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (err: Throwable) {
+                    Result.failure(DynamicServerClient.toDiagnosticMessage(err))
                 }
             }
     }

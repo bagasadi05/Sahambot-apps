@@ -396,7 +396,7 @@ fun AiStockDecisionCard(
     onOpenLotCalculator: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var chatInput by remember { mutableStateOf("") }
+    var chatInput by remember(ticker) { mutableStateOf("") }
 
     Card(
         modifier = modifier

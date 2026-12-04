@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -98,8 +99,23 @@ class SevenLayerViewModel(
     val dividends: StateFlow<List<DividendEntity>> = coordinator.observeDividends()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private var hasTriggeredInitialMacroNews = false
+
     init {
-        refreshMacroNews(forceRefresh = false)
+        viewModelScope.launch {
+            val prefs = runCatching { settingsDataStore.settingsFlow.first() }.getOrNull()
+            if (prefs?.appLockEnabled != true) {
+                hasTriggeredInitialMacroNews = true
+                refreshMacroNews(forceRefresh = false)
+            }
+        }
+    }
+
+    fun ensureInitialMacroNewsLoaded() {
+        if (!hasTriggeredInitialMacroNews && _uiState.value.macroNews == null && !_uiState.value.isLoadingMacroNews) {
+            hasTriggeredInitialMacroNews = true
+            refreshMacroNews(forceRefresh = false)
+        }
     }
 
     fun setExperienceMode(mode: ExperienceMode) {

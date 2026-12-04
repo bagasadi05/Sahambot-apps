@@ -132,12 +132,15 @@ object IdxMarketHours {
     fun currentSession(nowMillis: Long = System.currentTimeMillis()): IdxMarketSession {
         if (!isTradingDayWib(nowMillis)) return IdxMarketSession.CLOSED
         val cal = Calendar.getInstance(wibTimeZone).apply { timeInMillis = nowMillis }
+        val isFriday = cal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
         val minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val session1End = if (isFriday) (11 * 60 + 30) else (12 * 60)
+        val session2Start = if (isFriday) (14 * 60) else (13 * 60 + 30)
         return when {
             minuteOfDay in (8 * 60 + 45) until (9 * 60) -> IdxMarketSession.PRE_OPEN
-            minuteOfDay in (9 * 60) until (12 * 60) -> IdxMarketSession.SESSION_1
-            minuteOfDay in (12 * 60) until (13 * 60 + 30) -> IdxMarketSession.LUNCH_BREAK
-            minuteOfDay in (13 * 60 + 30)..(16 * 60) -> IdxMarketSession.SESSION_2
+            minuteOfDay in (9 * 60) until session1End -> IdxMarketSession.SESSION_1
+            minuteOfDay in session1End until session2Start -> IdxMarketSession.LUNCH_BREAK
+            minuteOfDay in session2Start until (16 * 60) -> IdxMarketSession.SESSION_2
             else -> IdxMarketSession.CLOSED
         }
     }

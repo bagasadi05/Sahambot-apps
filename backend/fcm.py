@@ -185,22 +185,34 @@ def _parse_service_account_json(raw: str) -> Optional[dict[str, Any]]:
 
 
 def _is_unregistered_response(status_code: int, body_text: str) -> bool:
-    """Detect FCM HTTP v1 unregistered / invalid registration token errors."""
-    if status_code == 404:
-        return True
+    """Detect FCM HTTP v1 unregistered / invalid registration token errors.
+
+    On HTTP 404, only returns True when the body explicitly indicates UNREGISTERED,
+    preventing generic 404s (e.g. wrong project_id or disabled FCM API) from
+    purging all registered device tokens.
+    """
+    try:
+        parsed = json.loads(body_text or "")
+        if isinstance(parsed, dict):
+            err = parsed.get("error", {})
+            if isinstance(err, dict):
+                for detail in err.get("details", []) or []:
+                    if (
+                        isinstance(detail, dict)
+                        and str(detail.get("errorCode", "")).upper() == "UNREGISTERED"
+                    ):
+                        return True
+                if (
+                    status_code == 404
+                    and str(err.get("status", "")).upper() == "NOT_FOUND"
+                    and "requested entity was not found" in str(err.get("message", "")).lower()
+                ):
+                    return True
+    except Exception:
+        pass
     upper = (body_text or "").upper()
     if "UNREGISTERED" in upper:
         return True
-    try:
-        parsed = json.loads(body_text)
-        err = parsed.get("error", {}) if isinstance(parsed, dict) else {}
-        if str(err.get("status", "")).upper() == "NOT_FOUND":
-            return True
-        for detail in err.get("details", []) or []:
-            if isinstance(detail, dict) and str(detail.get("errorCode", "")).upper() == "UNREGISTERED":
-                return True
-    except Exception:
-        pass
     return False
 
 
@@ -236,7 +248,10 @@ class FcmPushClient:
             info = _parse_service_account_json(raw_json)
             if info and info.get("project_id"):
                 return info
-            return None
+            logger.warning(
+                "FIREBASE_SERVICE_ACCOUNT_JSON tidak valid atau tanpa project_id; "
+                "mencoba fallback ke FIREBASE_SERVICE_ACCOUNT_PATH"
+            )
 
         sa_path = (
             self._explicit_path

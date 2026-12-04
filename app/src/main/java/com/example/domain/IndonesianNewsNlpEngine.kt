@@ -198,7 +198,7 @@ object IndonesianNewsNlpEngine {
     }
 
     fun analyzeArticle(article: RawNewsArticle, nowMillis: Long = System.currentTimeMillis()): AnalyzedNewsArticle {
-        val combined = "${article.title} ${article.summary}".lowercase(Locale("in", "ID"))
+        val combined = "${article.title} ${article.summary}".lowercase(Locale.forLanguageTag("id-ID"))
         val ageDays = ((nowMillis - article.publishedAtMillis).coerceAtLeast(0L)) / 86_400_000.0
         val decay = computeTimeDecayWeight(ageDays)
 
@@ -207,63 +207,84 @@ object IndonesianNewsNlpEngine {
         val matched = mutableListOf<String>()
         var workingText = combined
 
-        // 1. Compound phrases first (with preceding 3-token negation check)
+        // 1. Compound phrases first (with preceding 3-token negation check; consume matched negation + insert clause boundary)
         for ((phrase, weight) in compoundPositivePhrases) {
             val idx = workingText.indexOf(phrase)
             if (idx >= 0) {
-                val negated = hasNegationBefore(workingText, idx)
-                if (negated) {
+                val negRange = findNegationRangeBefore(workingText, idx)
+                if (negRange != null) {
                     negSum += weight * 0.85
                     matched.add("¬$phrase")
                 } else {
                     posSum += weight
                     matched.add(phrase)
                 }
-                workingText = workingText.replace(phrase, " ")
+                workingText = consumePhraseAndNegation(workingText, idx, phrase.length, negRange)
             }
         }
         for ((phrase, weight) in compoundNegativePhrases) {
             val idx = workingText.indexOf(phrase)
             if (idx >= 0) {
-                val negated = hasNegationBefore(workingText, idx)
-                if (negated) {
+                val negRange = findNegationRangeBefore(workingText, idx)
+                if (negRange != null) {
                     posSum += kotlin.math.abs(weight) * 0.70
                     matched.add("¬$phrase")
                 } else {
                     negSum += kotlin.math.abs(weight)
                     matched.add(phrase)
                 }
-                workingText = workingText.replace(phrase, " ")
+                workingText = consumePhraseAndNegation(workingText, idx, phrase.length, negRange)
             }
         }
 
-        // 2. Token-level lexicon with 3-token negation window
-        val tokens = workingText.split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
-        for (i in tokens.indices) {
-            val token = tokens[i]
-            val windowStart = (i - 3).coerceAtLeast(0)
-            val negated = (windowStart until i).any { negationWords.contains(tokens[it]) }
-
-            val posW = singlePositiveWords[token]
-            if (posW != null) {
-                if (negated) {
-                    negSum += posW * 0.85
-                    matched.add("¬$token")
-                } else {
-                    posSum += posW
-                    matched.add(token)
+        // 2. Token-level lexicon with 3-token negation window scoped within each clause
+        val clauses = workingText.split(Regex("[.,;:|!?]+"))
+        for (clause in clauses) {
+            val tokens = clause.split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
+            for (i in tokens.indices) {
+                val token = tokens[i]
+                // Avoid double-counting "batal" when it acts as a negation modifier for a following sentiment word
+                if (token == "batal") {
+                    val lookaheadEnd = minOf(tokens.lastIndex, i + 3)
+                    val negatesFollowingSentiment = (i + 1..lookaheadEnd).any { j ->
+                        val nextTok = tokens[j]
+                        if (nextTok in clauseBreakWords) return@any false
+                        singlePositiveWords.containsKey(nextTok) || singleNegativeWords.containsKey(nextTok)
+                    }
+                    if (negatesFollowingSentiment) continue
                 }
-                continue
-            }
 
-            val negW = singleNegativeWords[token]
-            if (negW != null) {
-                if (negated) {
-                    posSum += kotlin.math.abs(negW) * 0.65
-                    matched.add("¬$token")
-                } else {
-                    negSum += kotlin.math.abs(negW)
-                    matched.add(token)
+                val windowStart = (i - 3).coerceAtLeast(0)
+                var negated = false
+                for (j in (i - 1) downTo windowStart) {
+                    if (tokens[j] in clauseBreakWords) break
+                    if (negationWords.contains(tokens[j])) {
+                        negated = true
+                        break
+                    }
+                }
+
+                val posW = singlePositiveWords[token]
+                if (posW != null) {
+                    if (negated) {
+                        negSum += posW * 0.85
+                        matched.add("¬$token")
+                    } else {
+                        posSum += posW
+                        matched.add(token)
+                    }
+                    continue
+                }
+
+                val negW = singleNegativeWords[token]
+                if (negW != null) {
+                    if (negated) {
+                        posSum += kotlin.math.abs(negW) * 0.65
+                        matched.add("¬$token")
+                    } else {
+                        negSum += kotlin.math.abs(negW)
+                        matched.add(token)
+                    }
                 }
             }
         }
@@ -370,10 +391,46 @@ object IndonesianNewsNlpEngine {
         )
     }
 
-    private fun hasNegationBefore(text: String, phraseStartIndex: Int): Boolean {
-        if (phraseStartIndex <= 0) return false
-        val prefix = text.substring(0, phraseStartIndex).trim()
-        val prevTokens = prefix.split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }.takeLast(3)
-        return prevTokens.any { negationWords.contains(it) }
+    private val clauseBreakWords: Set<String> = setOf(
+        "namun", "tetapi", "tapi", "meski", "meskipun", "walau", "walaupun",
+        "sedangkan", "sementara", "but", "however", "although", "though"
+    )
+
+    private val wordRegex = Regex("[a-z0-9]+")
+
+    private fun findNegationRangeBefore(text: String, phraseStartIndex: Int): IntRange? {
+        if (phraseStartIndex <= 0) return null
+        val prefix = text.substring(0, phraseStartIndex)
+        val lastBreak = prefix.lastIndexOfAny(charArrayOf('.', ',', ';', ':', '|', '!', '?'))
+        val clauseStart = if (lastBreak >= 0) lastBreak + 1 else 0
+        val clausePrefix = prefix.substring(clauseStart)
+        val matches = wordRegex.findAll(clausePrefix).toList()
+        if (matches.isEmpty()) return null
+        val recent = matches.takeLast(3)
+        for (i in recent.indices.reversed()) {
+            val m = recent[i]
+            if (m.value in clauseBreakWords) return null
+            if (negationWords.contains(m.value)) {
+                return (clauseStart + m.range.first)..(clauseStart + m.range.last)
+            }
+        }
+        return null
+    }
+
+    private fun consumePhraseAndNegation(
+        text: String,
+        phraseStart: Int,
+        phraseLength: Int,
+        negRange: IntRange?
+    ): String {
+        val sb = StringBuilder(text)
+        val phraseEnd = (phraseStart + phraseLength).coerceAtMost(sb.length)
+        // Replace phrase with clause separator so negation never bridges across a removed phrase
+        sb.replace(phraseStart, phraseEnd, " | ")
+        if (negRange != null && negRange.first >= 0 && negRange.last < phraseStart) {
+            val spaces = " ".repeat(negRange.last - negRange.first + 1)
+            sb.replace(negRange.first, negRange.last + 1, spaces)
+        }
+        return sb.toString()
     }
 }

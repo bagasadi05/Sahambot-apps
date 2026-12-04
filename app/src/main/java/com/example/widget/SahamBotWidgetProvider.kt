@@ -12,6 +12,7 @@ import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
 import com.example.SahamBotApplication
+import com.example.data.local.WidgetDisplayMode
 import com.example.data.remote.DynamicServerClient
 import com.example.data.remote.RegimeResponse
 import com.example.domain.BeiPricing
@@ -22,9 +23,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class SahamBotWidgetProvider : AppWidgetProvider() {
@@ -48,16 +51,38 @@ class SahamBotWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         if (intent.action == ACTION_REFRESH_WIDGET) {
             if (shouldThrottleRefresh(context)) return
-            PriceAlertWorkScheduler.triggerImmediateCheck(context)
-            requestUpdate(context)
+            val pendingResult = goAsync()
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                try {
+                    PriceAlertWorkScheduler.triggerImmediateCheck(context)
+                    val manager = AppWidgetManager.getInstance(context)
+                    val component = ComponentName(context, SahamBotWidgetProvider::class.java)
+                    val ids = manager.getAppWidgetIds(component)
+                    if (ids.isNotEmpty()) {
+                        updateAllWidgetsInternal(context, manager, ids)
+                    }
+                } finally {
+                    pendingResult.finish()
+                }
+            }
         }
     }
+
+    private data class WidgetRowItem(
+        val label: String,
+        val primaryText: String,
+        val secondaryText: String,
+        val secondaryColor: Int,
+        val openTicker: String? = null,
+        val targetTab: String? = null
+    )
 
     companion object {
         const val ACTION_REFRESH_WIDGET = "com.aistudio.sahambot.ACTION_REFRESH_WIDGET"
         private const val PREFS_WIDGET_THROTTLE = "sahambot_widget_throttle"
         private const val KEY_LAST_REFRESH_MS = "last_refresh_ms"
         private const val REFRESH_COOLDOWN_MS = 60_000L
+        private const val MASKED_AMOUNT = "Rp •••••"
         private val throttleLock = Any()
 
         private fun shouldThrottleRefresh(
@@ -82,10 +107,32 @@ class SahamBotWidgetProvider : AppWidgetProvider() {
             val ids = manager.getAppWidgetIds(component)
             if (ids.isEmpty()) return
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                runCatching {
+                try {
                     updateAllWidgetsInternal(context, manager, ids)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort widget refresh
                 }
             }
+        }
+
+        private fun <T> prioritizePinned(
+            items: List<T>,
+            pinnedTickers: List<String>,
+            tickerOf: (T) -> String
+        ): List<T> {
+            if (pinnedTickers.isEmpty()) return items
+            val pinnedIndex = pinnedTickers.withIndex().associate { (i, t) -> t to i }
+            return items.sortedBy {
+                pinnedIndex[tickerOf(it).uppercase().trim().removeSuffix(".JK")] ?: Int.MAX_VALUE
+            }
+        }
+
+        private fun colorForDelta(delta: Double?): Int = when {
+            (delta ?: 0.0) > 0.0 -> Color.parseColor("#FF10B981")
+            (delta ?: 0.0) < 0.0 -> Color.parseColor("#FFF43F5E")
+            else -> Color.parseColor("#FF94A3B8")
         }
 
         private suspend fun updateAllWidgetsInternal(
@@ -95,12 +142,120 @@ class SahamBotWidgetProvider : AppWidgetProvider() {
         ) {
             val app = context.applicationContext as? SahamBotApplication ?: return
             val db = app.database
-            val watchlist = runCatching { db.watchlistDao().getAllOnce().take(3) }.getOrDefault(emptyList())
-            val cachedRegime = runCatching { db.cacheDao().getRegime() }.getOrNull()
+            val settings = try {
+                app.settingsDataStore.settingsFlow.first()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            val displayMode = settings?.widgetDisplayMode ?: WidgetDisplayMode.COMBINED
+            val hideAmounts = settings?.widgetHideAmounts == true
+            val pinnedTickers = settings?.widgetPinnedTickers
+                .orEmpty()
+                .split(",", " ", ";")
+                .map { it.trim().uppercase().removeSuffix(".JK") }
+                .filter { it.isNotBlank() }
+                .distinct()
+
+            val allWatchlist = try {
+                db.watchlistDao().getAllOnce()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            val matchedPositions = try {
+                db.portfolioDao().getAllOnce().filter { it.status == "MATCHED" && it.lots > 0 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            val cachedRegime = try {
+                db.cacheDao().getRegime()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
             val regime = cachedRegime?.let {
                 runCatching {
                     DynamicServerClient.moshi.adapter(RegimeResponse::class.java).fromJson(it.jsonPayload)
                 }.getOrNull()
+            }
+
+            var totalCostIdr = 0.0
+            var totalPnlIdr = 0.0
+            matchedPositions.forEach { pos ->
+                val cur = pos.lastPrice?.takeIf { it.isFinite() && it > 0.0 } ?: pos.entryPrice
+                val (pnlIdr, _) = BeiPricing.calculateMatchedNetPnl(pos.lots, pos.entryPrice, cur)
+                val costIdr = pos.lots * BeiPricing.SHARES_PER_LOT * pos.entryPrice * (1.0 + BeiPricing.BUY_FEE_RATE)
+                totalCostIdr += costIdr
+                totalPnlIdr += pnlIdr
+            }
+            val totalPnlPct = if (totalCostIdr > 0.0) (totalPnlIdr / totalCostIdr) * 100.0 else 0.0
+
+            val prioritizedWatchlist = prioritizePinned(allWatchlist, pinnedTickers) { it.ticker }
+            val prioritizedPositions = prioritizePinned(matchedPositions, pinnedTickers) { it.ticker }
+
+            val rows: List<WidgetRowItem> = when (displayMode) {
+                WidgetDisplayMode.WATCHLIST -> prioritizedWatchlist.take(3).map { item ->
+                    WidgetRowItem(
+                        label = item.ticker,
+                        primaryText = if (hideAmounts) MASKED_AMOUNT else BeiPricing.formatPriceIdr(item.lastPrice),
+                        secondaryText = BeiPricing.formatPercent(item.changePercent),
+                        secondaryColor = colorForDelta(item.changePercent),
+                        openTicker = item.ticker
+                    )
+                }
+                WidgetDisplayMode.PORTFOLIO -> prioritizedPositions.take(3).map { pos ->
+                    val cur = pos.lastPrice?.takeIf { it.isFinite() && it > 0.0 } ?: pos.entryPrice
+                    val (pnlIdr, pnlPct) = BeiPricing.calculateMatchedNetPnl(pos.lots, pos.entryPrice, cur)
+                    WidgetRowItem(
+                        label = "${pos.ticker} (${pos.lots}L)",
+                        primaryText = if (hideAmounts) MASKED_AMOUNT else BeiPricing.formatIdr(pnlIdr),
+                        secondaryText = BeiPricing.formatPercent(pnlPct),
+                        secondaryColor = colorForDelta(pnlPct),
+                        openTicker = pos.ticker
+                    )
+                }
+                WidgetDisplayMode.COMBINED -> buildList {
+                    if (matchedPositions.isNotEmpty()) {
+                        add(
+                            WidgetRowItem(
+                                label = "Portofolio (${matchedPositions.size})",
+                                primaryText = if (hideAmounts) MASKED_AMOUNT else BeiPricing.formatIdr(totalPnlIdr),
+                                secondaryText = BeiPricing.formatPercent(totalPnlPct),
+                                secondaryColor = colorForDelta(totalPnlPct),
+                                targetTab = PriceAlertNotifier.TARGET_TAB_PORTFOLIO
+                            )
+                        )
+                    }
+                    val remaining = (3 - size).coerceAtLeast(0)
+                    prioritizedWatchlist.take(remaining).forEach { item ->
+                        add(
+                            WidgetRowItem(
+                                label = item.ticker,
+                                primaryText = if (hideAmounts) MASKED_AMOUNT else BeiPricing.formatPriceIdr(item.lastPrice),
+                                secondaryText = BeiPricing.formatPercent(item.changePercent),
+                                secondaryColor = colorForDelta(item.changePercent),
+                                openTicker = item.ticker
+                            )
+                        )
+                    }
+                }
+            }
+
+            val titleText = when (displayMode) {
+                WidgetDisplayMode.WATCHLIST -> "SahamBot • Pantauan"
+                WidgetDisplayMode.PORTFOLIO -> "SahamBot • Portofolio"
+                WidgetDisplayMode.COMBINED -> "SahamBot IDX"
+            }
+            val emptyText = when (displayMode) {
+                WidgetDisplayMode.WATCHLIST -> "Simpan saham ke Watchlist untuk dipantau dari layar utama."
+                WidgetDisplayMode.PORTFOLIO -> "Tambahkan posisi portofolio untuk memantau P&L di layar utama."
+                WidgetDisplayMode.COMBINED -> "Simpan saham ke Watchlist atau Portofolio untuk dipantau dari layar utama."
             }
 
             val session = IdxMarketHours.currentSession()
@@ -146,41 +301,43 @@ class SahamBotWidgetProvider : AppWidgetProvider() {
 
             appWidgetIds.forEach { widgetId ->
                 val views = RemoteViews(context.packageName, R.layout.widget_sahambot_watchlist)
+                views.setTextViewText(R.id.widget_title, titleText)
                 views.setTextViewText(R.id.widget_ihsg_status, ihsgLabel)
                 views.setTextViewText(R.id.widget_footer_time, footerText)
+                views.setTextViewText(R.id.widget_empty_text, emptyText)
                 views.setOnClickPendingIntent(R.id.widget_root, openAppPending)
                 views.setOnClickPendingIntent(R.id.widget_refresh_button, refreshPending)
 
-                if (watchlist.isEmpty()) {
+                if (rows.isEmpty()) {
                     views.setViewVisibility(R.id.widget_empty_text, View.VISIBLE)
                     rowIds.forEach { (rowId, _, _) -> views.setViewVisibility(rowId, View.GONE) }
                 } else {
                     views.setViewVisibility(R.id.widget_empty_text, View.GONE)
                     rowIds.forEachIndexed { idx, (rowId, tickerId, priceAndChg) ->
-                        val item = watchlist.getOrNull(idx)
+                        val item = rows.getOrNull(idx)
                         if (item != null) {
                             views.setViewVisibility(rowId, View.VISIBLE)
-                            views.setTextViewText(tickerId, item.ticker)
-                            views.setTextViewText(priceAndChg.first, BeiPricing.formatPriceIdr(item.lastPrice))
-                            views.setTextViewText(priceAndChg.second, BeiPricing.formatPercent(item.changePercent))
-                            val chgColor = when {
-                                (item.changePercent ?: 0.0) > 0.0 -> Color.parseColor("#FF10B981")
-                                (item.changePercent ?: 0.0) < 0.0 -> Color.parseColor("#FFF43F5E")
-                                else -> Color.parseColor("#FF94A3B8")
-                            }
-                            views.setTextColor(priceAndChg.second, chgColor)
+                            views.setTextViewText(tickerId, item.label)
+                            views.setTextViewText(priceAndChg.first, item.primaryText)
+                            views.setTextViewText(priceAndChg.second, item.secondaryText)
+                            views.setTextColor(priceAndChg.second, item.secondaryColor)
 
-                            val tickerIntent = Intent(context, MainActivity::class.java).apply {
+                            val rowIntent = Intent(context, MainActivity::class.java).apply {
                                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                                putExtra(PriceAlertNotifier.EXTRA_ALERT_TICKER, item.ticker)
+                                if (!item.openTicker.isNullOrBlank()) {
+                                    putExtra(PriceAlertNotifier.EXTRA_ALERT_TICKER, item.openTicker)
+                                }
+                                if (!item.targetTab.isNullOrBlank()) {
+                                    putExtra(PriceAlertNotifier.EXTRA_TARGET_TAB, item.targetTab)
+                                }
                             }
-                            val tickerPending = PendingIntent.getActivity(
+                            val rowPending = PendingIntent.getActivity(
                                 context,
                                 9200 + idx,
-                                tickerIntent,
+                                rowIntent,
                                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                             )
-                            views.setOnClickPendingIntent(rowId, tickerPending)
+                            views.setOnClickPendingIntent(rowId, rowPending)
                         } else {
                             views.setViewVisibility(rowId, View.GONE)
                         }

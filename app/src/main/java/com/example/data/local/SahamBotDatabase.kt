@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SignalHistoryEntity::class,
         AlertStatusLogEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class SahamBotDatabase : RoomDatabase() {
@@ -225,6 +225,28 @@ abstract class SahamBotDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_portfolio_positions_ticker` ON `portfolio_positions` (`ticker`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_portfolio_positions_status` ON `portfolio_positions` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_backtest_runs_strategyProfile` ON `backtest_runs` (`strategyProfile`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_backtest_runs_ticker_strategyProfile` ON `backtest_runs` (`ticker`, `strategyProfile`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_backtest_trades_runId` ON `backtest_trades` (`runId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_backtest_trades_strategyProfile` ON `backtest_trades` (`strategyProfile`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_backtest_trades_ticker_strategyProfile` ON `backtest_trades` (`ticker`, `strategyProfile`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_price_alerts_ticker` ON `price_alerts` (`ticker`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_price_alerts_isActive` ON `price_alerts` (`isActive`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_realized_trades_ticker` ON `realized_trades` (`ticker`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_realized_trades_closedAt` ON `realized_trades` (`closedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_dividends_ticker` ON `dividends` (`ticker`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_dividends_payDateWib` ON `dividends` (`payDateWib`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_signal_history_evaluatedAfter20d_signalDateWib` ON `signal_history` (`evaluatedAfter20d`, `signalDateWib`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_signal_history_ticker` ON `signal_history` (`ticker`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_alert_status_log_ticker` ON `alert_status_log` (`ticker`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_alert_status_log_updatedAt` ON `alert_status_log` (`updatedAt`)")
+            }
+        }
+
         fun getInstance(context: Context): SahamBotDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -237,7 +259,8 @@ abstract class SahamBotDatabase : RoomDatabase() {
                         MIGRATION_2_3,
                         MIGRATION_3_4,
                         MIGRATION_4_5,
-                        MIGRATION_5_6
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
                     )
                     .build()
                     .also { INSTANCE = it }

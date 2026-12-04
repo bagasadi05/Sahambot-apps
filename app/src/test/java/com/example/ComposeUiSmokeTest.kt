@@ -282,8 +282,15 @@ class ComposeUiSmokeTest {
         }
 
         composeRule.onNodeWithTag("four_panel_pro_chart").assertIsDisplayed()
-        composeRule.onNodeWithText("4-Panel Pro Chart").assertIsDisplayed()
+        composeRule.onNodeWithText("Grafik Harga").assertIsDisplayed()
         composeRule.onNodeWithTag("pro_chart_readout_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("pro_chart_panel_price").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("pro_chart_panel_volume").assertDoesNotExist()
+
+        // Expand progressive-disclosure 4-Panel Pro Chart
+        composeRule.onNodeWithTag("pro_chart_toggle_advanced").performScrollTo().performClick()
+        composeRule.onNodeWithText("Pro Chart (4-Panel)").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("pro_chart_readout_strip").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("pro_chart_panel_price").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("pro_chart_panel_volume").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("pro_chart_panel_rsi").performScrollTo().assertIsDisplayed()

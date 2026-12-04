@@ -46,9 +46,9 @@ object CryptoHelper {
         val key = getOrCreateKey()
         if (key == null) {
             runCatching { Log.e(TAG, "Encryption aborted: AndroidKeyStore key unavailable (fail-closed).") }
-            return ""
+            throw IllegalStateException("AndroidKeyStore tidak tersedia untuk enkripsi kredensial.")
         }
-        return runCatching {
+        return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key)
             val iv = cipher.iv
@@ -57,9 +57,19 @@ object CryptoHelper {
             System.arraycopy(iv, 0, combined, 0, iv.size)
             System.arraycopy(cipherBytes, 0, combined, iv.size, cipherBytes.size)
             PREFIX_ENC + Base64.encodeToString(combined, Base64.NO_WRAP)
-        }.onFailure { err ->
+        } catch (err: Throwable) {
             runCatching { Log.e(TAG, "Encryption failed; refusing to store plaintext (fail-closed).", err) }
-        }.getOrDefault("")
+            throw IllegalStateException("Enkripsi kredensial gagal (AndroidKeyStore).", err)
+        }
+    }
+
+    /**
+     * Returns empty string for empty input, encrypted payload on success, or null if Keystore fails
+     * so callers never overwrite previously saved credentials with a blank string.
+     */
+    fun encryptOrNull(plainText: String): String? {
+        if (plainText.isEmpty()) return ""
+        return runCatching { encrypt(plainText) }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 
     fun decrypt(storedValue: String): String {

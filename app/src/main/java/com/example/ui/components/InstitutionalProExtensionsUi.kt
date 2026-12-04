@@ -279,7 +279,8 @@ fun IntermarketMacroCard(
 @Composable
 fun PortfolioStressTestCard(
     report: PortfolioStressTestReport?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hideBalance: Boolean = false
 ) {
     val score = report?.resilienceScore ?: 0
     val hasScenarios = report != null && report.scenarios.isNotEmpty()
@@ -374,7 +375,11 @@ fun PortfolioStressTestCard(
                 // 5 visual scenario impact bars
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     report.scenarios.forEach { scenario ->
-                        StressScenarioRow(scenario = scenario)
+                        StressScenarioRow(
+                            scenario = scenario,
+                            totalPortfolioValueIdr = report.portfolioValueIdr,
+                            hideBalance = hideBalance
+                        )
                     }
                 }
 
@@ -426,7 +431,11 @@ fun PortfolioStressTestCard(
 }
 
 @Composable
-private fun StressScenarioRow(scenario: StressScenarioResult) {
+private fun StressScenarioRow(
+    scenario: StressScenarioResult,
+    totalPortfolioValueIdr: Double = 0.0,
+    hideBalance: Boolean = false
+) {
     val (sevFg, sevBg) = when (scenario.severity.uppercase(Locale.US)) {
         "KRITIS" -> CoralBearish to CoralSurface
         "TINGGI" -> CoralBearish to CoralSurface
@@ -435,6 +444,18 @@ private fun StressScenarioRow(scenario: StressScenarioResult) {
     }
     val pnlPositive = scenario.estimatedPnlIdr >= 0.0
     val barFraction = (scenario.estimatedDrawdownPct / 20.0).toFloat().coerceIn(0.03f, 1f)
+    val rawPnlPct = if (totalPortfolioValueIdr > 0.0) {
+        (scenario.estimatedPnlIdr / totalPortfolioValueIdr) * 100.0
+    } else {
+        -scenario.estimatedDrawdownPct
+    }
+    val normalizedPct = if (abs(rawPnlPct) < 0.05) 0.0 else rawPnlPct
+    val pctText = when {
+        normalizedPct > 0.0 -> String.format(Locale.US, "+%.1f%%", normalizedPct)
+        normalizedPct < 0.0 -> String.format(Locale.US, "%.1f%%", normalizedPct)
+        else -> "0.0%"
+    }
+    val idrText = if (hideBalance) "Rp ••••••" else BeiPricing.formatIdr(scenario.estimatedPnlIdr)
 
     Surface(
         color = SubtleSurface,
@@ -496,7 +517,7 @@ private fun StressScenarioRow(scenario: StressScenarioResult) {
                     color = TextMuted
                 )
                 Text(
-                    text = "${BeiPricing.formatIdr(scenario.estimatedPnlIdr)} (${String.format(Locale.US, "-%.1f%%", scenario.estimatedDrawdownPct)})",
+                    text = "$idrText ($pctText)",
                     style = MonoLabelSmallStyle,
                     fontWeight = FontWeight.Bold,
                     color = if (pnlPositive) EmeraldBullish else sevFg

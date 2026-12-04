@@ -202,7 +202,9 @@ data class PortfolioRiskAnalytics(
     val correlationMatrix: List<List<Double>>,
     val targetInvVolWeights: List<InverseVolAllocation>,
     val equityCurvePortfolio: List<Double>,
-    val equityCurveIhsg: List<Double>
+    val equityCurveIhsg: List<Double>,
+    val missingReturnTickers: List<String> = emptyList(),
+    val coverageNote: String? = null
 )
 
 data class ExecutionJournalAnalytics(
@@ -456,15 +458,14 @@ object SevenLayerProEngine {
         } else 0.0
 
         val hardVetoes = mutableListOf<String>()
+        val isFcaOrPpk = BeiPricing.isFcaBoard(detail.board) || detail.board?.contains("PPK", ignoreCase = true) == true
         if (price in 0.01..49.99) {
             hardVetoes.add("VETO Harga < Rp50 (Saham Gocap / Risiko Likuiditas)")
         }
-        if (avgTurnoverIdr > 0.0 && avgTurnoverIdr < 2_000_000_000.0) {
+        if (!avgTurnoverIdr.isFinite() || avgTurnoverIdr <= 0.0 || avgTurnoverIdr < 2_000_000_000.0) {
             hardVetoes.add("VETO Likuiditas < Rp2 Miliar/hari (${fmtTurnoverIdr(avgTurnoverIdr)})")
         }
-        if (detail.board?.contains("Pemantauan", ignoreCase = true) == true ||
-            detail.board?.contains("PPK", ignoreCase = true) == true
-        ) {
+        if (isFcaOrPpk) {
             hardVetoes.add("VETO Papan Pemantauan Khusus (PPK / FCA)")
         }
         if ((detail.fundamental?.roePct ?: 1.0) < 0.0) {
@@ -512,7 +513,7 @@ object SevenLayerProEngine {
         val trendOk = (pillars?.trendMtf ?: 50) >= 55 && vcpAndPivot.trapWarning != TrapWarningType.FALLING_KNIFE
         val notFomo = vcpAndPivot.trapWarning != TrapWarningType.OVEREXTENDED_FOMO &&
             (detail.candles.lastOrNull()?.rsi14 ?: 55.0) < 70.0
-        val liquidityOk = avgTurnoverIdr == 0.0 || avgTurnoverIdr >= 2_000_000_000.0
+        val liquidityOk = avgTurnoverIdr.isFinite() && avgTurnoverIdr >= 2_000_000_000.0
         val rrOk = (detail.levels?.netRiskRewardRatio ?: 0.0) >= 1.5
         val noVeto = hardVetoes.isEmpty() && vcpAndPivot.trapWarning == TrapWarningType.NONE
 
@@ -562,7 +563,7 @@ object SevenLayerProEngine {
             SixPartCheckSection(
                 partNumber = 1,
                 title = "Likuiditas & Papan BEI",
-                status = if (price < 50.0 || (avgTurnoverIdr > 0 && avgTurnoverIdr < 2_000_000_000.0)) "VETO" else "LOLOS",
+                status = if (price < 50.0 || !liquidityOk || isFcaOrPpk) "VETO" else "LOLOS",
                 summary = "Harga ${BeiPricing.formatPriceIdr(price)} • Rata-rata nilai ${fmtTurnoverIdr(avgTurnoverIdr)}/hari • Papan ${detail.board ?: "Utama"}"
             ),
             SixPartCheckSection(
@@ -623,6 +624,7 @@ object SevenLayerProEngine {
             }
         )
 
+        val momentumVcpScore = ((pillars?.momentum ?: techPin) + if (vcpAndPivot.isVcpSqueeze) 8 else 0).coerceIn(0, 100)
         val sixPillars = listOf(
             SixPillarMatrixItem(
                 pillarName = "1. Tren MTF (1W+1D)",
@@ -632,8 +634,8 @@ object SevenLayerProEngine {
             ),
             SixPillarMatrixItem(
                 pillarName = "2. Momentum & VCP",
-                score = ((pillars?.momentum ?: techPin) + if (vcpAndPivot.isVcpSqueeze) 8 else 0).coerceIn(0, 100),
-                status = pillarStatus(pillars?.momentum ?: techPin),
+                score = momentumVcpScore,
+                status = pillarStatus(momentumVcpScore),
                 note = if (vcpAndPivot.isVcpSqueeze) "VCP Squeeze + RSI/MACD" else "RSI, StochRSI & MACD"
             ),
             SixPillarMatrixItem(

@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.SahamBotApplication
 import com.example.data.local.AlertStatusLogEntity
+import com.example.data.local.UserSettings
 import com.example.data.remote.RegimeResponse
 import com.example.data.remote.YahooFinanceClient
 import com.example.data.remote.YahooFinanceMapper
@@ -42,12 +43,20 @@ class ScheduledMarketAutomationWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
 
+    private inline fun <T> runSuspendCatching(block: () -> T): kotlin.Result<T> =
+        try {
+            kotlin.Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            kotlin.Result.failure(t)
+        }
+
     override suspend fun doWork(): Result {
         val reportType = inputData.getString(KEY_REPORT_TYPE) ?: TYPE_MORNING_0830
         val app = applicationContext as? SahamBotApplication ?: return Result.success()
-        val settings = runCatching { app.settingsDataStore.settingsFlow.first() }.getOrNull()
+        val settings = runSuspendCatching { app.settingsDataStore.settingsFlow.first() }.getOrNull()
 
-        var workResult: Result = Result.success()
         var willRetry = false
         try {
             when (reportType) {
@@ -76,54 +85,56 @@ class ScheduledMarketAutomationWorker(
                     }
                 }
             }
-            workResult = Result.success()
         } catch (e: CancellationException) {
+            // Never reschedule when cancelled (e.g., user disabled the feature in Settings).
             throw e
         } catch (_: Exception) {
             if (runAttemptCount < 2) {
                 willRetry = true
-                workResult = Result.retry()
-            } else {
-                workResult = Result.failure()
             }
-        } finally {
-            if (!willRetry) {
-                runCatching {
-                    when (reportType) {
-                        TYPE_MORNING_0830 -> {
-                            if (settings?.autoMorningReportEnabled != false) {
-                                MarketAutomationScheduler.scheduleMorningReport(
-                                    context = applicationContext,
-                                    policy = ExistingWorkPolicy.REPLACE
-                                )
-                            }
-                        }
-                        TYPE_CLOSING_1615 -> {
-                            if (settings?.autoClosingReportEnabled != false) {
-                                MarketAutomationScheduler.scheduleClosingReport(
-                                    context = applicationContext,
-                                    policy = ExistingWorkPolicy.REPLACE
-                                )
-                            }
-                        }
-                        TYPE_DIVIDEND_CHECK -> {
-                            if (settings?.dividendExDateReminderEnabled != false) {
-                                MarketAutomationScheduler.scheduleDividendReminder(
-                                    context = applicationContext,
-                                    policy = ExistingWorkPolicy.REPLACE
-                                )
-                            }
-                        }
+        }
+
+        if (willRetry) {
+            return Result.retry()
+        }
+
+        // Re-read fresh settings so a toggle disabled mid-run is never resurrected.
+        // Use APPEND_OR_REPLACE so enqueueing the next delayed run never cancels the currently running worker.
+        val freshSettings = runSuspendCatching { app.settingsDataStore.settingsFlow.first() }.getOrNull()
+        runSuspendCatching {
+            when (reportType) {
+                TYPE_MORNING_0830 -> {
+                    if (freshSettings?.autoMorningReportEnabled == true) {
+                        MarketAutomationScheduler.scheduleMorningReport(
+                            context = applicationContext,
+                            policy = ExistingWorkPolicy.APPEND_OR_REPLACE
+                        )
+                    }
+                }
+                TYPE_CLOSING_1615 -> {
+                    if (freshSettings?.autoClosingReportEnabled == true) {
+                        MarketAutomationScheduler.scheduleClosingReport(
+                            context = applicationContext,
+                            policy = ExistingWorkPolicy.APPEND_OR_REPLACE
+                        )
+                    }
+                }
+                TYPE_DIVIDEND_CHECK -> {
+                    if (freshSettings?.dividendExDateReminderEnabled == true) {
+                        MarketAutomationScheduler.scheduleDividendReminder(
+                            context = applicationContext,
+                            policy = ExistingWorkPolicy.APPEND_OR_REPLACE
+                        )
                     }
                 }
             }
         }
-        return workResult
+        return Result.success()
     }
 
     private suspend fun runMorningBriefing(app: SahamBotApplication) {
-        val regime = runCatching { (app.repository.fetchRegime(forceRefresh = true) as? RepoResult.Success)?.data }.getOrNull()
-        val macroNews = runCatching { app.sevenLayerCoordinator.fetchMacroNewsSummary(forceRefresh = true) }.getOrNull()
+        val regime = runSuspendCatching { (app.repository.fetchRegime(forceRefresh = true) as? RepoResult.Success)?.data }.getOrNull()
+        val macroNews = runSuspendCatching { app.sevenLayerCoordinator.fetchMacroNewsSummary(forceRefresh = true) }.getOrNull()
 
         val regimeLabel = regime?.label ?: "Netral"
         val isDefensive = regime?.status?.equals("DEFENSIVE", ignoreCase = true) == true
@@ -147,9 +158,9 @@ class ScheduledMarketAutomationWorker(
     }
 
     private suspend fun runClosingBriefing(app: SahamBotApplication) {
-        val regime = runCatching { (app.repository.fetchRegime(forceRefresh = true) as? RepoResult.Success)?.data }.getOrNull()
+        val regime = runSuspendCatching { (app.repository.fetchRegime(forceRefresh = true) as? RepoResult.Success)?.data }.getOrNull()
 
-        runCatching { app.sevenLayerCoordinator.evaluateAndBuildLiveScorecard() }
+        runSuspendCatching { app.sevenLayerCoordinator.evaluateAndBuildLiveScorecard() }
 
         val sweep = runNineTypeAlertSweep(app, preloadedRegime = regime)
 
@@ -185,13 +196,13 @@ class ScheduledMarketAutomationWorker(
         var notifiedCount = 0
         val db = app.database
 
-        val activeAlerts = runCatching { db.priceAlertDao().getActiveAlerts() }.getOrDefault(emptyList())
-        val positions = runCatching { db.portfolioDao().getAllOnce() }.getOrDefault(emptyList())
+        val activeAlerts = runSuspendCatching { db.priceAlertDao().getActiveAlerts() }.getOrDefault(emptyList())
+        val positions = runSuspendCatching { db.portfolioDao().getAllOnce() }.getOrDefault(emptyList())
         val activePositions = positions.filter { it.status == "MATCHED" && it.lots > 0 }
-        val watchlist = runCatching { db.watchlistDao().getAllOnce() }.getOrDefault(emptyList())
-        val dividends = runCatching { db.dividendDao().getAllOnce() }.getOrDefault(emptyList())
+        val watchlist = runSuspendCatching { db.watchlistDao().getAllOnce() }.getOrDefault(emptyList())
+        val dividends = runSuspendCatching { db.dividendDao().getAllOnce() }.getOrDefault(emptyList())
         val regime = preloadedRegime
-            ?: runCatching { (app.repository.fetchRegime(forceRefresh = false) as? RepoResult.Success)?.data }.getOrNull()
+            ?: runSuspendCatching { (app.repository.fetchRegime(forceRefresh = false) as? RepoResult.Success)?.data }.getOrNull()
 
         // Fetch fresh batch spark prices for active alerts + portfolio positions
         val quoteTickers = (activeAlerts.map { it.ticker } + activePositions.map { it.ticker })
@@ -199,7 +210,7 @@ class ScheduledMarketAutomationWorker(
             .filter { it.isNotBlank() }
             .distinct()
         val sparkQuotes = if (quoteTickers.isNotEmpty()) {
-            runCatching { YahooFinanceClient.fetchBatchSparkQuotes(quoteTickers) }.getOrDefault(emptyMap())
+            runSuspendCatching { YahooFinanceClient.fetchBatchSparkQuotes(quoteTickers) }.getOrDefault(emptyMap())
         } else {
             emptyMap()
         }
@@ -224,7 +235,7 @@ class ScheduledMarketAutomationWorker(
                 notifiedCount++
             }
             if (signal.isActionable) {
-                runCatching {
+                runSuspendCatching {
                     db.priceAlertDao().updateLastKnownState(alert.id, signal.state)
                     db.priceAlertDao().markTriggered(alert.id, nowMs, currentPrice)
                 }
@@ -236,7 +247,7 @@ class ScheduledMarketAutomationWorker(
             val clean = NineTypeAlertEvaluator.normalizeTicker(pos.ticker)
             val livePrice = sparkQuotes[clean]?.lastPrice
             if (livePrice != null && livePrice.isFinite() && livePrice > 0.0) {
-                runCatching { db.portfolioDao().updateTickerPrice(pos.ticker, livePrice) }
+                runSuspendCatching { db.portfolioDao().updateTickerPrice(pos.ticker, livePrice) }
             }
             val current = livePrice ?: pos.lastPrice ?: pos.entryPrice
             val signal = NineTypeAlertEvaluator.evaluateSlTpBreach(
@@ -322,7 +333,7 @@ class ScheduledMarketAutomationWorker(
                 cappedNewsTargets.map { (ticker, name) ->
                     async(Dispatchers.IO) {
                         sem.withPermit {
-                            val summary = runCatching {
+                            val summary = runSuspendCatching {
                                 app.sevenLayerCoordinator.fetchTickerNewsSummary(
                                     ticker = ticker,
                                     companyName = name.takeIf { it.isNotBlank() },
@@ -366,7 +377,7 @@ class ScheduledMarketAutomationWorker(
     }
 
     private suspend fun runDividendReminderCheck(app: SahamBotApplication) {
-        val dividends = runCatching { app.database.dividendDao().getAllOnce() }.getOrDefault(emptyList())
+        val dividends = runSuspendCatching { app.database.dividendDao().getAllOnce() }.getOrDefault(emptyList())
         val todayWib = IdxMarketHours.formatDateWib()
         dividends.forEach { div ->
             val signal = NineTypeAlertEvaluator.evaluateDividendExDate(
@@ -381,7 +392,7 @@ class ScheduledMarketAutomationWorker(
     }
 
     private suspend fun fetchDailyBarsSafe(ticker: String): List<RawBar> {
-        return runCatching {
+        return runSuspendCatching {
             val symbol = YahooFinanceClient.toYahooIdxSymbol(ticker)
             val chart = YahooFinanceClient.fetchChartWithFailover(
                 symbol = symbol,
@@ -398,7 +409,7 @@ class ScheduledMarketAutomationWorker(
         signal: EvaluatedAlertSignal
     ): Boolean {
         val dao = app.database.alertStatusLogDao()
-        val existing = runCatching { dao.getByKey(signal.statusKey) }.getOrNull()
+        val existing = runSuspendCatching { dao.getByKey(signal.statusKey) }.getOrNull()
         val previousState = existing?.lastKnownState
 
         if (NineTypeAlertEvaluator.shouldPersistState(previousState, signal)) {
@@ -416,7 +427,7 @@ class ScheduledMarketAutomationWorker(
         if (NineTypeAlertEvaluator.shouldNotify(previousState, signal)) {
             PriceAlertNotifier.notifyStatusChangeAlert(
                 context = applicationContext,
-                notificationId = (80_000 + (signal.statusKey.hashCode() and 0x7FFF)) % 90_000,
+                notificationId = 80_000 + (signal.statusKey.hashCode() and 0x0FFF),
                 title = signal.title,
                 body = signal.body,
                 ticker = signal.ticker
@@ -449,6 +460,20 @@ object MarketAutomationScheduler {
     private const val WORK_CLOSING = "sahambot_closing_report_1615"
     private const val WORK_DIVIDEND = "sahambot_dividend_reminder_h3_h1"
     private const val WORK_MONITORING_9TYPE = "sahambot_9type_monitoring_sweep"
+
+    fun syncAll(
+        context: Context,
+        settings: UserSettings,
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP
+    ) {
+        syncAll(
+            context = context,
+            morningEnabled = settings.autoMorningReportEnabled,
+            closingEnabled = settings.autoClosingReportEnabled,
+            dividendReminderEnabled = settings.dividendExDateReminderEnabled,
+            policy = policy
+        )
+    }
 
     fun syncAll(
         context: Context,

@@ -7,6 +7,7 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
+import androidx.core.hardware.fingerprint.FingerprintManagerCompat
 
 object DeviceAuthHelper {
 
@@ -37,6 +38,20 @@ object DeviceAuthHelper {
     ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             return false
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            // On API 28, BiometricPrompt does not support setDeviceCredentialAllowed(true) and
+            // android.hardware.biometrics.BiometricManager is unavailable until API 29. Verify
+            // biometric hardware + enrollment first so PIN/pattern-only users fall back cleanly
+            // to KeyguardManager instead of getting locked out.
+            @Suppress("DEPRECATION")
+            val canUseApi28Biometrics = runCatching {
+                val fmc = FingerprintManagerCompat.from(context)
+                fmc.isHardwareDetected && fmc.hasEnrolledFingerprints()
+            }.getOrDefault(false)
+            if (!canUseApi28Biometrics) {
+                return false
+            }
         }
         return try {
             val executor = ContextCompat.getMainExecutor(context)

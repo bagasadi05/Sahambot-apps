@@ -259,9 +259,11 @@ class StockbitHardeningTest {
               "nestedUnknownObject": {"a": 1, "b": [true, false]},
               "bandar": {
                 "brokerAccDist": "Normal Acc",
+                "totalBuyer": null,
+                "totalSeller": null,
                 "futureMetric": 99.5,
                 "brokersBuy": [
-                  {"code": "CC", "lots": 5000.0, "extraBrokerField": "ignored"}
+                  {"code": "CC", "lots": 5000.0, "avgPrice": null, "type": null, "extraBrokerField": "ignored"}
                 ]
               },
               "keystats": {
@@ -281,9 +283,12 @@ class StockbitHardeningTest {
         assertNull(dto.orderbook)
         assertNull(dto.overlayWarning)
         assertEquals("Normal Acc", dto.bandar?.brokerAccDist)
-        assertEquals(0, dto.bandar?.totalBuyer)
+        assertNull(dto.bandar?.totalBuyer)
+        assertNull(dto.bandar?.totalSeller)
         assertEquals(1, dto.bandar?.brokersBuy?.size)
         assertEquals("CC", dto.bandar?.brokersBuy?.first()?.code)
+        assertNull(dto.bandar?.brokersBuy?.first()?.avgPrice)
+        assertNull(dto.bandar?.brokersBuy?.first()?.type)
         assertEquals(emptyList<Any>(), dto.bandar?.brokersSell)
         assertNull("SafeDoubleAdapter should sanitize NaN string to null", dto.keystats?.peRatio)
         assertEquals(2.4, dto.keystats?.pbv ?: 0.0, 0.001)

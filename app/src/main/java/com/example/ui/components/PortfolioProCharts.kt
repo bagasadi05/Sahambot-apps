@@ -95,7 +95,8 @@ import kotlin.math.min
 @Composable
 fun PortfolioProChartsSection(
     riskAnalytics: PortfolioRiskAnalytics,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hideBalance: Boolean = false
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -110,7 +111,8 @@ fun PortfolioProChartsSection(
             matrix = riskAnalytics.correlationMatrix
         )
         InverseVolWeightBars(
-            allocations = riskAnalytics.targetInvVolWeights
+            allocations = riskAnalytics.targetInvVolWeights,
+            hideBalance = hideBalance
         )
     }
 }
@@ -777,7 +779,8 @@ fun CorrelationHeatmapGrid(
 @Composable
 fun InverseVolWeightBars(
     allocations: List<InverseVolAllocation>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hideBalance: Boolean = false
 ) {
     val colors = LocalTerminalColors.current
     val sorted = remember(allocations) { allocations.sortedByDescending { it.targetWeightPct } }
@@ -968,7 +971,7 @@ fun InverseVolWeightBars(
                             color = volColor
                         )
                         Text(
-                            text = BeiPricing.formatIdr(alloc.allocationIdr),
+                            text = if (hideBalance) "Rp ••••••" else BeiPricing.formatIdr(alloc.allocationIdr),
                             style = MonoLabelSmallStyle,
                             color = TextSecondary
                         )
@@ -988,7 +991,7 @@ fun InverseVolWeightBars(
                     color = TextMuted
                 )
                 Text(
-                    text = BeiPricing.formatIdr(totalAllocIdr),
+                    text = if (hideBalance) "Rp ••••••" else BeiPricing.formatIdr(totalAllocIdr),
                     style = MonoLabelSmallStyle,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
