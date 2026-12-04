@@ -1,0 +1,2210 @@
+package com.example.ui.screens
+
+import java.util.Locale
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddAlert
+import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Sell
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.ai.AiPortfolioAudit
+import com.example.ai.AiUiState
+import com.example.data.local.PortfolioPositionEntity
+import com.example.data.local.PriceAlertEntity
+import com.example.data.local.RealizedTradeEntity
+import com.example.data.local.TradingProfile
+import com.example.data.local.WatchlistEntity
+import com.example.data.remote.TrackerReportResponse
+import com.example.domain.BeiPricing
+import com.example.ui.components.AiPortfolioAuditCard
+import com.example.ui.components.AddPortfolioPositionDialog
+import com.example.ui.components.ClosePositionDialog
+import com.example.ui.components.EditPositionDialog
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.OfflineCacheBanner
+import com.example.ui.components.PriceAlertCreateDialog
+import com.example.ui.components.PriceAlertsTabContent
+import com.example.ui.components.RealizedTradeCard
+import com.example.ui.components.ServerSetupPromptCard
+import com.example.ui.components.StockMotionKeys
+import com.example.ui.components.SyariahBadge
+import com.example.ui.components.VerdictChip
+import com.example.ui.components.materialSharedAxisXTransition
+import com.example.ui.components.stockSharedBounds
+import com.example.ui.components.stockSharedElement
+import com.example.ui.theme.AmberSurface
+import com.example.ui.theme.CoralBearish
+import com.example.ui.theme.CyanMuted
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ElevatedNavy
+import com.example.ui.theme.EmeraldBullish
+import com.example.ui.theme.EmeraldSurface
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.LocalTerminalColors
+import com.example.ui.theme.MetricValueStyle
+import com.example.ui.theme.MonoLabelSmallStyle
+import com.example.ui.theme.PriceLargeStyle
+import com.example.ui.theme.SlateSurface
+import com.example.ui.theme.SubtleSurface
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WarmAmber
+import com.example.ui.viewmodel.PortfolioSummary
+import com.example.ui.viewmodel.PriceAlertUiState
+import com.example.ui.viewmodel.TrackerUiState
+import com.example.ui.viewmodel.UiLoadState
+
+private val PORTFOLIO_TICKER_REGEX = Regex("[^A-Z0-9]")
+
+@Composable
+fun PortfolioTrackerScreen(
+    watchlist: List<WatchlistEntity>,
+    portfolioSummary: PortfolioSummary,
+    trackerState: TrackerUiState,
+    aiAuditState: AiUiState<AiPortfolioAudit>,
+    selectedTradingProfile: TradingProfile = TradingProfile.SWING,
+    onSelectTradingProfile: (TradingProfile) -> Unit = {},
+    onAnalyzePortfolioWithAi: () -> Unit,
+    onOpenTicker: (String) -> Unit,
+    onRemoveWatchlist: (String) -> Unit,
+    onAddManualPosition: (
+        ticker: String,
+        name: String,
+        isSyariah: Boolean,
+        status: String,
+        validity: String,
+        lots: Int,
+        entryPrice: Double,
+        sl: Double,
+        tp1: Double,
+        notes: String
+    ) -> Unit,
+    onMarkMatched: (PortfolioPositionEntity) -> Unit,
+    onDeletePosition: (Long) -> Unit,
+    onRefreshTracker: () -> Unit,
+    onEvaluateTracker: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    priceAlerts: List<PriceAlertEntity> = emptyList(),
+    priceAlertUiState: PriceAlertUiState = PriceAlertUiState(),
+    onCheckAlertsNow: () -> Unit = {},
+    onCreatePriceAlert: (ticker: String, stockName: String, condition: String, targetPrice: Double, notes: String) -> Unit = { _, _, _, _, _ -> },
+    onTogglePriceAlert: (Long, Boolean) -> Unit = { _, _ -> },
+    onDeletePriceAlert: (Long) -> Unit = {},
+    hideBalance: Boolean = false,
+    onToggleHideBalance: () -> Unit = {},
+    onEditPosition: (PortfolioPositionEntity, Int, Double, Double, Double, String) -> Unit = { _, _, _, _, _, _ -> },
+    onAveragePosition: (PortfolioPositionEntity, Int, Double, String) -> Unit = { _, _, _, _ -> },
+    onClosePosition: (PortfolioPositionEntity, Int, Double, String) -> Unit = { _, _, _, _ -> },
+    onDeleteRealizedTrade: (Long) -> Unit = {},
+    onNavigateToScreener: () -> Unit = {}
+) {
+    var selectedSubTab by rememberSaveable { mutableIntStateOf(1) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var showCreateAlertDialog by remember { mutableStateOf(false) }
+    var editingPosition by remember { mutableStateOf<PortfolioPositionEntity?>(null) }
+    var closingPosition by remember { mutableStateOf<PortfolioPositionEntity?>(null) }
+    var pendingDeletePosition by remember { mutableStateOf<PortfolioPositionEntity?>(null) }
+
+    LaunchedEffect(selectedSubTab) {
+        if (selectedSubTab == 3 && trackerState.reportState is UiLoadState.Idle) {
+            onRefreshTracker()
+        }
+    }
+
+    if (showAddDialog) {
+        AddPortfolioPositionDialog(
+            onDismiss = { showAddDialog = false },
+            onSave = { ticker, name, isSyariah, status, validity, lots, entry, sl, tp1, notes ->
+                onAddManualPosition(ticker, name, isSyariah, status, validity, lots, entry, sl, tp1, notes)
+                showAddDialog = false
+            },
+            onAutoCreateSlTpAlerts = { ticker, name, sl, tp1 ->
+                val displayName = name.ifBlank { ticker }
+                if (sl > 0.0) {
+                    onCreatePriceAlert(ticker, displayName, "BELOW", sl, "Auto SL posisi $ticker")
+                }
+                if (tp1 > 0.0) {
+                    onCreatePriceAlert(ticker, displayName, "ABOVE", tp1, "Auto TP1 posisi $ticker")
+                }
+            }
+        )
+    }
+
+    editingPosition?.let { pos ->
+        EditPositionDialog(
+            position = pos,
+            onDismiss = { editingPosition = null },
+            onSaveEdit = { lots, entry, sl, tp1, notes ->
+                onEditPosition(pos, lots, entry, sl, tp1, notes)
+                editingPosition = null
+            },
+            onSaveAverage = { addLots, buyPrice, notes ->
+                onAveragePosition(pos, addLots, buyPrice, notes)
+                editingPosition = null
+            }
+        )
+    }
+
+    closingPosition?.let { pos ->
+        ClosePositionDialog(
+            position = pos,
+            onDismiss = { closingPosition = null },
+            onConfirmClose = { sellLots, sellPrice, notes ->
+                onClosePosition(pos, sellLots, sellPrice, notes)
+                closingPosition = null
+            }
+        )
+    }
+
+    pendingDeletePosition?.let { pos ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletePosition = null },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = SlateSurface,
+            title = {
+                Text(
+                    text = "Hapus Posisi ${pos.ticker}?",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Posisi ${pos.lots} lot ${pos.ticker} akan dihapus permanen dari portofolio.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePosition(pos.id)
+                        pendingDeletePosition = null
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CoralBearish,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_delete_position_button")
+                ) {
+                    Text("Hapus", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeletePosition = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Batal", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showCreateAlertDialog) {
+        PriceAlertCreateDialog(
+            lockTicker = false,
+            onDismiss = { showCreateAlertDialog = false },
+            onSave = { ticker, name, condition, targetPrice, notes ->
+                onCreatePriceAlert(ticker, name, condition, targetPrice, notes)
+                showCreateAlertDialog = false
+            }
+        )
+    }
+
+    val activeAlertsCount = priceAlerts.count { it.isActive }
+    val activePositionsCount = portfolioSummary.matchedPositions.size + portfolioSummary.activeOpenOrders.size
+
+    Column(modifier = modifier.fillMaxSize()) {
+        PortfolioSegmentedBar(
+            selectedIndex = selectedSubTab,
+            watchlistCount = watchlist.size,
+            portfolioCount = activePositionsCount,
+            alertCount = activeAlertsCount,
+            onSelect = { selectedSubTab = it }
+        )
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AnimatedContent(
+                targetState = selectedSubTab,
+                transitionSpec = {
+                    materialSharedAxisXTransition(forward = targetState >= initialState)
+                },
+                label = "portfolio_subtab_transition"
+            ) { tab ->
+                when (tab) {
+                    0 -> WatchlistTabContent(
+                        watchlist = watchlist,
+                        onOpenTicker = onOpenTicker,
+                        onRemove = onRemoveWatchlist,
+                        onNavigateToScreener = onNavigateToScreener
+                    )
+                    1 -> PortfolioTabContent(
+                        summary = portfolioSummary,
+                        hideBalance = hideBalance,
+                        onToggleHideBalance = onToggleHideBalance,
+                        aiAuditState = aiAuditState,
+                        selectedTradingProfile = selectedTradingProfile,
+                        onSelectTradingProfile = onSelectTradingProfile,
+                        onAnalyzePortfolio = onAnalyzePortfolioWithAi,
+                        onOpenTicker = onOpenTicker,
+                        onMarkMatched = onMarkMatched,
+                        onEdit = { editingPosition = it },
+                        onCloseSell = { closingPosition = it },
+                        onRequestDelete = { pendingDeletePosition = it },
+                        onDeleteRealized = onDeleteRealizedTrade,
+                        onAddPosition = { showAddDialog = true }
+                    )
+                    2 -> PriceAlertsTabContent(
+                        alerts = priceAlerts,
+                        alertUiState = priceAlertUiState,
+                        onCheckNow = onCheckAlertsNow,
+                        onCreateAlert = { showCreateAlertDialog = true },
+                        onToggleAlert = onTogglePriceAlert,
+                        onDeleteAlert = onDeletePriceAlert,
+                        onOpenTicker = onOpenTicker
+                    )
+                    3 -> AccuracyTrackerTabContent(
+                        trackerState = trackerState,
+                        onRefresh = onRefreshTracker,
+                        onEvaluate = onEvaluateTracker,
+                        onOpenSettings = onOpenSettings
+                    )
+                }
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selectedSubTab == 1,
+                enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                exit = fadeOut() + scaleOut(targetScale = 0.9f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            ) {
+                ExtendedFloatingActionButton(
+                    onClick = { showAddDialog = true },
+                    shape = CircleShape,
+                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                    text = {
+                        Text(
+                            "Tambah Posisi",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    containerColor = ElectricCyan,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("add_portfolio_button")
+                )
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selectedSubTab == 2,
+                enter = fadeIn() + scaleIn(initialScale = 0.9f),
+                exit = fadeOut() + scaleOut(targetScale = 0.9f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            ) {
+                ExtendedFloatingActionButton(
+                    onClick = { showCreateAlertDialog = true },
+                    shape = CircleShape,
+                    icon = { Icon(Icons.Rounded.AddAlert, contentDescription = null) },
+                    text = {
+                        Text(
+                            "Buat Alert",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    containerColor = ElectricCyan,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("add_price_alert_button")
+                )
+            }
+        }
+    }
+}
+
+private data class PortfolioSubTabItem(
+    val label: String,
+    val badgeCount: Int,
+    val testTag: String
+)
+
+@Composable
+private fun PortfolioSegmentedBar(
+    selectedIndex: Int,
+    watchlistCount: Int,
+    portfolioCount: Int,
+    alertCount: Int,
+    onSelect: (Int) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val tabs = listOf(
+        PortfolioSubTabItem("Pantau", watchlistCount, "subtab_watchlist"),
+        PortfolioSubTabItem("Posisi", portfolioCount, "subtab_portfolio"),
+        PortfolioSubTabItem("Alert", alertCount, "subtab_alerts"),
+        PortfolioSubTabItem("Rapor", 0, "subtab_tracker")
+    )
+
+    val isDark = LocalTerminalColors.current.isDark
+    Surface(
+        color = SlateSurface,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column {
+            Surface(
+                color = if (isDark) SubtleSurface else ElevatedNavy.copy(alpha = 0.62f),
+                shape = RoundedCornerShape(14.dp),
+                border = null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEachIndexed { index, item ->
+                        val isSelected = selectedIndex == index
+                        val pillBg by animateColorAsState(
+                            targetValue = when {
+                                !isSelected -> Color.Transparent
+                                isDark -> ElectricCyan.copy(alpha = 0.20f)
+                                else -> SlateSurface
+                            },
+                            label = "subtab_bg_$index"
+                        )
+                        val labelColor by animateColorAsState(
+                            targetValue = if (isSelected) ElectricCyan else TextSecondary,
+                            label = "subtab_fg_$index"
+                        )
+
+                        Surface(
+                            color = pillBg,
+                            shape = RoundedCornerShape(10.dp),
+                            shadowElevation = if (isSelected && !isDark) 1.5.dp else 0.dp,
+                            border = if (isSelected) BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.42f)) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .semantics {
+                                    role = Role.Tab
+                                    selected = isSelected
+                                }
+                                .clickable {
+                                    if (!isSelected) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelect(index)
+                                    }
+                                }
+                                .testTag(item.testTag)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = item.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = labelColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (item.badgeCount > 0) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Surface(
+                                        color = if (isSelected) ElectricCyan else ElevatedNavy,
+                                        shape = CircleShape
+                                    ) {
+                                        Text(
+                                            text = if (item.badgeCount > 99) "99+" else item.badgeCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else TextSecondary,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(color = HairlineBorder.copy(alpha = 0.45f))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WatchlistTabContent(
+    watchlist: List<WatchlistEntity>,
+    onOpenTicker: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onNavigateToScreener: () -> Unit = {}
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (watchlist.isEmpty()) {
+            item(key = "watchlist_empty", contentType = "empty_state") {
+                EmptyStateCard(
+                    icon = Icons.Rounded.Bookmark,
+                    title = "Watchlist Kosong",
+                    subtitle = "Tandai saham favorit dari Screener untuk pantau cepat.",
+                    actionLabel = "Jelajahi Screener",
+                    onAction = onNavigateToScreener
+                )
+            }
+        } else {
+            items(
+                items = watchlist,
+                key = { it.ticker },
+                contentType = { "watchlist_card" }
+            ) { item ->
+                val chg = item.changePercent
+                val chgColor = when {
+                    chg == null -> TextSecondary
+                    chg > 0.0 -> EmeraldBullish
+                    chg < 0.0 -> CoralBearish
+                    else -> TextSecondary
+                }
+                Card(
+                    onClick = { onOpenTicker(item.ticker) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .stockSharedBounds(
+                            key = StockMotionKeys.card(item.ticker),
+                            shape = MaterialTheme.shapes.large
+                        )
+                        .testTag("watchlist_card_${item.ticker}"),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp),
+                    border = null
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = item.ticker,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                    modifier = Modifier.stockSharedElement(StockMotionKeys.ticker(item.ticker))
+                                )
+                                SyariahBadge(isSyariah = item.isSyariah)
+                                if (!item.verdict.isNullOrBlank()) {
+                                    VerdictChip(verdict = item.verdict)
+                                }
+                            }
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val metaParts = buildList {
+                                item.powerScore?.let { add("Power $it") }
+                                item.asOf?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            }
+                            if (metaParts.isNotEmpty()) {
+                                Text(
+                                    text = metaParts.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = BeiPricing.formatPriceIdr(item.lastPrice),
+                                    style = PriceLargeStyle,
+                                    color = TextPrimary,
+                                    modifier = Modifier.stockSharedElement(StockMotionKeys.price(item.ticker))
+                                )
+                                Surface(
+                                    color = chgColor.copy(alpha = 0.14f),
+                                    shape = CircleShape
+                                ) {
+                                    Text(
+                                        text = BeiPricing.formatPercent(chg),
+                                        style = MonoLabelSmallStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = chgColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { onRemove(item.ticker) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Hapus dari watchlist",
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortfolioTabContent(
+    summary: PortfolioSummary,
+    hideBalance: Boolean,
+    onToggleHideBalance: () -> Unit,
+    aiAuditState: AiUiState<AiPortfolioAudit>,
+    selectedTradingProfile: TradingProfile,
+    onSelectTradingProfile: (TradingProfile) -> Unit,
+    onAnalyzePortfolio: () -> Unit,
+    onOpenTicker: (String) -> Unit,
+    onMarkMatched: (PortfolioPositionEntity) -> Unit,
+    onEdit: (PortfolioPositionEntity) -> Unit,
+    onCloseSell: (PortfolioPositionEntity) -> Unit,
+    onRequestDelete: (PortfolioPositionEntity) -> Unit,
+    onDeleteRealized: (Long) -> Unit,
+    onAddPosition: () -> Unit = {}
+) {
+    val pnlColor = when {
+        summary.totalNetPnlIdr > 0.0 -> EmeraldBullish
+        summary.totalNetPnlIdr < 0.0 -> CoralBearish
+        else -> TextSecondary
+    }
+    val realizedColor = when {
+        summary.totalRealizedPnlIdr > 0.0 -> EmeraldBullish
+        summary.totalRealizedPnlIdr < 0.0 -> CoralBearish
+        else -> TextSecondary
+    }
+    val marketValueIdr = (summary.totalInvestedIdr + summary.totalNetPnlIdr).coerceAtLeast(0.0)
+    val matchedCount = summary.matchedPositions.size
+    val maskIdr: (Double) -> String = { amount ->
+        if (hideBalance) "Rp ••••••" else BeiPricing.formatIdr(amount)
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Hero Portfolio Summary Card with theme-aware semantic gradient backdrop
+        item(key = "portfolio_hero_summary", contentType = "hero_summary") {
+            val palette = LocalTerminalColors.current
+            val isDark = palette.isDark
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isDark) ElevatedNavy else SlateSurface
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (isDark) 0.dp else 2.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (isDark) ElectricCyan.copy(alpha = 0.28f) else ElectricCyan.copy(alpha = 0.22f)
+                )
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Image(
+                        painter = painterResource(
+                            id = if (isDark) R.drawable.img_market_hero_1795830468498
+                            else R.drawable.img_header_fresh_bg_1795834258906
+                        ),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = if (isDark) 0.28f else 0.45f,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        palette.portfolioHeroStart.copy(alpha = 0.90f),
+                                        palette.portfolioHeroMid.copy(alpha = if (isDark) 0.65f else 0.78f),
+                                        palette.portfolioHeroEnd.copy(alpha = if (isDark) 0.42f else 0.70f)
+                                    )
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = if (isDark) SubtleSurface else SlateSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.22f)),
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_portfolio_bag),
+                                        contentDescription = null,
+                                        tint = Color.Unspecified,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Nilai Portofolio",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextSecondary
+                            )
+                            Surface(
+                                color = ElectricCyan.copy(alpha = 0.14f),
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = "$matchedCount Aktif",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ElectricCyan,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onToggleHideBalance,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("toggle_hide_balance_button")
+                        ) {
+                            Icon(
+                                imageVector = if (hideBalance) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (hideBalance) "Tampilkan nominal saldo" else "Sembunyikan nominal saldo",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = maskIdr(marketValueIdr),
+                            style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (matchedCount > 0) {
+                            Surface(
+                                color = pnlColor.copy(alpha = 0.16f),
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = BeiPricing.formatPercent(summary.totalNetPnlPct),
+                                    style = MonoLabelSmallStyle,
+                                    fontWeight = FontWeight.Bold,
+                                    color = pnlColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Crisp 2-tile KPI row: Modal (Allocation) & Floating P/L
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PortfolioKpiTile(
+                            label = "Modal Terpakai",
+                            value = maskIdr(summary.totalInvestedIdr),
+                            valueColor = TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PortfolioKpiTile(
+                            label = "Floating P/L",
+                            value = maskIdr(summary.totalNetPnlIdr),
+                            valueColor = pnlColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Compact status & realized strip (replaces verbose sub-caption)
+                    val openCount = summary.activeOpenOrders.size
+                    if (summary.realizedTrades.isNotEmpty() || openCount > 0) {
+                        Surface(
+                            color = SubtleSurface.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (summary.realizedTrades.isNotEmpty()) {
+                                    Text(
+                                        text = "Realisasi (${summary.realizedWins}W/${summary.realizedLosses}L)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = maskIdr(summary.totalRealizedPnlIdr),
+                                        style = MonoLabelSmallStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = realizedColor,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Antrean Order",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "$openCount Aktif",
+                                        style = MonoLabelSmallStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = WarmAmber,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    }
+                }
+            }
+        }
+
+        // Compact Gemini AI Portfolio Audit Card
+        item(key = "portfolio_ai_audit", contentType = "ai_audit") {
+            AiPortfolioAuditCard(
+                auditState = aiAuditState,
+                hasPositions = summary.matchedPositions.isNotEmpty() || summary.activeOpenOrders.isNotEmpty(),
+                selectedProfile = selectedTradingProfile,
+                onSelectProfile = onSelectTradingProfile,
+                onAnalyzePortfolio = onAnalyzePortfolio,
+                onOpenTicker = onOpenTicker
+            )
+        }
+
+        item(key = "behavior_coach_card", contentType = "behavior_coach") {
+            BehaviorCoachCard(
+                matchedPositions = summary.matchedPositions,
+                realizedTrades = summary.realizedTrades
+            )
+        }
+
+        if (summary.matchedPositions.isEmpty() &&
+            summary.activeOpenOrders.isEmpty() &&
+            summary.expiredDayOrders.isEmpty() &&
+            summary.realizedTrades.isEmpty()
+        ) {
+            item(key = "portfolio_empty_card", contentType = "empty_state") {
+                EditorialPortfolioEmptyCard(onAddFirstPosition = onAddPosition)
+            }
+        }
+
+        if (summary.matchedPositions.isNotEmpty()) {
+            item(key = "section_matched_positions", contentType = "section_header") {
+                PortfolioSectionHeader(
+                    title = "Posisi Aktif",
+                    count = summary.matchedPositions.size,
+                    accentColor = EmeraldBullish
+                )
+            }
+            items(
+                items = summary.matchedPositions,
+                key = { "matched_${it.id}" },
+                contentType = { "position_card" }
+            ) { pos ->
+                PortfolioPositionCard(
+                    pos = pos,
+                    badgeText = "Aktif",
+                    badgeColor = EmeraldBullish,
+                    hideBalance = hideBalance,
+                    showMatchAction = false,
+                    onOpenTicker = { onOpenTicker(pos.ticker) },
+                    onMarkMatched = {},
+                    onEdit = { onEdit(pos) },
+                    onCloseSell = { onCloseSell(pos) },
+                    onDelete = { onRequestDelete(pos) },
+                    modifier = Modifier.animateItem()
+                )
+            }
+        }
+
+        if (summary.activeOpenOrders.isNotEmpty()) {
+            item(key = "section_open_orders", contentType = "section_header") {
+                PortfolioSectionHeader(
+                    title = "Antrean Order",
+                    count = summary.activeOpenOrders.size,
+                    accentColor = WarmAmber
+                )
+            }
+            items(
+                items = summary.activeOpenOrders,
+                key = { "open_${it.id}" },
+                contentType = { "position_card" }
+            ) { pos ->
+                PortfolioPositionCard(
+                    pos = pos,
+                    badgeText = "Antre • ${pos.orderValidity}",
+                    badgeColor = WarmAmber,
+                    hideBalance = hideBalance,
+                    showMatchAction = true,
+                    onOpenTicker = { onOpenTicker(pos.ticker) },
+                    onMarkMatched = { onMarkMatched(pos) },
+                    onEdit = { onEdit(pos) },
+                    onCloseSell = {},
+                    onDelete = { onRequestDelete(pos) },
+                    modifier = Modifier.animateItem()
+                )
+            }
+        }
+
+        if (summary.expiredDayOrders.isNotEmpty()) {
+            item(key = "section_expired_orders", contentType = "section_header") {
+                PortfolioSectionHeader(
+                    title = "Order Kadaluarsa",
+                    count = summary.expiredDayOrders.size,
+                    accentColor = CoralBearish
+                )
+            }
+            items(
+                items = summary.expiredDayOrders,
+                key = { "expired_${it.id}" },
+                contentType = { "position_card" }
+            ) { pos ->
+                PortfolioPositionCard(
+                    pos = pos,
+                    badgeText = "Kadaluarsa",
+                    badgeColor = CoralBearish,
+                    hideBalance = hideBalance,
+                    showMatchAction = false,
+                    onOpenTicker = { onOpenTicker(pos.ticker) },
+                    onMarkMatched = {},
+                    onEdit = { onEdit(pos) },
+                    onCloseSell = {},
+                    onDelete = { onRequestDelete(pos) },
+                    modifier = Modifier.animateItem()
+                )
+            }
+        }
+
+        if (summary.realizedTrades.isNotEmpty()) {
+            item(key = "section_realized_trades", contentType = "section_header") {
+                PortfolioSectionHeader(
+                    title = "Jurnal Realisasi",
+                    count = summary.realizedTrades.size,
+                    accentColor = realizedColor
+                )
+            }
+            items(
+                items = summary.realizedTrades,
+                key = { "realized_${it.id}" },
+                contentType = { "realized_card" }
+            ) { trade ->
+                RealizedTradeCard(
+                    trade = trade,
+                    hideBalance = hideBalance,
+                    onOpenTicker = { onOpenTicker(trade.ticker) },
+                    onDelete = { onDeleteRealized(trade.id) },
+                    modifier = Modifier.animateItem()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortfolioSectionHeader(
+    title: String,
+    count: Int,
+    accentColor: Color
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary
+        )
+        Surface(
+            color = accentColor.copy(alpha = 0.14f),
+            shape = CircleShape
+        ) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = accentColor,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PortfolioPositionCard(
+    pos: PortfolioPositionEntity,
+    badgeText: String,
+    badgeColor: Color,
+    hideBalance: Boolean,
+    showMatchAction: Boolean,
+    onOpenTicker: () -> Unit,
+    onMarkMatched: () -> Unit,
+    onEdit: () -> Unit,
+    onCloseSell: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isMatched = pos.status == "MATCHED"
+    val refPrice = pos.lastPrice?.takeIf { it > 0.0 } ?: pos.entryPrice
+    val (pnlIdr, pnlPct) = if (isMatched) {
+        BeiPricing.calculateMatchedNetPnl(pos.lots, pos.entryPrice, refPrice)
+    } else 0.0 to 0.0
+    val pnlColor = if (pnlIdr >= 0.0) EmeraldBullish else CoralBearish
+
+    Card(
+        onClick = onOpenTicker,
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 12.dp, end = 12.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Header: Ticker + badges + delete
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = pos.ticker,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    SyariahBadge(isSyariah = pos.isSyariah)
+                    Surface(
+                        color = badgeColor.copy(alpha = 0.16f),
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = "Hapus posisi",
+                        tint = TextMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Lot + Avg vs Net P&L / Order Date (collision-safe on 360dp widths)
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "${pos.lots} lot • ${BeiPricing.formatPriceIdr(pos.entryPrice)}",
+                    style = MetricValueStyle,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+                if (isMatched) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (hideBalance) "Rp ••••••" else BeiPricing.formatIdr(pnlIdr),
+                            style = MetricValueStyle,
+                            color = pnlColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            color = pnlColor.copy(alpha = 0.14f),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = BeiPricing.formatPercent(pnlPct),
+                                style = MonoLabelSmallStyle,
+                                fontWeight = FontWeight.Bold,
+                                color = pnlColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = pos.orderDateWib,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                }
+            }
+
+            // Adaptive price levels strip
+            val isLargeFont = LocalDensity.current.fontScale >= 1.4f
+            Surface(
+                color = SubtleSurface,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.padding(end = 4.dp)
+            ) {
+                if (isLargeFont) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PositionLevelCell("Stop Loss", BeiPricing.formatPriceIdr(pos.stopLoss), CoralBearish, Modifier.weight(1f))
+                            PositionLevelCell("Target TP1", BeiPricing.formatPriceIdr(pos.takeProfit1), EmeraldBullish, Modifier.weight(1f))
+                        }
+                        PositionLevelCell("Harga", BeiPricing.formatPriceIdr(refPrice), TextSecondary, Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PositionLevelCell("Stop Loss", BeiPricing.formatPriceIdr(pos.stopLoss), CoralBearish, Modifier.weight(1f))
+                        PositionLevelCell("Target TP1", BeiPricing.formatPriceIdr(pos.takeProfit1), EmeraldBullish, Modifier.weight(1f))
+                        PositionLevelCell("Harga", BeiPricing.formatPriceIdr(refPrice), TextSecondary, Modifier.weight(1f))
+                    }
+                }
+            }
+
+            if (pos.stopLoss > 0.0 && pos.takeProfit1 > pos.stopLoss && refPrice > 0.0) {
+                SlToTp1ProgressBar(
+                    positionId = pos.id,
+                    stopLoss = pos.stopLoss,
+                    entryPrice = pos.entryPrice,
+                    currentPrice = refPrice,
+                    takeProfit1 = pos.takeProfit1,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 4.dp)
+                )
+            }
+
+            if (isMatched && pos.lots > 0 && pos.entryPrice > 0.0 && refPrice > 0.0) {
+                val rawPartialTarget = if (pos.takeProfit1 > 0.0) {
+                    minOf(pos.takeProfit1, pos.entryPrice * 1.04)
+                } else {
+                    pos.entryPrice * 1.04
+                }
+                val partialTarget = BeiPricing.roundToBeiFraction(rawPartialTarget)
+                val partialHit = partialTarget > 0.0 && refPrice >= partialTarget
+                val heldTradingDays = countBeiWeekdaysSince(pos.orderDateWib, pos.createdAt)
+                Surface(
+                    color = if (partialHit) EmeraldSurface.copy(alpha = 0.40f) else ElevatedNavy.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 4.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = when {
+                                    partialHit && pos.lots == 1 -> "Target Exit Tercapai (1 lot: jual 100%)"
+                                    partialHit -> "Exit Parsial: 50% Target Tercapai"
+                                    pos.lots == 1 -> "Rencana Exit (1 lot: jual 100%)"
+                                    else -> "Rencana Exit 2-Segmen (exit_partial)"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (partialHit) EmeraldBullish else TextPrimary,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            )
+                            if (heldTradingDays >= 5) {
+                                Surface(
+                                    color = AmberSurface.copy(alpha = 0.75f),
+                                    shape = CircleShape
+                                ) {
+                                    Text(
+                                        text = "Hari bursa ke-$heldTradingDays • Evaluasi",
+                                        style = MonoLabelSmallStyle,
+                                        color = WarmAmber,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = if (pos.lots == 1) {
+                                "1 lot: jual 100% di ${BeiPricing.formatPriceIdr(partialTarget)} (tidak dapat dibagi 2 segmen)"
+                            } else {
+                                "Segmen 1 (50%): jual di ${BeiPricing.formatPriceIdr(partialTarget)} • Segmen 2 (50%): trailing Chandelier"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+
+            if (pos.notes.isNotBlank()) {
+                Text(
+                    text = pos.notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 4.dp)
+                )
+            }
+
+            if (isMatched) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onEdit,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = SubtleSurface,
+                            contentColor = TextPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("edit_position_${pos.id}")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            "Edit / Avg",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onCloseSell,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = EmeraldBullish.copy(alpha = 0.16f),
+                            contentColor = EmeraldBullish
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("close_position_${pos.id}")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Sell,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            "Jual",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else if (showMatchAction) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onEdit,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = SubtleSurface,
+                            contentColor = TextPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .heightIn(min = 48.dp)
+                            .testTag("edit_position_${pos.id}")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            "Edit",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onMarkMatched,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = EmeraldBullish.copy(alpha = 0.16f),
+                            contentColor = EmeraldBullish
+                        ),
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            "Sudah Match",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PositionLevelCell(
+    label: String,
+    value: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MonoLabelSmallStyle,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AccuracyTrackerTabContent(
+    trackerState: TrackerUiState,
+    onRefresh: () -> Unit,
+    onEvaluate: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "tracker_header_card", contentType = "tracker_header") {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = SlateSurface)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Rapor Akurasi",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Audit sinyal H+5 / H+20",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
+                        )
+                    }
+                    if (trackerState.reportState !is UiLoadState.StandaloneNotice) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = "Muat ulang rapor",
+                                    tint = ElectricCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onEvaluate,
+                                enabled = !trackerState.isEvaluating,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = CyanMuted,
+                                    contentColor = ElectricCyan
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("evaluate_tracker_button")
+                            ) {
+                                Text(
+                                    text = if (trackerState.isEvaluating) "Proses..." else "Evaluasi",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (trackerState.feedback != null) {
+            item(key = "tracker_feedback_banner", contentType = "feedback_banner") {
+                OfflineCacheBanner(message = trackerState.feedback)
+            }
+        }
+
+        when (val rState = trackerState.reportState) {
+            UiLoadState.Idle, UiLoadState.Loading -> {
+                item(key = "tracker_loading", contentType = "loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = ElectricCyan)
+                    }
+                }
+            }
+            is UiLoadState.StandaloneNotice -> {
+                item(key = "tracker_standalone_notice", contentType = "empty_state") {
+                    EmptyStateCard(
+                        icon = Icons.Rounded.Assessment,
+                        title = "Membutuhkan Server Backend",
+                        subtitle = rState.message,
+                        actionLabel = "Buka Pengaturan",
+                        onAction = onOpenSettings
+                    )
+                }
+            }
+            is UiLoadState.NeedsConfig -> {
+                item(key = "tracker_needs_config", contentType = "empty_state") {
+                    ServerSetupPromptCard(message = rState.message, onOpenSettings = onOpenSettings)
+                }
+            }
+            is UiLoadState.Error -> {
+                item(key = "tracker_error", contentType = "error_state") {
+                    ErrorStateCard(message = rState.message, onRetry = onRefresh, onOpenSettings = onOpenSettings)
+                }
+            }
+            is UiLoadState.Ready -> {
+                val report = rState.data
+                item(key = "tracker_summary_card", contentType = "tracker_summary") {
+                    TrackerSummaryCard(report = report)
+                }
+                if (report.byRegime.isNotEmpty()) {
+                    item(key = "tracker_by_regime_card", contentType = "tracker_by_regime") {
+                        Card(
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(containerColor = SlateSurface)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("Per Rezim IHSG", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                report.byRegime.forEach { (regimeName, stat) ->
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = regimeName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (regimeName == "RISK_ON") EmeraldBullish else WarmAmber
+                                        )
+                                        Text(
+                                            text = "Total ${stat.total} • Fill ${stat.filled} • TP1 ${stat.tp1} • SL ${stat.sl}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TrackerSummaryCard(report: TrackerReportResponse) {
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateSurface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            val isLargeFont = LocalDensity.current.fontScale >= 1.4f
+            if (isLargeFont) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TrackerStat("Fill Rate", BeiPricing.formatPercent(report.fillRatePct, signed = false), ElectricCyan, Modifier.weight(1f))
+                    TrackerStat("Win Rate", BeiPricing.formatPercent(report.winRatePct, signed = false), EmeraldBullish, Modifier.weight(1f))
+                }
+                HorizontalDivider(color = HairlineBorder)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TrackerStat("SL Hit", BeiPricing.formatPercent(report.slRatePct, signed = false), CoralBearish, Modifier.weight(1f))
+                    TrackerStat("Avg Net", BeiPricing.formatPercent(report.avgClosedReturnPct), TextPrimary, Modifier.weight(1f))
+                }
+                HorizontalDivider(color = HairlineBorder)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TrackerStat("Sinyal", report.totalRecords.toString(), TextPrimary, Modifier.weight(1f))
+                    TrackerStat("Selesai", "${report.filledCount}/${report.closedCount}", TextSecondary, Modifier.weight(1f))
+                }
+            } else {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TrackerStat("Fill Rate", BeiPricing.formatPercent(report.fillRatePct, signed = false), ElectricCyan, Modifier.weight(1f))
+                    TrackerStat("Win Rate", BeiPricing.formatPercent(report.winRatePct, signed = false), EmeraldBullish, Modifier.weight(1f))
+                    TrackerStat("SL Hit", BeiPricing.formatPercent(report.slRatePct, signed = false), CoralBearish, Modifier.weight(1f))
+                }
+                HorizontalDivider(color = HairlineBorder)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TrackerStat("Avg Net", BeiPricing.formatPercent(report.avgClosedReturnPct), TextPrimary, Modifier.weight(1f))
+                    TrackerStat("Sinyal", report.totalRecords.toString(), TextPrimary, Modifier.weight(1f))
+                    TrackerStat("Selesai", "${report.filledCount}/${report.closedCount}", TextSecondary, Modifier.weight(1f))
+                }
+            }
+            HorizontalDivider(color = HairlineBorder)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Pending ${report.pending}", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                Text("Open ${report.open}", style = MaterialTheme.typography.labelSmall, color = WarmAmber)
+                Text("Expired ${report.expiredUnfilled}", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                Text("TP1 ${report.tp1HitCount} • SL ${report.slHitCount}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackerStat(
+    label: String,
+    value: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = PriceLargeStyle,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SlToTp1ProgressBar(
+    positionId: Long,
+    stopLoss: Double,
+    entryPrice: Double,
+    currentPrice: Double,
+    takeProfit1: Double,
+    modifier: Modifier = Modifier
+) {
+    val range = (takeProfit1 - stopLoss).coerceAtLeast(1.0)
+    val progress = ((currentPrice - stopLoss) / range).toFloat().coerceIn(0f, 1f)
+    val entryFraction = ((entryPrice - stopLoss) / range).toFloat().coerceIn(0f, 1f)
+    val distToSlPct = ((stopLoss - currentPrice) / currentPrice) * 100.0
+    val distToTp1Pct = ((takeProfit1 - currentPrice) / currentPrice) * 100.0
+
+    val fillColor = when {
+        currentPrice <= stopLoss || progress < 0.25f -> CoralBearish
+        progress < 0.50f -> WarmAmber
+        progress < 0.80f -> ElectricCyan
+        else -> EmeraldBullish
+    }
+    val statusLabel = when {
+        currentPrice <= stopLoss -> "Tersentuh SL"
+        currentPrice >= takeProfit1 -> "Capai TP1"
+        progress < 0.25f -> "Dekat SL"
+        progress >= 0.80f -> "Dekat TP1"
+        else -> "SL → TP1"
+    }
+    val trackColor = ElevatedNavy
+    val entryTickColor = TextMuted.copy(alpha = 0.85f)
+
+    Column(
+        modifier = modifier.testTag("sl_tp_progress_$positionId"),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "SL ${BeiPricing.formatPercent(distToSlPct)}",
+                style = MonoLabelSmallStyle,
+                fontWeight = FontWeight.SemiBold,
+                color = CoralBearish,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = fillColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "TP1 ${BeiPricing.formatPercent(distToTp1Pct)}",
+                style = MonoLabelSmallStyle,
+                fontWeight = FontWeight.SemiBold,
+                color = EmeraldBullish,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+        ) {
+            val cy = size.height / 2f
+            val strokePx = 6.dp.toPx()
+            val pad = strokePx / 2f
+            val usableW = (size.width - strokePx).coerceAtLeast(1f)
+
+            // Track
+            drawLine(
+                color = trackColor,
+                start = Offset(pad, cy),
+                end = Offset(pad + usableW, cy),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round
+            )
+            // Filled progress
+            val fillEndX = pad + usableW * progress
+            if (progress > 0f) {
+                drawLine(
+                    color = fillColor,
+                    start = Offset(pad, cy),
+                    end = Offset(fillEndX, cy),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round
+                )
+            }
+            // Entry price tick mark
+            val entryX = pad + usableW * entryFraction
+            drawLine(
+                color = entryTickColor,
+                start = Offset(entryX, 1.dp.toPx()),
+                end = Offset(entryX, size.height - 1.dp.toPx()),
+                strokeWidth = 1.5.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            // Current price dot
+            drawCircle(
+                color = fillColor,
+                radius = 4.dp.toPx(),
+                center = Offset(fillEndX, cy)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PortfolioKpiTile(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = SubtleSurface.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(14.dp),
+        border = null,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                style = MetricValueStyle,
+                color = valueColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorialPortfolioEmptyCard(
+    onAddFirstPosition: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                border = null,
+                color = SubtleSurface,
+                modifier = Modifier
+                    .width(198.dp)
+                    .height(148.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_empty_portfolio),
+                    contentDescription = "Ilustrasi portofolio kosong",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Text(
+                text = "Mulai Portofolio Pertamamu",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Catat beli untuk pantau P&L dan target BEI.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Button(
+                onClick = onAddFirstPosition,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ElectricCyan,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Text(
+                    text = "+ Catat Saham Pertama",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+
+private fun countBeiWeekdaysSince(orderDateWib: String, fallbackCreatedAt: Long): Int {
+    val tz = java.util.TimeZone.getTimeZone("Asia/Jakarta")
+    val startCal = java.util.Calendar.getInstance(tz).apply {
+        val clean = orderDateWib.trim().take(10)
+        val parsed = if (clean.length == 10) {
+            runCatching {
+                java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    timeZone = tz
+                    isLenient = false
+                }.parse(clean)
+            }.getOrNull()
+        } else null
+        timeInMillis = parsed?.time ?: fallbackCreatedAt
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val todayCal = java.util.Calendar.getInstance(tz).apply {
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }
+    if (!startCal.before(todayCal)) return 0
+    var weekdays = 0
+    val cursor = startCal.clone() as java.util.Calendar
+    while (cursor.before(todayCal)) {
+        cursor.add(java.util.Calendar.DAY_OF_MONTH, 1)
+        val dow = cursor.get(java.util.Calendar.DAY_OF_WEEK)
+        if (dow != java.util.Calendar.SATURDAY && dow != java.util.Calendar.SUNDAY) {
+            weekdays++
+        }
+    }
+    return weekdays
+}
+
+@Composable
+private fun BehaviorCoachCard(
+    matchedPositions: List<PortfolioPositionEntity>,
+    realizedTrades: List<RealizedTradeEntity> = emptyList()
+) {
+    fun matchedNetReturnPct(pos: PortfolioPositionEntity): Double? {
+        if (pos.entryPrice <= 0.0) return null
+        val ref = pos.lastPrice?.takeIf { it > 0.0 } ?: pos.entryPrice
+        return if (pos.lots > 0) {
+            BeiPricing.calculateMatchedNetPnl(pos.lots, pos.entryPrice, ref).second
+        } else {
+            val buyCost = pos.entryPrice * (1.0 + BeiPricing.BUY_FEE_RATE)
+            val sellNet = ref * (1.0 - BeiPricing.SELL_FEE_RATE)
+            if (buyCost > 0.0) ((sellNet - buyCost) / buyCost) * 100.0 else null
+        }
+    }
+
+    val patuhReturns = buildList {
+        matchedPositions
+            .filter { it.notes.contains("[PATUH]", ignoreCase = true) }
+            .mapNotNullTo(this) { matchedNetReturnPct(it) }
+        realizedTrades
+            .filter { it.notes.contains("[PATUH]", ignoreCase = true) }
+            .mapTo(this) { it.realizedPnlPct }
+    }
+    val overrideReturns = buildList {
+        matchedPositions
+            .filter { it.notes.contains("[OVERRIDE]", ignoreCase = true) }
+            .mapNotNullTo(this) { matchedNetReturnPct(it) }
+        realizedTrades
+            .filter { it.notes.contains("[OVERRIDE]", ignoreCase = true) }
+            .mapTo(this) { it.realizedPnlPct }
+    }
+
+    val patuhAvg = if (patuhReturns.isEmpty()) null else patuhReturns.average()
+    val overrideAvg = if (overrideReturns.isEmpty()) null else overrideReturns.average()
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, HairlineBorder),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Behavior Coach — Disiplin Eksekusi",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Surface(
+                    color = ElevatedNavy,
+                    shape = CircleShape
+                ) {
+                    Text(
+                        text = "${patuhReturns.size + overrideReturns.size} terukur",
+                        style = MonoLabelSmallStyle,
+                        color = ElectricCyan,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            if (patuhReturns.isEmpty() && overrideReturns.isEmpty()) {
+                Text(
+                    text = "Catat order lewat Kalkulator Lot di Detail Saham agar aplikasi otomatis membandingkan return Patuh Sistem vs Override Manual.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        color = EmeraldSurface.copy(alpha = 0.35f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Patuh Sistem (${patuhReturns.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = patuhAvg?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "—",
+                                style = MetricValueStyle,
+                                fontWeight = FontWeight.Bold,
+                                color = when {
+                                    patuhAvg == null -> TextMuted
+                                    patuhAvg >= 0.0 -> EmeraldBullish
+                                    else -> CoralBearish
+                                }
+                            )
+                        }
+                    }
+                    Surface(
+                        color = AmberSurface.copy(alpha = 0.35f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Override Manual (${overrideReturns.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = overrideAvg?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "—",
+                                style = MetricValueStyle,
+                                fontWeight = FontWeight.Bold,
+                                color = when {
+                                    overrideAvg == null -> TextMuted
+                                    overrideAvg >= 0.0 -> EmeraldBullish
+                                    else -> CoralBearish
+                                }
+                            )
+                        }
+                    }
+                }
+
+                val insight = when {
+                    patuhAvg != null && overrideAvg != null -> {
+                        val delta = patuhAvg - overrideAvg
+                        if (delta >= 0.0) {
+                            String.format(Locale.US, "Mengikuti sistem unggul +%.2f%% dibanding keputusan manualmu.", delta)
+                        } else {
+                            String.format(Locale.US, "Override manual sementara unggul +%.2f%% — tetap pantau risiko drawdown.", -delta)
+                        }
+                    }
+                    patuhAvg != null -> "100% disiplin mengikuti sinyal sistem — pertahankan konsistensi eksekusi."
+                    else -> "Posisi tercatat sebagai Override Manual (di luar sinyal BUY/zona entry). Gunakan alert unlock agar tidak FOMO."
+                }
+                Text(
+                    text = insight,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,190 @@
+{
+  "entities": {
+    "UserSyncProfile": {
+      "title": "UserSyncProfile",
+      "description": "Private user sync metadata document scoped to the authenticated Firebase UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching path userId" },
+        "displayName": { "type": "string", "description": "Optional Google display name" },
+        "email": { "type": "string", "description": "Optional user email (owner-only access)" },
+        "syncVersion": { "type": "integer", "description": "Schema version of synced local state" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "syncVersion", "createdAt", "updatedAt"]
+    },
+    "CloudWatchlistItem": {
+      "title": "CloudWatchlistItem",
+      "description": "Synced IDX stock watchlist entry for a single user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ticker": { "type": "string" },
+        "name": { "type": "string" },
+        "syariah": { "type": "boolean" },
+        "lastPrice": { "type": "number" },
+        "changePercent": { "type": "number" },
+        "verdict": { "type": "string" },
+        "powerScore": { "type": "integer" },
+        "asOf": { "type": "string" },
+        "addedAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ticker", "name", "syariah", "addedAt", "createdAt", "updatedAt"]
+    },
+    "CloudPositionItem": {
+      "title": "CloudPositionItem",
+      "description": "Synced open or matched IDX portfolio position.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ticker": { "type": "string" },
+        "name": { "type": "string" },
+        "syariah": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["MATCHED", "OPEN"] },
+        "orderValidity": { "type": "string", "enum": ["DAY", "GTC"] },
+        "lots": { "type": "integer" },
+        "entryPrice": { "type": "number" },
+        "stopLoss": { "type": "number" },
+        "takeProfit1": { "type": "number" },
+        "orderDateWib": { "type": "string" },
+        "lastPrice": { "type": "number" },
+        "notes": { "type": "string" },
+        "localCreatedAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "ticker", "name", "syariah", "status", "orderValidity",
+        "lots", "entryPrice", "stopLoss", "takeProfit1", "orderDateWib",
+        "notes", "localCreatedAt", "createdAt", "updatedAt"
+      ]
+    },
+    "CloudRealizedTradeItem": {
+      "title": "CloudRealizedTradeItem",
+      "description": "Synced closed trade realized P&L record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ticker": { "type": "string" },
+        "name": { "type": "string" },
+        "syariah": { "type": "boolean" },
+        "lots": { "type": "integer" },
+        "entryPrice": { "type": "number" },
+        "exitPrice": { "type": "number" },
+        "buyCostIdr": { "type": "number" },
+        "sellProceedsNetIdr": { "type": "number" },
+        "realizedPnlIdr": { "type": "number" },
+        "realizedPnlPct": { "type": "number" },
+        "buyDateWib": { "type": "string" },
+        "sellDateWib": { "type": "string" },
+        "notes": { "type": "string" },
+        "closedAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "ticker", "name", "syariah", "lots", "entryPrice", "exitPrice",
+        "buyCostIdr", "sellProceedsNetIdr", "realizedPnlIdr", "realizedPnlPct",
+        "buyDateWib", "sellDateWib", "notes", "closedAt", "createdAt", "updatedAt"
+      ]
+    },
+    "CloudDividendItem": {
+      "title": "CloudDividendItem",
+      "description": "Synced cash dividend log for portfolio total return tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ticker": { "type": "string" },
+        "name": { "type": "string" },
+        "lots": { "type": "integer" },
+        "dividendPerShare": { "type": "number" },
+        "grossAmountIdr": { "type": "number" },
+        "taxPct": { "type": "number" },
+        "netAmountIdr": { "type": "number" },
+        "payDateWib": { "type": "string" },
+        "notes": { "type": "string" },
+        "recordedAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "ticker", "name", "lots", "dividendPerShare", "grossAmountIdr",
+        "taxPct", "netAmountIdr", "payDateWib", "notes", "recordedAt", "createdAt", "updatedAt"
+      ]
+    },
+    "CloudPriceAlertItem": {
+      "title": "CloudPriceAlertItem",
+      "description": "Synced user price alert rule.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ticker": { "type": "string" },
+        "stockName": { "type": "string" },
+        "condition": { "type": "string", "enum": ["ABOVE", "BELOW"] },
+        "targetPrice": { "type": "number" },
+        "active": { "type": "boolean" },
+        "triggeredAt": { "type": "integer" },
+        "triggeredPrice": { "type": "number" },
+        "notes": { "type": "string" },
+        "localCreatedAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "ticker", "stockName", "condition", "targetPrice", "active",
+        "notes", "localCreatedAt", "createdAt", "updatedAt"
+      ]
+    },
+    "CloudSyariahOverrideItem": {
+      "title": "CloudSyariahOverrideItem",
+      "description": "Synced user DES OJK Syariah status override per ticker.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ticker": { "type": "string" },
+        "syariah": { "type": "boolean" },
+        "desPeriod": { "type": "string" },
+        "notes": { "type": "string" },
+        "localUpdatedAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "ticker", "syariah", "desPeriod", "notes", "localUpdatedAt", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSyncProfile" },
+      "description": "Owner-only sync profile document."
+    },
+    "/users/{userId}/watchlist/{ticker}": {
+      "schema": { "$ref": "#/entities/CloudWatchlistItem" },
+      "description": "User-scoped IDX watchlist items."
+    },
+    "/users/{userId}/positions/{posId}": {
+      "schema": { "$ref": "#/entities/CloudPositionItem" },
+      "description": "User-scoped active/open portfolio positions."
+    },
+    "/users/{userId}/realized_trades/{tradeId}": {
+      "schema": { "$ref": "#/entities/CloudRealizedTradeItem" },
+      "description": "User-scoped closed trade P&L records."
+    },
+    "/users/{userId}/dividends/{divId}": {
+      "schema": { "$ref": "#/entities/CloudDividendItem" },
+      "description": "User-scoped cash dividend records."
+    },
+    "/users/{userId}/price_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/CloudPriceAlertItem" },
+      "description": "User-scoped price alerts."
+    },
+    "/users/{userId}/syariah_overrides/{ticker}": {
+      "schema": { "$ref": "#/entities/CloudSyariahOverrideItem" },
+      "description": "User-scoped DES OJK Syariah overrides."
+    }
+  }
+}

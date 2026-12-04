@@ -1,0 +1,169 @@
+package com.example.ui.theme
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+
+@Immutable
+data class TerminalColors(
+    val isDark: Boolean,
+    val obsidianBg: Color,
+    val subtleSurface: Color,
+    val slateSurface: Color,
+    val elevatedNavy: Color,
+    val surfaceHighest: Color,
+    val hairlineBorder: Color,
+    val electricCyan: Color,
+    val cyanMuted: Color,
+    val emeraldBullish: Color,
+    val emeraldSurface: Color,
+    val coralBearish: Color,
+    val coralSurface: Color,
+    val warmAmber: Color,
+    val amberSurface: Color,
+    val violetPoc: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color,
+    val headerGradientStart: Color,
+    val headerGradientMid: Color,
+    val headerGradientEnd: Color,
+    val headerOnSurface: Color,
+    val headerLiveDot: Color,
+    val regimeRiskOnStart: Color,
+    val regimeRiskOnEnd: Color,
+    val regimeDefensiveStart: Color,
+    val regimeDefensiveEnd: Color,
+    val portfolioHeroStart: Color,
+    val portfolioHeroMid: Color,
+    val portfolioHeroEnd: Color
+)
+
+// Editorial Deep Pine-Slate Dark Mode (calm contrast, zero harsh neon-AI glow, >= 4.5:1 WCAG AA)
+val DarkTerminalColors = TerminalColors(
+    isDark = true,
+    obsidianBg = Color(0xFF090B0E),        // Pure sleek Robinhood/Stockbit obsidian canvas
+    subtleSurface = Color(0xFF101319),     // Subtle nested container
+    slateSurface = Color(0xFF14181F),      // Borderless charcoal card surface (Dribbble ref)
+    elevatedNavy = Color(0xFF1E242E),      // Elevated pill/chip surface
+    surfaceHighest = Color(0xFF28303D),    // Hover/active pill surface
+    hairlineBorder = Color(0xFF232A36),    // Whisper-thin divider
+    electricCyan = Color(0xFF00D084),      // Vivid Stockbit/Robinhood emerald primary accent
+    cyanMuted = Color(0xFF0E2B22),         // Subtle emerald tonal container
+    emeraldBullish = Color(0xFF00E676),    // Crisp bullish green
+    emeraldSurface = Color(0xFF0D2E1E),    // Subtle green pill bg
+    coralBearish = Color(0xFFFF4D6A),      // Crisp bearish coral red
+    coralSurface = Color(0xFF33151D),      // Subtle red pill bg
+    warmAmber = Color(0xFFFFB547),         // Clean amber warning
+    amberSurface = Color(0xFF332510),      // Subtle amber pill bg
+    violetPoc = Color(0xFF9E86FF),         // Modern lavender/violet accent
+    textPrimary = Color(0xFFF8FAFC),       // Pure crisp white hero text
+    textSecondary = Color(0xFF94A3B8),     // Cool slate secondary
+    textMuted = Color(0xFF64748B),         // Clean muted caption
+    headerGradientStart = Color(0xFF090B0E),
+    headerGradientMid = Color(0xFF090B0E),
+    headerGradientEnd = Color(0xFF090B0E),
+    headerOnSurface = Color(0xFFF8FAFC),
+    headerLiveDot = Color(0xFF00E676),
+    regimeRiskOnStart = Color(0xFF0D261C),
+    regimeRiskOnEnd = Color(0xFF14181F),
+    regimeDefensiveStart = Color(0xFF261E11),
+    regimeDefensiveEnd = Color(0xFF14181F),
+    portfolioHeroStart = Color(0xFF121C1A),
+    portfolioHeroMid = Color(0xFF14181F),
+    portfolioHeroEnd = Color(0xFF14181F)
+)
+
+// Clean Modern Stockbit/Bibit Light Mode (Pure flat white header + crisp borderless cards)
+val LightTerminalColors = TerminalColors(
+    isDark = false,
+    obsidianBg = Color(0xFFF5F7FA),        // Clean cool fintech canvas
+    subtleSurface = Color(0xFFF9FAFC),
+    slateSurface = Color(0xFFFFFFFF),      // Pure white borderless card
+    elevatedNavy = Color(0xFFEDF1F5),      // Crisp neutral pill surface
+    surfaceHighest = Color(0xFFE2E8F0),
+    hairlineBorder = Color(0xFFE5EAF0),    // Whisper-thin divider
+    electricCyan = Color(0xFF00A86B),      // Stockbit emerald green primary
+    cyanMuted = Color(0xFFE6F7F0),
+    emeraldBullish = Color(0xFF00A86B),
+    emeraldSurface = Color(0xFFE6F7F0),
+    coralBearish = Color(0xFFE11D48),
+    coralSurface = Color(0xFFFFE8EE),
+    warmAmber = Color(0xFFD97706),
+    amberSurface = Color(0xFFFEF3C7),
+    violetPoc = Color(0xFF6D28D9),
+    textPrimary = Color(0xFF0F172A),       // Crisp dark slate ink
+    textSecondary = Color(0xFF475569),
+    textMuted = Color(0xFF64748B),
+    headerGradientStart = Color(0xFFFFFFFF),
+    headerGradientMid = Color(0xFFFFFFFF),
+    headerGradientEnd = Color(0xFFFFFFFF),
+    headerOnSurface = Color(0xFF0F172A),   // Dark crisp text on pure white header!
+    headerLiveDot = Color(0xFF00A86B),
+    regimeRiskOnStart = Color(0xFFEAF9F2),
+    regimeRiskOnEnd = Color(0xFFFFFFFF),
+    regimeDefensiveStart = Color(0xFFFFF8E6),
+    regimeDefensiveEnd = Color(0xFFFFFFFF),
+    portfolioHeroStart = Color(0xFFECFDF5),
+    portfolioHeroMid = Color(0xFFF5F7FA),
+    portfolioHeroEnd = Color(0xFFFFFFFF)
+)
+
+val LocalTerminalColors = staticCompositionLocalOf { LightTerminalColors }
+
+// Theme-reactive semantic color tokens for all Compose screens and components
+val ObsidianBg: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.obsidianBg
+
+val SubtleSurface: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.subtleSurface
+
+val SlateSurface: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.slateSurface
+
+val ElevatedNavy: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.elevatedNavy
+
+val SurfaceHighest: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.surfaceHighest
+
+val HairlineBorder: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.hairlineBorder
+
+val ElectricCyan: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.electricCyan
+
+val CyanMuted: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.cyanMuted
+
+val EmeraldBullish: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.emeraldBullish
+
+val EmeraldSurface: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.emeraldSurface
+
+val CoralBearish: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.coralBearish
+
+val CoralSurface: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.coralSurface
+
+val WarmAmber: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.warmAmber
+
+val AmberSurface: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.amberSurface
+
+val VioletPoc: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.violetPoc
+
+val TextPrimary: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.textPrimary
+
+val TextSecondary: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.textSecondary
+
+val TextMuted: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.textMuted

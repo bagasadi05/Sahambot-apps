@@ -1,0 +1,640 @@
+package com.example.data.remote
+
+import com.squareup.moshi.FromJson
+import com.squareup.moshi.Json
+import com.squareup.moshi.JsonClass
+import com.squareup.moshi.JsonReader
+import com.squareup.moshi.JsonWriter
+import com.squareup.moshi.ToJson
+
+/**
+ * Custom Moshi adapter that sanitizes accidental NaN / Infinity values from Python/pandas backends
+ * into null instead of throwing JsonDataException.
+ */
+class SafeDoubleAdapter {
+    @FromJson
+    fun fromJson(reader: JsonReader): Double? {
+        return when (reader.peek()) {
+            JsonReader.Token.NULL -> {
+                reader.nextNull<Unit>()
+                null
+            }
+            JsonReader.Token.NUMBER -> {
+                val value = reader.nextDouble()
+                if (value.isFinite()) value else null
+            }
+            JsonReader.Token.STRING -> {
+                val raw = reader.nextString().trim()
+                if (raw.equals("nan", ignoreCase = true) ||
+                    raw.equals("inf", ignoreCase = true) ||
+                    raw.equals("-inf", ignoreCase = true) ||
+                    raw.equals("infinity", ignoreCase = true) ||
+                    raw.equals("-infinity", ignoreCase = true) ||
+                    raw.isEmpty()
+                ) {
+                    null
+                } else {
+                    raw.toDoubleOrNull()?.takeIf { it.isFinite() }
+                }
+            }
+            else -> {
+                reader.skipValue()
+                null
+            }
+        }
+    }
+
+    @ToJson
+    fun toJson(writer: JsonWriter, value: Double?) {
+        if (value == null || !value.isFinite()) {
+            writer.nullValue()
+        } else {
+            writer.value(value)
+        }
+    }
+
+    @FromJson
+    fun pillarScoresFromJson(reader: JsonReader): PillarScoresDto? {
+        if (reader.peek() == JsonReader.Token.NULL) {
+            reader.nextNull<Unit>()
+            return null
+        }
+        var trendMtf = 0
+        var momentum = 0
+        var bandarmologi = 0
+        var fundamental = -1
+        var riskReward = 0
+        var profileName = "SWING"
+        var dominantSignal: String? = null
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "trendMtf" -> trendMtf = readSafeInt(reader) ?: 0
+                "momentum" -> momentum = readSafeInt(reader) ?: 0
+                "bandarmologi" -> bandarmologi = readSafeInt(reader) ?: 0
+                "fundamental" -> fundamental = readSafeInt(reader) ?: -1
+                "riskReward" -> riskReward = readSafeInt(reader) ?: 0
+                "profileName" -> profileName = readSafeString(reader) ?: "SWING"
+                "dominantSignal" -> dominantSignal = readSafeString(reader)
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        return PillarScoresDto(
+            trendMtf = trendMtf,
+            momentum = momentum,
+            bandarmologi = bandarmologi,
+            fundamental = fundamental,
+            riskReward = riskReward,
+            profileName = profileName,
+            dominantSignal = dominantSignal
+        )
+    }
+
+    @ToJson
+    fun pillarScoresToJson(writer: JsonWriter, value: PillarScoresDto?) {
+        if (value == null) {
+            writer.nullValue()
+            return
+        }
+        writer.beginObject()
+        writer.name("trendMtf").value(value.trendMtf)
+        writer.name("momentum").value(value.momentum)
+        writer.name("bandarmologi").value(value.bandarmologi)
+        writer.name("fundamental")
+        if (value.fundamental < 0) writer.nullValue() else writer.value(value.fundamental)
+        writer.name("riskReward").value(value.riskReward)
+        writer.name("profileName").value(value.profileName)
+        writer.name("dominantSignal")
+        if (value.dominantSignal == null) writer.nullValue() else writer.value(value.dominantSignal)
+        writer.endObject()
+    }
+
+    private fun readSafeInt(reader: JsonReader): Int? {
+        return when (reader.peek()) {
+            JsonReader.Token.NULL -> {
+                reader.nextNull<Unit>()
+                null
+            }
+            JsonReader.Token.NUMBER -> {
+                val value = reader.nextDouble()
+                if (value.isFinite()) value.toInt() else null
+            }
+            JsonReader.Token.STRING -> {
+                reader.nextString().trim().toDoubleOrNull()?.takeIf { it.isFinite() }?.toInt()
+            }
+            else -> {
+                reader.skipValue()
+                null
+            }
+        }
+    }
+
+    private fun readSafeString(reader: JsonReader): String? {
+        return when (reader.peek()) {
+            JsonReader.Token.NULL -> {
+                reader.nextNull<Unit>()
+                null
+            }
+            JsonReader.Token.STRING -> reader.nextString()
+            else -> {
+                reader.skipValue()
+                null
+            }
+        }
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class HealthResponse(
+    val status: String? = null,
+    val service: String? = null,
+    val version: String? = null,
+    val syariahCount: Int? = null,
+    val serverTimeWib: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class RegimeResponse(
+    val status: String? = null,
+    val label: String? = null,
+    val exposureScale: Double? = null,
+    val close: Double? = null,
+    val sma50: Double? = null,
+    val sma200: Double? = null,
+    val gapPct: Double? = null,
+    val vol20Pct: Double? = null,
+    val asOf: String? = null,
+    val reason: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ScreenerResponse(
+    val updatedAt: String? = null,
+    val regime: String? = null,
+    val items: List<ScreenerItemDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ScreenerItemDto(
+    val ticker: String,
+    val name: String? = null,
+    val sector: String? = null,
+    val board: String? = null,
+    val isSyariah: Boolean = false,
+    val price: Double? = null,
+    val changePercent: Double? = null,
+    val asOf: String? = null,
+    val isIntradayBar: Boolean = false,
+    val verdict: String? = null,
+    val powerScore: Int? = null,
+    val vetoCapped: Boolean = false,
+    val vetoReasons: List<String> = emptyList(),
+    val entryPrice: Double? = null,
+    val stopLoss: Double? = null,
+    val takeProfit1: Double? = null,
+    val rsIhsg20d: Double? = null,
+    val netRiskReward: Double? = null,
+    val candlePattern: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class PillarScoresDto(
+    val trendMtf: Int,
+    val momentum: Int,
+    val bandarmologi: Int,
+    val fundamental: Int = -1,
+    val riskReward: Int,
+    val profileName: String = "SWING",
+    val dominantSignal: String? = null
+) {
+    val hasFundamentalData: Boolean
+        get() = fundamental >= 0
+
+    val fundamentalOrNull: Int?
+        get() = fundamental.takeIf { it >= 0 }
+}
+
+@JsonClass(generateAdapter = true)
+data class StockDetailResponse(
+    val ticker: String,
+    val name: String? = null,
+    val sector: String? = null,
+    val board: String? = null,
+    val isSyariah: Boolean = false,
+    val asOf: String? = null,
+    val isIntradayBar: Boolean = false,
+    val price: Double? = null,
+    val changePercent: Double? = null,
+    val powerScore: PowerScoreDto? = null,
+    val pillarScores: PillarScoresDto? = null,
+    val fiftyTwoWeekHigh: Double? = null,
+    val fiftyTwoWeekLow: Double? = null,
+    val distFrom52wHighPct: Double? = null,
+    val cek: CekDto? = null,
+    val levels: LevelsDto? = null,
+    val fundamental: FundamentalDto? = null,
+    val multiTimeframe: MultiTimeframeDto? = null,
+    val oscillators: ProOscillatorsDto? = null,
+    val bandarmologi: BandarmologiProxyDto? = null,
+    val backtest: BacktestSummaryDto? = null,
+    val candles: List<CandleDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class MultiTimeframeDto(
+    val weeklyTrend: String? = null,
+    val weeklyRsi14: Double? = null,
+    val weeklyMacdHist: Double? = null,
+    val dailyTrend: String? = null,
+    val alignment: String? = null,
+    val alignmentLabel: String? = null,
+    val divergence: String? = null,
+    val divergenceNote: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ProOscillatorsDto(
+    val adx14: Double? = null,
+    val plusDi14: Double? = null,
+    val minusDi14: Double? = null,
+    val trendStrength: String? = null,
+    val stochK: Double? = null,
+    val stochD: Double? = null,
+    val stochZone: String? = null,
+    val bbUpper: Double? = null,
+    val bbMiddle: Double? = null,
+    val bbLower: Double? = null,
+    val bbWidthPct: Double? = null,
+    val bbPositionPct: Double? = null,
+    val obvTrend: String? = null,
+    val isBollingerSqueeze: Boolean = false,
+    val candlePattern: String? = null,
+    val candlePatternBias: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class BandarmologiProxyDto(
+    val phase: String? = null,
+    val vwap20: Double? = null,
+    val vwap60: Double? = null,
+    val priceVsVwapPct: Double? = null,
+    val cmf20: Double? = null,
+    val volumeSpikeRatio: Double? = null,
+    val upDownVolRatio: Double? = null,
+    val obvTrend: String? = null,
+    val summaryNote: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class BacktestSummaryDto(
+    val totalTrades: Int = 0,
+    val wins: Int = 0,
+    val losses: Int = 0,
+    val winRatePct: Double? = null,
+    val profitFactor: Double? = null,
+    val avgReturnNetPct: Double? = null,
+    val cumulativeReturnPct: Double? = null,
+    val maxDrawdownPct: Double? = null,
+    val expectancyPct: Double? = null,
+    val sampleDays: Int = 0,
+    val strategyNote: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class PowerScoreDto(
+    val pct: Int? = null,
+    val rating: String? = null,
+    val vetoCapped: Boolean = false,
+    val vetoReasons: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class CekDto(
+    val verdict: String? = null,
+    val points: Int? = null,
+    val bullPoints: List<String> = emptyList(),
+    val bearPoints: List<String> = emptyList(),
+    val warnings: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class LevelsDto(
+    val swingSupport: Double? = null,
+    val swingResistance: Double? = null,
+    val poc60d: Double? = null,
+    val entryPullbackMa20: Double? = null,
+    val sl1xAtr: Double? = null,
+    val tp1: Double? = null,
+    val tp2: Double? = null,
+    val bepAfterTp1: Double? = null,
+    val trailingStopChandelier: Double? = null,
+    val netRiskRewardRatio: Double? = null,
+    val arbLimitPct: Double? = null,
+    val arbGapRisk: Boolean = false,
+    val entryFillOdds: EntryFillOddsDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class EntryFillOddsDto(
+    val targetEntry: Double? = null,
+    val distAtr: Double? = null,
+    val probability: String? = null,
+    val expiryDays: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class FundamentalDto(
+    val currency: String? = null,
+    val per: Double? = null,
+    val forwardPer: Double? = null,
+    val pbv: Double? = null,
+    val roePct: Double? = null,
+    val derRatio: Double? = null,
+    val dividendYieldPct: Double? = null,
+    val npmPct: Double? = null,
+    val fcfYieldPct: Double? = null,
+    val marketCapIdr: Double? = null,
+    val scorePct: Int? = null,
+    val forensicPenalty: Int? = null,
+    val filingNote: String? = null,
+    val highlights: List<String> = emptyList(),
+    val bankRatios: BankRatiosDto? = null,
+    val quarterly: List<QuarterlyMetricDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class BankRatiosDto(
+    val nimPct: Double? = null,
+    val npfGrossPct: Double? = null,
+    val carPct: Double? = null,
+    val casaPct: Double? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class QuarterlyMetricDto(
+    val period: String? = null,
+    val revenueGrowthPct: Double? = null,
+    val netIncomeGrowthPct: Double? = null,
+    val npmPct: Double? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CandleDto(
+    val timestamp: String,
+    val open: Double? = null,
+    val high: Double? = null,
+    val low: Double? = null,
+    val close: Double? = null,
+    val volume: Long? = null,
+    val sma20: Double? = null,
+    val sma50: Double? = null,
+    val sma200: Double? = null,
+    val rsi14: Double? = null,
+    val macd: Double? = null,
+    val macdSignal: Double? = null,
+    val macdHist: Double? = null,
+    val bbUpper: Double? = null,
+    val bbMiddle: Double? = null,
+    val bbLower: Double? = null,
+    val vwap20: Double? = null,
+    val stochK: Double? = null,
+    val stochD: Double? = null,
+    val adx14: Double? = null,
+    val plusDi14: Double? = null,
+    val minusDi14: Double? = null,
+    val obv: Double? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class TrackerReportResponse(
+    val totalRecords: Int = 0,
+    val pending: Int = 0,
+    val open: Int = 0,
+    val expiredUnfilled: Int = 0,
+    val filledCount: Int = 0,
+    val closedCount: Int = 0,
+    val fillRatePct: Double? = null,
+    val tp1HitCount: Int = 0,
+    val slHitCount: Int = 0,
+    val winRatePct: Double? = null,
+    val slRatePct: Double? = null,
+    val avgClosedReturnPct: Double? = null,
+    val byRegime: Map<String, RegimeBreakdownDto> = emptyMap()
+)
+
+@JsonClass(generateAdapter = true)
+data class RegimeBreakdownDto(
+    val total: Int = 0,
+    val filled: Int = 0,
+    val tp1: Int = 0,
+    val sl: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class TrackerRecordRequest(
+    val ticker: String,
+    val verdict: String? = null,
+    val powerScore: Int? = null,
+    val entryPrice: Double? = null,
+    val stopLoss: Double? = null,
+    val takeProfit1: Double? = null,
+    val regime: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class TrackerActionResponse(
+    val status: String? = null,
+    val message: String? = null,
+    val updatedCount: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class DeviceRegisterRequest(
+    val token: String,
+    val platform: String = "android",
+    val appVersion: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class DeviceRegisterResponse(
+    val status: String? = null,
+    val registeredDevices: Int? = null,
+    val fcmConfigured: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AiGenerateRequest(
+    val systemPrompt: String,
+    val userPrompt: String,
+    val expectJson: Boolean = true,
+    val temperature: Double = 0.25
+)
+
+@JsonClass(generateAdapter = true)
+data class AiGenerateResponse(
+    val status: String? = null,
+    val text: String? = null,
+    val model: String? = null,
+    val geminiConfigured: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AiChatTurnDto(
+    val role: String,
+    val text: String
+)
+
+@JsonClass(generateAdapter = true)
+data class AiChatRequest(
+    val systemPrompt: String,
+    val history: List<AiChatTurnDto> = emptyList(),
+    val message: String,
+    val temperature: Double = 0.35
+)
+
+@JsonClass(generateAdapter = true)
+data class AiChatResponse(
+    val status: String? = null,
+    val reply: String? = null,
+    val model: String? = null,
+    val geminiConfigured: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class StockbitRefreshedTokensDto(
+    val accessToken: String = "",
+    val refreshToken: String? = null,
+    val expiresAt: String? = null,
+    val expiresInSeconds: Long? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class StockbitStatusDto(
+    val configured: Boolean = false,
+    val valid: Boolean = false,
+    val expiresAt: String? = null,
+    val expiresInSeconds: Long? = null,
+    val circuitState: String = "CLOSED",
+    val retryAfterSeconds: Long? = null,
+    val ephemeral: Boolean = true,
+    val source: String? = null,
+    val message: String? = null,
+    val refreshedTokens: StockbitRefreshedTokensDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class StockbitRefreshResponseDto(
+    val refreshed: Boolean = false,
+    val accessToken: String? = null,
+    val refreshToken: String? = null,
+    val expiresAt: String? = null,
+    val expiresInSeconds: Long? = null,
+    val status: StockbitStatusDto? = null,
+    val message: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class StockbitBrokerRowDto(
+    val code: String = "",
+    val lots: Double = 0.0,
+    val value: Double = 0.0,
+    val avgPrice: Double = 0.0,
+    val type: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class StockbitBandarDto(
+    val sessionDate: String? = null,
+    val brokerAccDist: String? = null,
+    val top1AccDist: String? = null,
+    val top3AccDist: String? = null,
+    val top5AccDist: String? = null,
+    val totalBuyer: Int = 0,
+    val totalSeller: Int = 0,
+    val average: Double? = null,
+    val netForeignValue: Double? = null,
+    val brokersBuy: List<StockbitBrokerRowDto> = emptyList(),
+    val brokersSell: List<StockbitBrokerRowDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class StockbitOrderbookLevelDto(
+    val price: Double = 0.0,
+    val volume: Long = 0L,
+    val frequency: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class StockbitOrderbookDto(
+    val lastPrice: Double? = null,
+    val ara: Double? = null,
+    val arb: Double? = null,
+    val foreignBuy: Double? = null,
+    val foreignSell: Double? = null,
+    val netForeign: Double? = null,
+    val marketClosed: Boolean = false,
+    val bids: List<StockbitOrderbookLevelDto> = emptyList(),
+    val offers: List<StockbitOrderbookLevelDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class StockbitKeystatsDto(
+    val peRatio: Double? = null,
+    val pbv: Double? = null,
+    val roe: Double? = null,
+    val der: Double? = null,
+    val eps: Double? = null,
+    val netMargin: Double? = null,
+    val dividendYield: Double? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class StockbitEnrichmentDto(
+    val ticker: String = "",
+    val available: Boolean = false,
+    val reason: String? = null,
+    val status: StockbitStatusDto? = null,
+    val bandar: StockbitBandarDto? = null,
+    val orderbook: StockbitOrderbookDto? = null,
+    val keystats: StockbitKeystatsDto? = null,
+    val overlayWarning: String? = null,
+    val refreshedTokens: StockbitRefreshedTokensDto? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AlphaTargetProgressDto(
+    @Json(name = "goal_effective_n") val goalEffectiveN: Int = 300,
+    @Json(name = "raw_collected") val rawCollected: Int = 0,
+    @Json(name = "raw_mature") val rawMature: Int = 0,
+    @Json(name = "effective_collected") val effectiveCollected: Int = 0,
+    @Json(name = "effective_mature") val effectiveMature: Int = 0,
+    @Json(name = "pct_complete") val pctComplete: Double = 0.0,
+    @Json(name = "est_ready_date_wib") val estReadyDateWib: String? = null,
+    @Json(name = "alert_ready") val alertReady: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class AlphaLiveProgressDto(
+    val status: String = "COLLECTING",
+    @Json(name = "contract_version") val contractVersion: String = "LIVE_EVAL_V1.1",
+    @Json(name = "engine_version") val engineVersion: String = "v1",
+    @Json(name = "distinct_live_days") val distinctLiveDays: Int = 0,
+    @Json(name = "distinct_live_tickers") val distinctLiveTickers: Int = 0,
+    @Json(name = "broker_snapshots_persisted") val brokerSnapshotsPersisted: Int = 0,
+    @Json(name = "paper_portfolio_active") val paperPortfolioActive: Int = 0,
+    @Json(name = "target_1_pillar_calibration") val target1PillarCalibration: AlphaTargetProgressDto? = null,
+    @Json(name = "target_2_decision_edge") val target2DecisionEdge: AlphaTargetProgressDto? = null,
+    @Json(name = "checked_at_wib") val checkedAtWib: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AlphaWarehouseStatusDto(
+    val status: String = "OK",
+    @Json(name = "broker_snapshots") val brokerSnapshots: Int = 0,
+    @Json(name = "daily_extremes_days") val dailyExtremesDays: Int = 0,
+    @Json(name = "foreign_flow_rows") val foreignFlowRows: Int = 0,
+    @Json(name = "corporate_catalysts_archived") val corporateCatalystsArchived: Int = 0,
+    @Json(name = "checked_at_wib") val checkedAtWib: String? = null
+)

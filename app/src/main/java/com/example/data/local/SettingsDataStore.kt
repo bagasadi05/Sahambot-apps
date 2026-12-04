@@ -1,0 +1,472 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.backup.BackupAppSettings
+import java.io.IOException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "sahambot_prefs")
+
+enum class DataSourceMode {
+    STANDALONE_YAHOO,
+    SAHAM_BOT_SERVER
+}
+
+enum class ExperienceMode(val label: String, val shortDesc: String) {
+    PEMULA("Pemula", "Bahasa awam, Cek 5 Detik Anti-FOMO, Preset Modal & Kamus"),
+    PRO("Pro", "Kuantitatif penuh: 12-Faktor Q1–Q5, 6 Pilar, VaR95/ES95, Live IC")
+}
+
+enum class AppThemeMode(val label: String) {
+    SYSTEM("Sistem"),
+    DARK("Gelap"),
+    LIGHT("Terang")
+}
+
+enum class WidgetDisplayMode(val label: String) {
+    WATCHLIST("Pantauan"),
+    PORTFOLIO("P&L Portofolio"),
+    COMBINED("Gabungan")
+}
+
+enum class TradingProfile(
+    val label: String,
+    val shortDesc: String,
+    val minPowerScoreRiskOn: Int,
+    val minPowerScoreDefensive: Int,
+    val minNetRiskReward: Double,
+    val riskScale: Double
+) {
+    DEFENSIVE(
+        label = "Defensif",
+        shortDesc = "Konservatif • R:R ≥ 1,8 • Tren 1W",
+        minPowerScoreRiskOn = 50,
+        minPowerScoreDefensive = 65,
+        minNetRiskReward = 1.8,
+        riskScale = 0.7
+    ),
+    SWING(
+        label = "Swing",
+        shortDesc = "Seimbang • R:R ≥ 1,5 • 6 Pilar",
+        minPowerScoreRiskOn = 40,
+        minPowerScoreDefensive = 55,
+        minNetRiskReward = 1.5,
+        riskScale = 1.0
+    ),
+    AGGRESSIVE(
+        label = "Agresif",
+        shortDesc = "Momentum • R:R ≥ 1,2 • Responsif",
+        minPowerScoreRiskOn = 30,
+        minPowerScoreDefensive = 45,
+        minNetRiskReward = 1.2,
+        riskScale = 1.2
+    )
+}
+
+data class UserSettings(
+    val dataSourceMode: DataSourceMode = DataSourceMode.STANDALONE_YAHOO,
+    val experienceMode: ExperienceMode = ExperienceMode.PEMULA,
+    val baseUrl: String = "",
+    val apiKey: String = "",
+    val backupBaseUrl: String = "",
+    val backupApiKey: String = "",
+    val stockbitAccessToken: String = "",
+    val stockbitRefreshToken: String = "",
+    val defaultCapitalIdr: Double = 2_500_000.0,
+    val defaultRiskPct: Double = 1.0,
+    val syariahOnlyDefault: Boolean = true,
+    val tradingProfile: TradingProfile = TradingProfile.SWING,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val hasCompletedOnboarding: Boolean = false,
+    val hidePortfolioBalance: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val backgroundAlertsEnabled: Boolean = true,
+    val backgroundAlertsMarketHoursOnly: Boolean = true,
+    val autoMorningReportEnabled: Boolean = true,
+    val autoClosingReportEnabled: Boolean = true,
+    val dividendExDateReminderEnabled: Boolean = true,
+    val widgetDisplayMode: WidgetDisplayMode = WidgetDisplayMode.COMBINED,
+    val widgetPinnedTickers: String = "",
+    val widgetHideAmounts: Boolean = false,
+    val freeBalanceIdr: Double = 0.0
+) {
+    val effectiveFreeBalanceIdr: Double
+        get() = if (freeBalanceIdr > 0.0) freeBalanceIdr else defaultCapitalIdr
+}
+
+class SettingsDataStore(private val context: Context) {
+    private object Keys {
+        val DATA_SOURCE_MODE = stringPreferencesKey("data_source_mode")
+        val EXPERIENCE_MODE = stringPreferencesKey("experience_mode")
+        val BASE_URL = stringPreferencesKey("base_url")
+        val API_KEY_ENC = stringPreferencesKey("api_key_enc")
+        val BACKUP_BASE_URL = stringPreferencesKey("backup_base_url")
+        val BACKUP_API_KEY_ENC = stringPreferencesKey("backup_api_key_enc")
+        val STOCKBIT_ACCESS_TOKEN_ENC = stringPreferencesKey("stockbit_access_token_enc")
+        val STOCKBIT_REFRESH_TOKEN_ENC = stringPreferencesKey("stockbit_refresh_token_enc")
+        val DEFAULT_CAPITAL_IDR = doublePreferencesKey("default_capital_idr")
+        val FREE_BALANCE_IDR = doublePreferencesKey("free_balance_idr")
+        val DEFAULT_RISK_PCT = doublePreferencesKey("default_risk_pct")
+        val SYARIAH_ONLY_DEFAULT = booleanPreferencesKey("syariah_only_default")
+        val TRADING_PROFILE = stringPreferencesKey("trading_profile")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
+        val HIDE_PORTFOLIO_BALANCE = booleanPreferencesKey("hide_portfolio_balance")
+        val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        val BACKGROUND_ALERTS_ENABLED = booleanPreferencesKey("background_alerts_enabled")
+        val BACKGROUND_ALERTS_MARKET_HOURS_ONLY = booleanPreferencesKey("background_alerts_market_hours_only")
+        val AUTO_MORNING_REPORT_ENABLED = booleanPreferencesKey("auto_morning_report_enabled")
+        val AUTO_CLOSING_REPORT_ENABLED = booleanPreferencesKey("auto_closing_report_enabled")
+        val DIVIDEND_EX_DATE_REMINDER_ENABLED = booleanPreferencesKey("dividend_ex_date_reminder_enabled")
+        val WIDGET_DISPLAY_MODE = stringPreferencesKey("widget_display_mode")
+        val WIDGET_PINNED_TICKERS = stringPreferencesKey("widget_pinned_tickers")
+        val WIDGET_HIDE_AMOUNTS = booleanPreferencesKey("widget_hide_amounts")
+    }
+
+    val settingsFlow: Flow<UserSettings> = context.dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { prefs ->
+            val modeRaw = prefs[Keys.DATA_SOURCE_MODE]
+            val mode = runCatching {
+                if (modeRaw != null) DataSourceMode.valueOf(modeRaw) else DataSourceMode.STANDALONE_YAHOO
+            }.getOrDefault(DataSourceMode.STANDALONE_YAHOO)
+
+            val expRaw = prefs[Keys.EXPERIENCE_MODE]
+            val expMode = runCatching {
+                if (expRaw != null) ExperienceMode.valueOf(expRaw) else ExperienceMode.PEMULA
+            }.getOrDefault(ExperienceMode.PEMULA)
+
+            val profileRaw = prefs[Keys.TRADING_PROFILE]
+            val profile = runCatching {
+                if (profileRaw != null) TradingProfile.valueOf(profileRaw) else TradingProfile.SWING
+            }.getOrDefault(TradingProfile.SWING)
+
+            val themeRaw = prefs[Keys.THEME_MODE]
+            val themeMode = runCatching {
+                if (themeRaw != null) AppThemeMode.valueOf(themeRaw) else AppThemeMode.DARK
+            }.getOrDefault(AppThemeMode.DARK)
+
+            val widgetModeRaw = prefs[Keys.WIDGET_DISPLAY_MODE]
+            val widgetMode = runCatching {
+                if (widgetModeRaw != null) WidgetDisplayMode.valueOf(widgetModeRaw) else WidgetDisplayMode.COMBINED
+            }.getOrDefault(WidgetDisplayMode.COMBINED)
+
+            UserSettings(
+                dataSourceMode = mode,
+                experienceMode = expMode,
+                baseUrl = prefs[Keys.BASE_URL] ?: "",
+                apiKey = CryptoHelper.decrypt(prefs[Keys.API_KEY_ENC] ?: ""),
+                backupBaseUrl = prefs[Keys.BACKUP_BASE_URL] ?: "",
+                backupApiKey = CryptoHelper.decrypt(prefs[Keys.BACKUP_API_KEY_ENC] ?: ""),
+                stockbitAccessToken = CryptoHelper.decrypt(prefs[Keys.STOCKBIT_ACCESS_TOKEN_ENC] ?: ""),
+                stockbitRefreshToken = CryptoHelper.decrypt(prefs[Keys.STOCKBIT_REFRESH_TOKEN_ENC] ?: ""),
+                defaultCapitalIdr = prefs[Keys.DEFAULT_CAPITAL_IDR] ?: 2_500_000.0,
+                defaultRiskPct = prefs[Keys.DEFAULT_RISK_PCT] ?: 1.0,
+                syariahOnlyDefault = prefs[Keys.SYARIAH_ONLY_DEFAULT] ?: true,
+                tradingProfile = profile,
+                themeMode = themeMode,
+                hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
+                hidePortfolioBalance = prefs[Keys.HIDE_PORTFOLIO_BALANCE] ?: false,
+                appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
+                backgroundAlertsEnabled = prefs[Keys.BACKGROUND_ALERTS_ENABLED] ?: true,
+                backgroundAlertsMarketHoursOnly = prefs[Keys.BACKGROUND_ALERTS_MARKET_HOURS_ONLY] ?: true,
+                autoMorningReportEnabled = prefs[Keys.AUTO_MORNING_REPORT_ENABLED] ?: true,
+                autoClosingReportEnabled = prefs[Keys.AUTO_CLOSING_REPORT_ENABLED] ?: true,
+                dividendExDateReminderEnabled = prefs[Keys.DIVIDEND_EX_DATE_REMINDER_ENABLED] ?: true,
+                widgetDisplayMode = widgetMode,
+                widgetPinnedTickers = prefs[Keys.WIDGET_PINNED_TICKERS] ?: "",
+                widgetHideAmounts = prefs[Keys.WIDGET_HIDE_AMOUNTS] ?: false,
+                freeBalanceIdr = prefs[Keys.FREE_BALANCE_IDR] ?: 0.0
+            )
+        }
+
+    suspend fun saveDataSourceMode(mode: DataSourceMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DATA_SOURCE_MODE] = mode.name
+        }
+    }
+
+    suspend fun saveExperienceMode(mode: ExperienceMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.EXPERIENCE_MODE] = mode.name
+        }
+    }
+
+    suspend fun saveCapitalPreset(capitalIdr: Double) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_CAPITAL_IDR] = capitalIdr.coerceAtLeast(100_000.0)
+        }
+    }
+
+    suspend fun saveFreeBalanceIdr(balanceIdr: Double) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.FREE_BALANCE_IDR] = balanceIdr.coerceAtLeast(0.0)
+        }
+    }
+
+    suspend fun setAutoReportsConfig(
+        morningEnabled: Boolean,
+        closingEnabled: Boolean,
+        dividendReminderEnabled: Boolean
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AUTO_MORNING_REPORT_ENABLED] = morningEnabled
+            prefs[Keys.AUTO_CLOSING_REPORT_ENABLED] = closingEnabled
+            prefs[Keys.DIVIDEND_EX_DATE_REMINDER_ENABLED] = dividendReminderEnabled
+        }
+    }
+
+    suspend fun saveTradingProfile(profile: TradingProfile) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.TRADING_PROFILE] = profile.name
+        }
+    }
+
+    suspend fun saveThemeMode(themeMode: AppThemeMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = themeMode.name
+        }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.HAS_COMPLETED_ONBOARDING] = completed
+        }
+    }
+
+    suspend fun setHidePortfolioBalance(hidden: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.HIDE_PORTFOLIO_BALANCE] = hidden
+        }
+    }
+
+    suspend fun setAppLockEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.APP_LOCK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setBackgroundAlerts(enabled: Boolean, marketHoursOnly: Boolean? = null) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.BACKGROUND_ALERTS_ENABLED] = enabled
+            if (marketHoursOnly != null) {
+                prefs[Keys.BACKGROUND_ALERTS_MARKET_HOURS_ONLY] = marketHoursOnly
+            }
+        }
+    }
+
+    suspend fun saveServerConfig(
+        baseUrl: String,
+        apiKey: String,
+        backupBaseUrl: String = "",
+        backupApiKey: String = ""
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.BASE_URL] = baseUrl.trim()
+            prefs[Keys.API_KEY_ENC] = CryptoHelper.encrypt(apiKey.trim())
+            prefs[Keys.BACKUP_BASE_URL] = backupBaseUrl.trim()
+            prefs[Keys.BACKUP_API_KEY_ENC] = CryptoHelper.encrypt(backupApiKey.trim())
+        }
+    }
+
+    suspend fun updateStockbitAccessToken(token: String) {
+        val cleaned = StockbitJwtHelper.stripBearerPrefix(token)
+        context.dataStore.edit { prefs ->
+            prefs[Keys.STOCKBIT_ACCESS_TOKEN_ENC] = if (cleaned.isEmpty()) {
+                ""
+            } else {
+                CryptoHelper.encrypt(cleaned)
+            }
+        }
+    }
+
+    suspend fun updateStockbitRefreshToken(token: String) {
+        val cleaned = StockbitJwtHelper.stripBearerPrefix(token)
+        context.dataStore.edit { prefs ->
+            prefs[Keys.STOCKBIT_REFRESH_TOKEN_ENC] = if (cleaned.isEmpty()) {
+                ""
+            } else {
+                CryptoHelper.encrypt(cleaned)
+            }
+        }
+    }
+
+    suspend fun updateStockbitTokens(accessToken: String, refreshToken: String? = null) {
+        val cleanedAccess = StockbitJwtHelper.stripBearerPrefix(accessToken)
+        val cleanedRefresh = refreshToken?.let { StockbitJwtHelper.stripBearerPrefix(it) }
+        context.dataStore.edit { prefs ->
+            prefs[Keys.STOCKBIT_ACCESS_TOKEN_ENC] = if (cleanedAccess.isEmpty()) {
+                ""
+            } else {
+                CryptoHelper.encrypt(cleanedAccess)
+            }
+            if (cleanedRefresh != null) {
+                prefs[Keys.STOCKBIT_REFRESH_TOKEN_ENC] = if (cleanedRefresh.isEmpty()) {
+                    ""
+                } else {
+                    CryptoHelper.encrypt(cleanedRefresh)
+                }
+            }
+        }
+    }
+
+    suspend fun setSyariahOnlyDefault(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SYARIAH_ONLY_DEFAULT] = enabled
+        }
+    }
+
+    suspend fun saveTradingPreferences(
+        capitalIdr: Double,
+        riskPct: Double,
+        syariahOnlyDefault: Boolean,
+        tradingProfile: TradingProfile? = null,
+        freeBalanceIdr: Double? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_CAPITAL_IDR] = capitalIdr.coerceAtLeast(100_000.0)
+            prefs[Keys.DEFAULT_RISK_PCT] = riskPct.coerceIn(0.25, 10.0)
+            prefs[Keys.SYARIAH_ONLY_DEFAULT] = syariahOnlyDefault
+            if (tradingProfile != null) {
+                prefs[Keys.TRADING_PROFILE] = tradingProfile.name
+            }
+            if (freeBalanceIdr != null) {
+                prefs[Keys.FREE_BALANCE_IDR] = freeBalanceIdr.coerceAtLeast(0.0)
+            }
+        }
+    }
+
+    suspend fun saveWidgetPreferences(
+        displayMode: WidgetDisplayMode,
+        pinnedTickers: String,
+        hideAmounts: Boolean
+    ) {
+        val cleanedTickers = pinnedTickers
+            .split(",", " ", ";")
+            .map { it.trim().uppercase().removeSuffix(".JK") }
+            .filter { it.length in 3..6 }
+            .distinct()
+            .take(3)
+            .joinToString(",")
+        context.dataStore.edit { prefs ->
+            prefs[Keys.WIDGET_DISPLAY_MODE] = displayMode.name
+            prefs[Keys.WIDGET_PINNED_TICKERS] = cleanedTickers
+            prefs[Keys.WIDGET_HIDE_AMOUNTS] = hideAmounts
+        }
+    }
+
+    suspend fun restoreSettings(backup: BackupAppSettings) {
+        val dataSourceMode = runCatching {
+            DataSourceMode.valueOf(backup.dataSourceMode)
+        }.getOrDefault(DataSourceMode.STANDALONE_YAHOO)
+        val experienceMode = runCatching {
+            ExperienceMode.valueOf(backup.experienceMode)
+        }.getOrDefault(ExperienceMode.PEMULA)
+        val tradingProfile = runCatching {
+            TradingProfile.valueOf(backup.tradingProfile)
+        }.getOrDefault(TradingProfile.SWING)
+        val themeMode = runCatching {
+            AppThemeMode.valueOf(backup.themeMode)
+        }.getOrDefault(AppThemeMode.DARK)
+        val widgetDisplayMode = runCatching {
+            WidgetDisplayMode.valueOf(backup.widgetDisplayMode)
+        }.getOrDefault(WidgetDisplayMode.COMBINED)
+        val cleanedTickers = backup.widgetPinnedTickers
+            .split(",", " ", ";")
+            .map { it.trim().uppercase().removeSuffix(".JK") }
+            .filter { it.length in 3..6 }
+            .distinct()
+            .take(3)
+            .joinToString(",")
+
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DATA_SOURCE_MODE] = dataSourceMode.name
+            prefs[Keys.EXPERIENCE_MODE] = experienceMode.name
+            prefs[Keys.BASE_URL] = backup.baseUrl.trim()
+            if (backup.apiKey.isNotBlank()) {
+                prefs[Keys.API_KEY_ENC] = CryptoHelper.encrypt(backup.apiKey.trim())
+            }
+            prefs[Keys.DEFAULT_CAPITAL_IDR] = backup.defaultCapitalIdr.coerceAtLeast(100_000.0)
+            prefs[Keys.DEFAULT_RISK_PCT] = backup.defaultRiskPct.coerceIn(0.25, 10.0)
+            prefs[Keys.SYARIAH_ONLY_DEFAULT] = backup.syariahOnlyDefault
+            prefs[Keys.TRADING_PROFILE] = tradingProfile.name
+            prefs[Keys.THEME_MODE] = themeMode.name
+            prefs[Keys.HAS_COMPLETED_ONBOARDING] = backup.hasCompletedOnboarding
+            prefs[Keys.HIDE_PORTFOLIO_BALANCE] = backup.hidePortfolioBalance
+            prefs[Keys.APP_LOCK_ENABLED] = backup.appLockEnabled
+            prefs[Keys.BACKGROUND_ALERTS_ENABLED] = backup.backgroundAlertsEnabled
+            prefs[Keys.BACKGROUND_ALERTS_MARKET_HOURS_ONLY] = backup.backgroundAlertsMarketHoursOnly
+            prefs[Keys.AUTO_MORNING_REPORT_ENABLED] = backup.autoMorningReportEnabled
+            prefs[Keys.AUTO_CLOSING_REPORT_ENABLED] = backup.autoClosingReportEnabled
+            prefs[Keys.DIVIDEND_EX_DATE_REMINDER_ENABLED] = backup.dividendExDateReminderEnabled
+            prefs[Keys.WIDGET_DISPLAY_MODE] = widgetDisplayMode.name
+            prefs[Keys.WIDGET_PINNED_TICKERS] = cleanedTickers
+            prefs[Keys.WIDGET_HIDE_AMOUNTS] = backup.widgetHideAmounts
+            // Intentionally preserve existing Keys.STOCKBIT_ACCESS_TOKEN_ENC and Keys.STOCKBIT_REFRESH_TOKEN_ENC on device during restore.
+        }
+    }
+}
+
+object StockbitJwtHelper {
+    private val expFieldRegex = Regex(""""exp"\s*:\s*(\d+(?:\.\d+)?)""")
+
+    fun stripBearerPrefix(token: String): String {
+        val trimmed = token.trim()
+        return if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
+            trimmed.substring(7).trim()
+        } else {
+            trimmed
+        }
+    }
+
+    fun decodeExpiryEpochSec(token: String): Long? {
+        val cleaned = stripBearerPrefix(token)
+        if (cleaned.isEmpty()) return null
+        val parts = cleaned.split('.')
+        if (parts.size < 2) return null
+        val payloadSegment = parts[1].trim()
+        if (payloadSegment.isEmpty()) return null
+        val decodedBytes = decodeBase64Url(payloadSegment) ?: return null
+        val payloadJson = runCatching { String(decodedBytes, Charsets.UTF_8) }.getOrNull() ?: return null
+        val match = expFieldRegex.find(payloadJson) ?: return null
+        val rawNumber = match.groupValues.getOrNull(1) ?: return null
+        return rawNumber.toLongOrNull() ?: rawNumber.toDoubleOrNull()?.toLong()
+    }
+
+    fun remainingMinutes(
+        token: String,
+        nowEpochSec: Long = System.currentTimeMillis() / 1000L
+    ): Long? {
+        val expEpochSec = decodeExpiryEpochSec(token) ?: return null
+        val diffSec = expEpochSec - nowEpochSec
+        return if (diffSec <= 0L) 0L else diffSec / 60L
+    }
+
+    private fun decodeBase64Url(segment: String): ByteArray? {
+        val padded = when (segment.length % 4) {
+            2 -> "$segment=="
+            3 -> "$segment="
+            else -> segment
+        }
+        return runCatching {
+            java.util.Base64.getUrlDecoder().decode(padded)
+        }.recoverCatching {
+            android.util.Base64.decode(
+                segment,
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+            )
+        }.getOrNull()
+    }
+}

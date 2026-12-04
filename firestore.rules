@@ -1,0 +1,293 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidTicker(t) {
+      return t is string && t.size() >= 2 && t.size() <= 12 && t.matches('^[A-Z0-9\\-\\.]+$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.syncVersion is int && data.syncVersion >= 1 && data.syncVersion <= 100 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 180)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWatchlistItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidTicker(data.ticker) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.syariah is bool &&
+        (!('lastPrice' in data) || (data.lastPrice is number && data.lastPrice >= 0)) &&
+        (!('changePercent' in data) || (data.changePercent is number && data.changePercent >= -100 && data.changePercent <= 1000)) &&
+        (!('verdict' in data) || (data.verdict is string && data.verdict.size() <= 40)) &&
+        (!('powerScore' in data) || (data.powerScore is int && data.powerScore >= 0 && data.powerScore <= 100)) &&
+        (!('asOf' in data) || (data.asOf is string && data.asOf.size() <= 40)) &&
+        data.addedAt is int && data.addedAt >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPositionItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidTicker(data.ticker) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.syariah is bool &&
+        data.status in ['MATCHED', 'OPEN'] &&
+        data.orderValidity in ['DAY', 'GTC'] &&
+        data.lots is int && data.lots >= 1 && data.lots <= 10000000 &&
+        data.entryPrice is number && data.entryPrice > 0 &&
+        data.stopLoss is number && data.stopLoss >= 0 &&
+        data.takeProfit1 is number && data.takeProfit1 >= 0 &&
+        data.orderDateWib is string && data.orderDateWib.size() >= 8 && data.orderDateWib.size() <= 24 &&
+        (!('lastPrice' in data) || (data.lastPrice is number && data.lastPrice >= 0)) &&
+        data.notes is string && data.notes.size() <= 400 &&
+        data.localCreatedAt is int && data.localCreatedAt >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRealizedTradeItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidTicker(data.ticker) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.syariah is bool &&
+        data.lots is int && data.lots >= 1 && data.lots <= 10000000 &&
+        data.entryPrice is number && data.entryPrice > 0 &&
+        data.exitPrice is number && data.exitPrice > 0 &&
+        data.buyCostIdr is number && data.buyCostIdr >= 0 &&
+        data.sellProceedsNetIdr is number && data.sellProceedsNetIdr >= 0 &&
+        data.realizedPnlIdr is number &&
+        data.realizedPnlPct is number &&
+        data.buyDateWib is string && data.buyDateWib.size() >= 8 && data.buyDateWib.size() <= 24 &&
+        data.sellDateWib is string && data.sellDateWib.size() >= 8 && data.sellDateWib.size() <= 24 &&
+        data.notes is string && data.notes.size() <= 400 &&
+        data.closedAt is int && data.closedAt >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDividendItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidTicker(data.ticker) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.lots is int && data.lots >= 1 && data.lots <= 10000000 &&
+        data.dividendPerShare is number && data.dividendPerShare > 0 &&
+        data.grossAmountIdr is number && data.grossAmountIdr >= 0 &&
+        data.taxPct is number && data.taxPct >= 0 && data.taxPct <= 50 &&
+        data.netAmountIdr is number && data.netAmountIdr >= 0 &&
+        data.payDateWib is string && data.payDateWib.size() >= 8 && data.payDateWib.size() <= 24 &&
+        data.notes is string && data.notes.size() <= 400 &&
+        data.recordedAt is int && data.recordedAt >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPriceAlertItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidTicker(data.ticker) &&
+        data.stockName is string && data.stockName.size() >= 1 && data.stockName.size() <= 140 &&
+        data.condition in ['ABOVE', 'BELOW'] &&
+        data.targetPrice is number && data.targetPrice > 0 &&
+        data.active is bool &&
+        (!('triggeredAt' in data) || (data.triggeredAt is int && data.triggeredAt >= 0)) &&
+        (!('triggeredPrice' in data) || (data.triggeredPrice is number && data.triggeredPrice >= 0)) &&
+        data.notes is string && data.notes.size() <= 400 &&
+        data.localCreatedAt is int && data.localCreatedAt >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSyariahOverrideItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isValidTicker(data.ticker) &&
+        data.syariah is bool &&
+        data.desPeriod is string && data.desPeriod.size() <= 60 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        data.localUpdatedAt is int && data.localUpdatedAt >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'syncVersion', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'syncVersion', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'syncVersion', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /watchlist/{ticker} {
+        allow get: if isOwner(userId) && isValidId(ticker);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(ticker) &&
+          incoming().keys().hasAll(['userId', 'ticker', 'name', 'syariah', 'addedAt', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'ticker', 'name', 'syariah', 'lastPrice', 'changePercent', 'verdict', 'powerScore', 'asOf', 'addedAt', 'createdAt', 'updatedAt']) &&
+          isValidWatchlistItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(ticker) &&
+          isValidWatchlistItem(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().ticker == existing().ticker &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'syariah', 'lastPrice', 'changePercent', 'verdict', 'powerScore', 'asOf', 'addedAt', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(ticker);
+      }
+
+      match /positions/{posId} {
+        allow get: if isOwner(userId) && isValidId(posId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(posId) &&
+          incoming().keys().hasAll(['userId', 'ticker', 'name', 'syariah', 'status', 'orderValidity', 'lots', 'entryPrice', 'stopLoss', 'takeProfit1', 'orderDateWib', 'notes', 'localCreatedAt', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'ticker', 'name', 'syariah', 'status', 'orderValidity', 'lots', 'entryPrice', 'stopLoss', 'takeProfit1', 'orderDateWib', 'lastPrice', 'notes', 'localCreatedAt', 'createdAt', 'updatedAt']) &&
+          isValidPositionItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(posId) &&
+          isValidPositionItem(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().ticker == existing().ticker &&
+          incoming().localCreatedAt == existing().localCreatedAt &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'syariah', 'status', 'orderValidity', 'lots', 'entryPrice', 'stopLoss', 'takeProfit1', 'orderDateWib', 'lastPrice', 'notes', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(posId);
+      }
+
+      match /realized_trades/{tradeId} {
+        allow get: if isOwner(userId) && isValidId(tradeId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(tradeId) &&
+          incoming().keys().hasAll(['userId', 'ticker', 'name', 'syariah', 'lots', 'entryPrice', 'exitPrice', 'buyCostIdr', 'sellProceedsNetIdr', 'realizedPnlIdr', 'realizedPnlPct', 'buyDateWib', 'sellDateWib', 'notes', 'closedAt', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'ticker', 'name', 'syariah', 'lots', 'entryPrice', 'exitPrice', 'buyCostIdr', 'sellProceedsNetIdr', 'realizedPnlIdr', 'realizedPnlPct', 'buyDateWib', 'sellDateWib', 'notes', 'closedAt', 'createdAt', 'updatedAt']) &&
+          isValidRealizedTradeItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(tradeId) &&
+          isValidRealizedTradeItem(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().ticker == existing().ticker &&
+          incoming().closedAt == existing().closedAt &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(tradeId);
+      }
+
+      match /dividends/{divId} {
+        allow get: if isOwner(userId) && isValidId(divId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(divId) &&
+          incoming().keys().hasAll(['userId', 'ticker', 'name', 'lots', 'dividendPerShare', 'grossAmountIdr', 'taxPct', 'netAmountIdr', 'payDateWib', 'notes', 'recordedAt', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'ticker', 'name', 'lots', 'dividendPerShare', 'grossAmountIdr', 'taxPct', 'netAmountIdr', 'payDateWib', 'notes', 'recordedAt', 'createdAt', 'updatedAt']) &&
+          isValidDividendItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(divId) &&
+          isValidDividendItem(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().ticker == existing().ticker &&
+          incoming().recordedAt == existing().recordedAt &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lots', 'dividendPerShare', 'grossAmountIdr', 'taxPct', 'netAmountIdr', 'payDateWib', 'notes', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(divId);
+      }
+
+      match /price_alerts/{alertId} {
+        allow get: if isOwner(userId) && isValidId(alertId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(alertId) &&
+          incoming().keys().hasAll(['userId', 'ticker', 'stockName', 'condition', 'targetPrice', 'active', 'notes', 'localCreatedAt', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'ticker', 'stockName', 'condition', 'targetPrice', 'active', 'triggeredAt', 'triggeredPrice', 'notes', 'localCreatedAt', 'createdAt', 'updatedAt']) &&
+          isValidPriceAlertItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(alertId) &&
+          isValidPriceAlertItem(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().ticker == existing().ticker &&
+          incoming().localCreatedAt == existing().localCreatedAt &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['stockName', 'condition', 'targetPrice', 'active', 'triggeredAt', 'triggeredPrice', 'notes', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(alertId);
+      }
+
+      match /syariah_overrides/{ticker} {
+        allow get: if isOwner(userId) && isValidId(ticker);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(ticker) &&
+          incoming().keys().hasAll(['userId', 'ticker', 'syariah', 'desPeriod', 'notes', 'localUpdatedAt', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'ticker', 'syariah', 'desPeriod', 'notes', 'localUpdatedAt', 'createdAt', 'updatedAt']) &&
+          isValidSyariahOverrideItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(ticker) &&
+          isValidSyariahOverrideItem(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().ticker == existing().ticker &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['syariah', 'desPeriod', 'notes', 'localUpdatedAt', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(ticker);
+      }
+    }
+  }
+}

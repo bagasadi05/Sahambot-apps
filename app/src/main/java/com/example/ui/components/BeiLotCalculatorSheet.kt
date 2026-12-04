@@ -1,0 +1,525 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.domain.BeiPricing
+import com.example.domain.ScalingStrategy
+import com.example.ui.theme.CoralBearish
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ElevatedNavy
+import com.example.ui.theme.EmeraldBullish
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.MetricValueStyle
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.SlateSurface
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WarmAmber
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun BeiLotCalculatorSheet(
+    ticker: String,
+    defaultCapitalIdr: Double,
+    defaultRiskPct: Double,
+    initialEntry: Double,
+    initialStopLoss: Double,
+    initialTp1: Double,
+    onDismiss: () -> Unit,
+    onSaveOrderToPortfolio: (lots: Int, entry: Double, sl: Double, tp1: Double, validity: String) -> Unit,
+    onSavePositionWithStatus: ((lots: Int, entry: Double, sl: Double, tp1: Double, validity: String, status: String) -> Unit)? = null
+) {
+    var capitalStr by remember { mutableStateOf(defaultCapitalIdr.toLong().toString()) }
+    var riskPctStr by remember { mutableStateOf(defaultRiskPct.toString()) }
+    var entryStr by remember {
+        mutableStateOf(
+            if (initialEntry > 0) BeiPricing.roundToBeiFraction(initialEntry).toInt().toString() else ""
+        )
+    }
+    var slStr by remember {
+        mutableStateOf(
+            if (initialStopLoss > 0) BeiPricing.roundToBeiFraction(initialStopLoss).toInt().toString() else ""
+        )
+    }
+    var tp1Str by remember {
+        mutableStateOf(
+            if (initialTp1 > 0) BeiPricing.roundToBeiFraction(initialTp1).toInt().toString() else ""
+        )
+    }
+    var orderValidity by remember { mutableStateOf("DAY") }
+    var orderStatus by remember { mutableStateOf("OPEN") }
+
+    val plan = remember(capitalStr, riskPctStr, entryStr, slStr, tp1Str) {
+        BeiPricing.calculateLotPlan(
+            capitalIdr = capitalStr.toDoubleOrNull() ?: 0.0,
+            maxRiskPct = riskPctStr.toDoubleOrNull() ?: 0.0,
+            rawEntry = entryStr.toDoubleOrNull() ?: 0.0,
+            rawStopLoss = slStr.toDoubleOrNull() ?: 0.0,
+            rawTp1 = tp1Str.toDoubleOrNull() ?: 0.0
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = SlateSurface,
+        contentColor = TextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Kalkulator Lot & Fee BEI — $ticker",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Otomatis membulatkan harga ke fraksi Peraturan II-A BEI serta menghitung fee beli 0,15% & fee jual 0,25%.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = capitalStr,
+                    onValueChange = { capitalStr = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Modal (IDR)") },
+                    textStyle = MetricValueStyle,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1.4f)
+                )
+                OutlinedTextField(
+                    value = riskPctStr,
+                    onValueChange = { raw ->
+                        val normalized = raw.replace(',', '.')
+                        var seenDot = false
+                        val cleaned = buildString {
+                            for (ch in normalized) {
+                                when {
+                                    ch.isDigit() -> append(ch)
+                                    ch == '.' && !seenDot -> {
+                                        seenDot = true
+                                        append(ch)
+                                    }
+                                }
+                            }
+                        }
+                        riskPctStr = cleaned
+                    },
+                    label = { Text("Risiko (%)") },
+                    textStyle = MetricValueStyle,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Preset Monte Carlo (v1 + exit_partial)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val isHalf = (riskPctStr.toDoubleOrNull() ?: -1.0) == 0.5
+                    val isOne = (riskPctStr.toDoubleOrNull() ?: -1.0) == 1.0
+                    FilterChip(
+                        selected = isHalf,
+                        onClick = { riskPctStr = "0.5" },
+                        shape = CircleShape,
+                        label = {
+                            Text(
+                                text = "0,5% Konservatif (~12% DD)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isHalf) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldBullish,
+                            selectedLabelColor = ObsidianBg,
+                            containerColor = ElevatedNavy,
+                            labelColor = TextSecondary
+                        ),
+                        border = null
+                    )
+                    FilterChip(
+                        selected = isOne,
+                        onClick = { riskPctStr = "1.0" },
+                        shape = CircleShape,
+                        label = {
+                            Text(
+                                text = "1,0% Moderat (~23% DD)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isOne) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = WarmAmber,
+                            selectedLabelColor = ObsidianBg,
+                            containerColor = ElevatedNavy,
+                            labelColor = TextSecondary
+                        ),
+                        border = null
+                    )
+                }
+                Surface(
+                    color = ElevatedNavy.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Horizon swing ideal: 5–15 hari • Exit 2-segmen (50% di TP1/4%, 50% trailing Chandelier).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
+            val isLargeFont = LocalDensity.current.fontScale >= 1.4f
+            if (isLargeFont) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = entryStr,
+                            onValueChange = { entryStr = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Entry") },
+                            textStyle = MetricValueStyle,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = slStr,
+                            onValueChange = { slStr = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Stop Loss") },
+                            textStyle = MetricValueStyle,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = tp1Str,
+                        onValueChange = { tp1Str = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("TP1") },
+                        textStyle = MetricValueStyle,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = entryStr,
+                        onValueChange = { entryStr = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Entry") },
+                        textStyle = MetricValueStyle,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = slStr,
+                        onValueChange = { slStr = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Stop Loss") },
+                        textStyle = MetricValueStyle,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = tp1Str,
+                        onValueChange = { tp1Str = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("TP1") },
+                        textStyle = MetricValueStyle,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            if (plan.arbGapRisk) {
+                WarningBanner(
+                    title = "Peringatan ARB Asimetris 7%",
+                    message = "Jarak Entry ke Stop Loss melebihi 7%. Risiko gap ARB dapat melampaui batas rugi rencana Anda.",
+                    isCritical = true
+                )
+            }
+
+            if (plan.validationError != null) {
+                WarningBanner(
+                    title = "Periksa Input Harga/Modal",
+                    message = plan.validationError,
+                    isCritical = false
+                )
+            }
+
+            Surface(
+                color = ElevatedNavy,
+                shape = MaterialTheme.shapes.large
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CalcRow("Entry / SL / TP1 (BEI)", "${plan.roundedEntry.toInt()} / ${plan.roundedStopLoss.toInt()} / ${plan.roundedTp1.toInt()}")
+                    CalcRow("Harga BEP (+0,40%)", BeiPricing.formatPriceIdr(plan.bepPrice), valueColor = WarmAmber)
+                    CalcRow(
+                        "Rekomendasi Lot",
+                        "${plan.recommendedLots} lot (${plan.recommendedLots * 100} lbr)",
+                        valueColor = ElectricCyan
+                    )
+                    val strategyLabel = when (plan.strategy) {
+                        ScalingStrategy.SCALING_40_60 -> "Scaling 40/60 (${plan.tranche1Lots} + ${plan.tranche2Lots} lot)"
+                        ScalingStrategy.SINGLE_BULLET -> "Single-Bullet (1 lot)"
+                        ScalingStrategy.INSUFFICIENT_CAPITAL -> "Modal tidak mencukupi"
+                    }
+                    CalcRow("Strategi Eksekusi", strategyLabel, valueColor = WarmAmber)
+                    CalcRow("Dana + Fee Beli (0,15%)", BeiPricing.formatIdr(plan.totalCashRequiredIdr))
+                    CalcRow("Estimasi Rugi Maks (Net)", "-${BeiPricing.formatIdr(plan.maxLossNetIdr)}", valueColor = CoralBearish)
+                    CalcRow("Estimasi Untung TP1 (Net)", BeiPricing.formatIdr(plan.targetProfitNetIdr), valueColor = EmeraldBullish)
+                    CalcRow("Risk : Reward Net", String.format("1 : %.2f", plan.riskRewardRatio))
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Status Pencatatan Portofolio",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = orderStatus == "OPEN",
+                        onClick = { orderStatus = "OPEN" },
+                        shape = CircleShape,
+                        label = {
+                            Text(
+                                text = "Antrean Order (OPEN)",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ElevatedNavy,
+                            selectedLabelColor = WarmAmber
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = orderStatus == "OPEN",
+                            borderColor = HairlineBorder,
+                            selectedBorderColor = WarmAmber.copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("lot_status_open_chip")
+                    )
+                    FilterChip(
+                        selected = orderStatus == "MATCHED",
+                        onClick = { orderStatus = "MATCHED" },
+                        shape = CircleShape,
+                        label = {
+                            Text(
+                                text = "Sudah Match (HOLD)",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ElevatedNavy,
+                            selectedLabelColor = EmeraldBullish
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = orderStatus == "MATCHED",
+                            borderColor = HairlineBorder,
+                            selectedBorderColor = EmeraldBullish.copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("lot_status_hold_chip")
+                    )
+                }
+            }
+
+            if (orderStatus == "OPEN") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Masa Berlaku Antrean",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextSecondary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = orderValidity == "DAY",
+                            onClick = { orderValidity = "DAY" },
+                            shape = CircleShape,
+                            label = { Text("DAY (Hari Ini)", style = MaterialTheme.typography.labelMedium) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ElevatedNavy,
+                                selectedLabelColor = ElectricCyan
+                            ),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        )
+                        FilterChip(
+                            selected = orderValidity == "GTC",
+                            onClick = { orderValidity = "GTC" },
+                            shape = CircleShape,
+                            label = { Text("GTC (5 Hari)", style = MaterialTheme.typography.labelMedium) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ElevatedNavy,
+                                selectedLabelColor = ElectricCyan
+                            ),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        )
+                    }
+                }
+            }
+
+            val isHoldMode = orderStatus == "MATCHED"
+            Button(
+                onClick = {
+                    val effectiveValidity = if (isHoldMode) "MATCHED" else orderValidity
+                    if (onSavePositionWithStatus != null) {
+                        onSavePositionWithStatus(
+                            plan.recommendedLots,
+                            plan.roundedEntry,
+                            plan.roundedStopLoss,
+                            plan.roundedTp1,
+                            effectiveValidity,
+                            orderStatus
+                        )
+                    } else {
+                        onSaveOrderToPortfolio(
+                            plan.recommendedLots,
+                            plan.roundedEntry,
+                            plan.roundedStopLoss,
+                            plan.roundedTp1,
+                            effectiveValidity
+                        )
+                    }
+                    onDismiss()
+                },
+                enabled = plan.recommendedLots > 0 && plan.validationError == null,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isHoldMode) EmeraldBullish else ElectricCyan,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("save_lot_plan_button")
+            ) {
+                Text(
+                    text = if (isHoldMode) "Simpan Posisi Sudah Match (HOLD)" else "Simpan ke Antrean Order (OPEN)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun CalcRow(
+    label: String,
+    value: String,
+    valueColor: Color = TextPrimary
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = TextMuted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = value,
+            style = MetricValueStyle,
+            color = valueColor,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}

@@ -1,0 +1,2253 @@
+"""FastAPI TestClient unit tests for SahamBot IDX Backend Proxy."""
+
+from __future__ import annotations
+
+import base64
+import json
+import math
+import os
+import tempfile
+import time
+import unittest
+from datetime import datetime, timedelta
+from typing import Any
+
+import httpx
+from fastapi.testclient import TestClient
+
+from cache import SQLiteTTLCache, TTLCache
+from fcm import DeviceTokenStore, FcmPushClient, UNCONFIGURED_MESSAGE
+from gemini_ai import (
+    DEFAULT_GEMINI_MODEL,
+    DEFAULT_MAX_OUTPUT_TOKENS,
+    FALLBACK_GEMINI_MODEL,
+    GeminiRestClient,
+    UNCONFIGURED_GEMINI_MESSAGE,
+)
+from main import SERVICE_NAME, SERVICE_VERSION, _SlidingWindowRateLimiter, create_app
+from providers import (
+    IDX_UNIVERSE,
+    YAHOO_USER_AGENT,
+    EodhdProvider,
+    GoApiProvider,
+    IDXMarketDataService,
+    SectorsProvider,
+    SignalTrackerStore,
+    YahooFinanceProvider,
+    _idx_arb_limit_pct,
+    _round_idx_tick,
+    syariah_universe_count,
+)
+
+
+
+def _with_peer_host(asgi_app: Any, peer_host: str) -> Any:
+    """Wrap an ASGI app to simulate a specific TCP peer IP (request.client.host) in TestClient."""
+    async def _wrapped(scope, receive, send):
+        if scope.get("type") in {"http", "websocket"}:
+            scope = dict(scope)
+            scope["client"] = (peer_host, 50000)
+        await asgi_app(scope, receive, send)
+    return _wrapped
+
+
+def _generate_synthetic_bars(
+    days: int = 240, start_price: float = 9000.0, drift: float = 4.0
+) -> list[dict[str, Any]]:
+    """Generate deterministic OHLCV bars for offline unit testing."""
+    base = datetime(2025, 12, 1)
+    bars: list[dict[str, Any]] = []
+    price = start_price
+    for i in range(days):
+        dt = base + timedelta(days=i)
+        if dt.weekday() >= 5:
+            continue
+        wave = math.sin(i / 7.0) * 65.0
+        o = round(price, 2)
+        c = round(max(100.0, price + drift + wave * 0.2), 2)
+        h = round(max(o, c) + 45.0, 2)
+        l = round(max(50.0, min(o, c) - 40.0), 2)
+        v = 12_000_000 + (i % 5) * 1_500_000
+        bars.append(
+            {
+                "timestamp": dt.strftime("%Y-%m-%d"),
+                "open": o,
+                "high": h,
+                "low": l,
+                "close": c,
+                "volume": v,
+            }
+        )
+        price = c
+    return bars
+
+
+class _StubYahooProvider(YahooFinanceProvider):
+    """Offline stub mimicking YahooFinanceProvider responses."""
+
+    def __init__(self, cache: TTLCache) -> None:
+        super().__init__(cache=cache)
+        self.calls: list[str] = []
+
+    def fetch_ohlcv(self, ticker: str, period: str = "1y", interval: str = "1d", ttl: float = 120.0):
+        self.calls.append(f"ohlcv:{ticker}")
+        if ticker == "^JKSE":
+            return _generate_synthetic_bars(240, start_price=7100.0, drift=3.0)
+        return _generate_synthetic_bars(240, start_price=9200.0, drift=5.0)
+
+    def fetch_fundamentals(self, ticker: str, ttl: float = 1800.0):
+        self.calls.append(f"fund:{ticker}")
+        return {
+            "provider": "yahoo_finance",
+            "currency": "IDR",
+            "per": 13.8,
+            "forwardPer": 12.4,
+            "pbv": 2.45,
+            "roePct": 18.6,
+            "derRatio": 0.42,
+            "dividendYieldPct": 3.4,
+            "npmPct": 24.5,
+            "fcfYieldPct": 5.1,
+            "marketCapIdr": 1_150_000_000_000_000.0,
+            "quarterly": [
+                {
+                    "period": "2026-09-30",
+                    "revenueGrowthPct": 9.2,
+                    "netIncomeGrowthPct": 11.4,
+                    "npmPct": 24.5,
+                }
+            ],
+            "multiYear": [
+                {
+                    "year": 2025,
+                    "revenueIdr": 110_000_000_000_000.0,
+                    "netIncomeIdr": 27_000_000_000_000.0,
+                    "epsIdr": 219.0,
+                    "roePct": 18.6,
+                    "per": 13.8,
+                    "pbv": 2.45,
+                    "derRatio": 0.42,
+                    "npmPct": 24.5,
+                    "dividendYieldPct": 3.4,
+                    "fcfIdr": 29_000_000_000_000.0,
+                },
+                {
+                    "year": 2024,
+                    "revenueIdr": 100_000_000_000_000.0,
+                    "netIncomeIdr": 24_200_000_000_000.0,
+                    "epsIdr": 196.0,
+                    "roePct": 17.9,
+                    "per": 14.1,
+                    "pbv": 2.38,
+                    "derRatio": 0.45,
+                    "npmPct": 24.2,
+                    "dividendYieldPct": 3.1,
+                    "fcfIdr": 25_000_000_000_000.0,
+                },
+            ],
+        }
+
+    def fetch_corporate_actions(self, ticker: str, ttl: float = 3600.0):
+        self.calls.append(f"ca:{ticker}")
+        return {
+            "ticker": ticker,
+            "provider": "yahoo_finance",
+            "asOf": "2026-12-01T13:00:00+07:00",
+            "dividends": [
+                {
+                    "type": "DIVIDEND",
+                    "exDate": "2026-04-12",
+                    "amountIdr": 227.5,
+                    "currency": "IDR",
+                    "description": "Cash dividend Rp 227.50/share",
+                }
+            ],
+            "splits": [
+                {
+                    "type": "STOCK_SPLIT",
+                    "exDate": "2021-10-13",
+                    "ratio": "5:1",
+                    "description": "Stock split 5:1",
+                }
+            ],
+            "rightsIssues": [],
+        }
+
+
+class _FailingGoApiProvider(GoApiProvider):
+    def fetch_ohlcv(self, ticker: str, period: str = "1y", interval: str = "1d", ttl: float = 60.0):
+        raise RuntimeError("Simulated GoAPI 503 outage")
+
+
+class _FailingSectorsProvider(SectorsProvider):
+    def fetch_fundamentals(self, ticker: str, ttl: float = 1800.0):
+        raise RuntimeError("Simulated Sectors.app timeout")
+
+    def fetch_corporate_actions(self, ticker: str, ttl: float = 3600.0):
+        raise RuntimeError("Simulated Sectors.app timeout")
+
+
+class _WorkingSectorsProvider(SectorsProvider):
+    def fetch_fundamentals(self, ticker: str, ttl: float = 1800.0):
+        return {
+            "provider": "sectors",
+            "currency": "IDR",
+            "per": 11.5,
+            "forwardPer": 10.8,
+            "pbv": 1.9,
+            "roePct": 21.0,
+            "derRatio": 0.35,
+            "dividendYieldPct": 4.2,
+            "npmPct": 26.0,
+            "fcfYieldPct": 6.0,
+            "marketCapIdr": 500_000_000_000_000.0,
+            "quarterly": [],
+            "multiYear": [
+                {
+                    "year": 2025,
+                    "revenueIdr": 80_000_000_000_000.0,
+                    "netIncomeIdr": 20_800_000_000_000.0,
+                    "epsIdr": 320.0,
+                    "roePct": 21.0,
+                    "per": 11.5,
+                    "pbv": 1.9,
+                    "derRatio": 0.35,
+                    "npmPct": 26.0,
+                    "dividendYieldPct": 4.2,
+                    "fcfIdr": 18_000_000_000_000.0,
+                }
+            ],
+        }
+
+
+class TestCacheLayer(unittest.TestCase):
+    def test_memory_ttl_cache(self) -> None:
+        cache = TTLCache(default_ttl=0.05, max_entries=2)
+        cache.set("a", {"x": 1})
+        cache.set("b", {"x": 2})
+        self.assertEqual(cache.get("a"), {"x": 1})
+        # LRU eviction: "b" is oldest now
+        cache.set("c", {"x": 3})
+        self.assertIsNone(cache.get("b"))
+        self.assertEqual(cache.get("c"), {"x": 3})
+        time.sleep(0.07)
+        self.assertIsNone(cache.get("a"))
+        self.assertEqual(cache.stats()["backend"], "memory")
+
+    def test_sqlite_ttl_cache_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "test_cache.db")
+            c1 = SQLiteTTLCache(db_path=db_path, default_ttl=10.0)
+            c1.set("k1", {"ticker": "BBCA", "price": 9800})
+            c1.set("k_short", {"v": 1}, ttl=0.05)
+            c1.close()
+
+            time.sleep(0.07)
+            c2 = SQLiteTTLCache(db_path=db_path, default_ttl=10.0)
+            self.assertEqual(c2.get("k1"), {"ticker": "BBCA", "price": 9800})
+            self.assertIsNone(c2.get("k_short"))
+            self.assertEqual(c2.stats()["backend"], "sqlite")
+            c2.close()
+
+
+class TestSahamBotBackendEndpoints(unittest.TestCase):
+    def setUp(self) -> None:
+        os.environ.pop("SAHAMBOT_API_KEY", None)
+        os.environ.pop("FIREBASE_SERVICE_ACCOUNT_JSON", None)
+        os.environ.pop("FIREBASE_SERVICE_ACCOUNT_PATH", None)
+        os.environ.pop("GEMINI_API_KEY", None)
+        os.environ.pop("GEMINI_MODEL", None)
+        self.cache = TTLCache(default_ttl=300.0)
+        self.yahoo = _StubYahooProvider(self.cache)
+        self.service = IDXMarketDataService(
+            cache=self.cache,
+            goapi=GoApiProvider("", self.cache),
+            sectors=SectorsProvider("", self.cache),
+            eodhd=EodhdProvider("", self.cache),
+            yahoo=self.yahoo,
+            tracker=SignalTrackerStore(":memory:"),
+        )
+        self.fcm = FcmPushClient(token_store=DeviceTokenStore(backend="memory"))
+        self.app = create_app(service=self.service, fcm_client=self.fcm, api_key="")
+        self.client = TestClient(self.app)
+
+    def tearDown(self) -> None:
+        os.environ.pop("SAHAMBOT_API_KEY", None)
+        os.environ.pop("SCREENER_SCAN_LIMIT", None)
+        os.environ.pop("FIREBASE_SERVICE_ACCOUNT_JSON", None)
+        os.environ.pop("FIREBASE_SERVICE_ACCOUNT_PATH", None)
+        os.environ.pop("GEMINI_API_KEY", None)
+        os.environ.pop("GEMINI_MODEL", None)
+
+    def _assert_no_nan(self, payload: Any) -> None:
+        # Strict JSON serialization with allow_nan=False verifies zero NaN/Infinity
+        json.dumps(payload, allow_nan=False)
+
+    def test_health_endpoints_and_dto_schema(self) -> None:
+        for path in ("/health", "/api/health"):
+            res = self.client.get(path)
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self._assert_no_nan(data)
+            self.assertEqual(
+                set(data.keys()),
+                {"status", "service", "version", "syariahCount", "serverTimeWib"},
+            )
+            self.assertEqual(data["status"], "ok")
+            self.assertGreater(data["syariahCount"], 0)
+
+    def test_api_key_authentication(self) -> None:
+        os.environ["SAHAMBOT_API_KEY"] = "secret-sahambot-key"
+        # /health remains open for container probes
+        self.assertEqual(self.client.get("/health").status_code, 200)
+        # /api/* requires valid X-API-Key
+        self.assertEqual(self.client.get("/api/health").status_code, 401)
+        self.assertEqual(
+            self.client.get("/api/health", headers={"X-API-Key": "wrong"}).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.get("/api/regime", headers={"X-API-Key": "secret-sahambot-key"}).status_code,
+            200,
+        )
+
+    def test_regime_endpoint_schema(self) -> None:
+        res = self.client.get("/api/regime")
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self._assert_no_nan(data)
+        self.assertEqual(
+            set(data.keys()),
+            {
+                "status",
+                "label",
+                "exposureScale",
+                "close",
+                "sma50",
+                "sma200",
+                "gapPct",
+                "vol20Pct",
+                "asOf",
+                "reason",
+            },
+        )
+        self.assertIn(data["status"], {"BULLISH", "NEUTRAL", "BEARISH"})
+        self.assertIsInstance(data["exposureScale"], float)
+
+    def test_screener_endpoint_schema_and_filters(self) -> None:
+        res = self.client.get("/api/screener", params={"syariah_only": "true", "q": "TLKM"})
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self._assert_no_nan(data)
+        self.assertEqual(set(data.keys()), {"updatedAt", "regime", "items"})
+        self.assertEqual(len(data["items"]), 1)
+        item = data["items"][0]
+        self.assertEqual(item["ticker"], "TLKM")
+        self.assertTrue(item["isSyariah"])
+        self.assertEqual(
+            set(item.keys()),
+            {
+                "ticker",
+                "name",
+                "sector",
+                "board",
+                "isSyariah",
+                "price",
+                "changePercent",
+                "asOf",
+                "isIntradayBar",
+                "verdict",
+                "powerScore",
+                "vetoCapped",
+                "vetoReasons",
+                "entryPrice",
+                "stopLoss",
+                "takeProfit1",
+                "rsIhsg20d",
+                "netRiskReward",
+                "candlePattern",
+            },
+        )
+
+    def test_stock_detail_exact_dto_schema(self) -> None:
+        res = self.client.get("/api/stocks/BBCA/detail", params={"period": "1y", "interval": "1d"})
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self._assert_no_nan(data)
+
+        expected_top = {
+            "ticker",
+            "name",
+            "sector",
+            "board",
+            "isSyariah",
+            "asOf",
+            "isIntradayBar",
+            "price",
+            "changePercent",
+            "powerScore",
+            "pillarScores",
+            "fiftyTwoWeekHigh",
+            "fiftyTwoWeekLow",
+            "distFrom52wHighPct",
+            "cek",
+            "levels",
+            "fundamental",
+            "multiTimeframe",
+            "oscillators",
+            "bandarmologi",
+            "backtest",
+            "candles",
+        }
+        self.assertEqual(set(data.keys()), expected_top)
+        self.assertEqual(data["ticker"], "BBCA")
+        self.assertEqual(
+            set(data["pillarScores"].keys()),
+            {"trendMtf", "momentum", "bandarmologi", "fundamental", "riskReward", "profileName", "dominantSignal"},
+        )
+        self.assertEqual(
+            set(data["powerScore"].keys()),
+            {"pct", "rating", "vetoCapped", "vetoReasons"},
+        )
+        self.assertEqual(
+            set(data["cek"].keys()),
+            {"verdict", "points", "bullPoints", "bearPoints", "warnings"},
+        )
+        self.assertEqual(
+            set(data["levels"].keys()),
+            {
+                "swingSupport",
+                "swingResistance",
+                "poc60d",
+                "entryPullbackMa20",
+                "sl1xAtr",
+                "tp1",
+                "tp2",
+                "bepAfterTp1",
+                "trailingStopChandelier",
+                "netRiskRewardRatio",
+                "arbLimitPct",
+                "arbGapRisk",
+                "entryFillOdds",
+            },
+        )
+        self.assertEqual(
+            set(data["fundamental"].keys()),
+            {
+                "currency",
+                "per",
+                "forwardPer",
+                "pbv",
+                "roePct",
+                "derRatio",
+                "dividendYieldPct",
+                "npmPct",
+                "fcfYieldPct",
+                "marketCapIdr",
+                "scorePct",
+                "forensicPenalty",
+                "filingNote",
+                "highlights",
+                "bankRatios",
+                "quarterly",
+            },
+        )
+        self.assertGreater(len(data["candles"]), 50)
+        self.assertEqual(
+            set(data["candles"][-1].keys()),
+            {
+                "timestamp",
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+                "sma20",
+                "sma50",
+                "sma200",
+                "rsi14",
+                "macd",
+                "macdSignal",
+                "macdHist",
+                "bbUpper",
+                "bbMiddle",
+                "bbLower",
+                "vwap20",
+                "stochK",
+                "stochD",
+                "adx14",
+                "plusDi14",
+                "minusDi14",
+                "obv",
+            },
+        )
+
+        # Invalid period / ticker validation -> 422
+        self.assertEqual(self.client.get("/api/stocks/BBCA/detail?period=bad").status_code, 422)
+        self.assertEqual(self.client.get("/api/stocks/!!/detail").status_code, 422)
+
+    def test_tracker_record_evaluate_and_report(self) -> None:
+        rec = self.client.post(
+            "/api/tracker/record",
+            json={
+                "ticker": "TLKM",
+                "verdict": "BUY",
+                "powerScore": 82,
+                "entryPrice": 9900.0,
+                "stopLoss": 9400.0,
+                "takeProfit1": 10000.0,
+                "regime": "BULLISH",
+            },
+        )
+        self.assertEqual(rec.status_code, 200)
+        rec_data = rec.json()
+        self.assertEqual(set(rec_data.keys()), {"status", "message", "updatedCount"})
+        self.assertEqual(rec_data["status"], "ok")
+
+        ev = self.client.post("/api/tracker/evaluate")
+        self.assertEqual(ev.status_code, 200)
+        self.assertEqual(ev.json()["status"], "ok")
+
+        rep = self.client.get("/api/tracker/report")
+        self.assertEqual(rep.status_code, 200)
+        rep_data = rep.json()
+        self._assert_no_nan(rep_data)
+        self.assertEqual(
+            set(rep_data.keys()),
+            {
+                "totalRecords",
+                "pending",
+                "open",
+                "expiredUnfilled",
+                "filledCount",
+                "closedCount",
+                "fillRatePct",
+                "tp1HitCount",
+                "slHitCount",
+                "winRatePct",
+                "slRatePct",
+                "avgClosedReturnPct",
+                "byRegime",
+            },
+        )
+        self.assertEqual(rep_data["totalRecords"], 1)
+        self.assertIn("BULLISH", rep_data["byRegime"])
+        self.assertEqual(set(rep_data["byRegime"]["BULLISH"].keys()), {"total", "filled", "tp1", "sl"})
+
+    def test_v1_corporate_actions_and_multi_year_fundamentals(self) -> None:
+        ca = self.client.get("/api/v1/corporate-actions/BBCA")
+        self.assertEqual(ca.status_code, 200)
+        ca_data = ca.json()
+        self._assert_no_nan(ca_data)
+        self.assertEqual(ca_data["ticker"], "BBCA")
+        self.assertEqual(ca_data["provider"], "yahoo_finance")
+        self.assertEqual(len(ca_data["dividends"]), 1)
+        self.assertEqual(len(ca_data["splits"]), 1)
+
+        my = self.client.get("/api/v1/fundamentals/multi-year/BBCA")
+        self.assertEqual(my.status_code, 200)
+        my_data = my.json()
+        self._assert_no_nan(my_data)
+        self.assertEqual(my_data["ticker"], "BBCA")
+        self.assertEqual(my_data["provider"], "yahoo_finance")
+        self.assertEqual(len(my_data["years"]), 2)
+        self.assertEqual(my_data["years"][0]["year"], 2025)
+
+    def test_provider_fallback_when_paid_providers_fail(self) -> None:
+        cache = TTLCache(default_ttl=60.0)
+        yahoo_stub = _StubYahooProvider(cache)
+        svc = IDXMarketDataService(
+            cache=cache,
+            goapi=_FailingGoApiProvider("fake-goapi-key", cache),
+            sectors=_FailingSectorsProvider("fake-sectors-key", cache),
+            eodhd=EodhdProvider("", cache),
+            yahoo=yahoo_stub,
+            tracker=SignalTrackerStore(":memory:"),
+        )
+        client = TestClient(create_app(service=svc, api_key=""))
+
+        # Both GoAPI and Sectors fail -> gracefully falls back to Yahoo Finance
+        detail = client.get("/api/stocks/TLKM/detail")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.json()["ticker"], "TLKM")
+
+        my = client.get("/api/v1/fundamentals/multi-year/TLKM")
+        self.assertEqual(my.status_code, 200)
+        self.assertEqual(my.json()["provider"], "yahoo_finance")
+
+        ca = client.get("/api/v1/corporate-actions/TLKM")
+        self.assertEqual(ca.status_code, 200)
+        self.assertEqual(ca.json()["provider"], "yahoo_finance")
+
+    def test_paid_sectors_provider_takes_priority(self) -> None:
+        cache = TTLCache(default_ttl=60.0)
+        yahoo_stub = _StubYahooProvider(cache)
+        svc = IDXMarketDataService(
+            cache=cache,
+            goapi=GoApiProvider("", cache),
+            sectors=_WorkingSectorsProvider("live-sectors-key", cache),
+            eodhd=EodhdProvider("", cache),
+            yahoo=yahoo_stub,
+            tracker=SignalTrackerStore(":memory:"),
+        )
+        client = TestClient(create_app(service=svc, api_key=""))
+        my = client.get("/api/v1/fundamentals/multi-year/BRIS")
+        self.assertEqual(my.status_code, 200)
+        self.assertEqual(my.json()["provider"], "sectors")
+        self.assertEqual(my.json()["summary"]["per"], 11.5)
+
+
+    def test_root_endpoint_get_and_head(self) -> None:
+        res_get = self.client.get("/")
+        self.assertEqual(res_get.status_code, 200)
+        data = res_get.json()
+        self._assert_no_nan(data)
+        self.assertEqual(
+            set(data.keys()),
+            {
+                "status",
+                "service",
+                "version",
+                "health",
+                "docs",
+                "universeCount",
+                "syariahCount",
+                "fcmConfigured",
+                "registeredDevices",
+                "geminiConfigured",
+                "geminiModel",
+                "prewarm",
+            },
+        )
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["service"], SERVICE_NAME)
+        self.assertEqual(data["version"], "2.0.0")
+        self.assertEqual(SERVICE_VERSION, "2.0.0")
+        self.assertEqual(data["health"], "/health")
+        self.assertEqual(data["docs"], "/docs")
+        self.assertEqual(data["universeCount"], 290)
+        self.assertEqual(data["syariahCount"], 242)
+        self.assertFalse(data["fcmConfigured"])
+        self.assertEqual(data["registeredDevices"], 0)
+        self.assertFalse(data["geminiConfigured"])
+        self.assertEqual(data["geminiModel"], DEFAULT_GEMINI_MODEL)
+
+        res_head = self.client.head("/")
+        self.assertEqual(res_head.status_code, 200)
+
+        # Root endpoint remains accessible even when SAHAMBOT_API_KEY is enabled
+        os.environ["SAHAMBOT_API_KEY"] = "secret-sahambot-key"
+        self.assertEqual(self.client.get("/").status_code, 200)
+        self.assertEqual(self.client.head("/").status_code, 200)
+
+    def test_idx_universe_sync_290_tickers(self) -> None:
+        self.assertEqual(len(IDX_UNIVERSE), 290)
+        self.assertEqual(syariah_universe_count(), 242)
+        non_syariah = sum(1 for m in IDX_UNIVERSE.values() if not m.get("isSyariah"))
+        self.assertEqual(non_syariah, 48)
+
+        # Spot-check exact metadata synced from Android IdxSyariahUniverse.kt
+        self.assertEqual(
+            IDX_UNIVERSE["BRIS"],
+            {
+                "name": "Bank Syariah Indonesia Tbk.",
+                "sector": "Financial Services",
+                "board": "Utama",
+                "isSyariah": True,
+            },
+        )
+        self.assertEqual(
+            IDX_UNIVERSE["BBCA"],
+            {
+                "name": "Bank Central Asia Tbk.",
+                "sector": "Financial Services",
+                "board": "Utama",
+                "isSyariah": False,
+            },
+        )
+        self.assertTrue(IDX_UNIVERSE["WEHA"]["isSyariah"])
+        self.assertEqual(IDX_UNIVERSE["WEHA"]["sector"], "Transportation & Logistics")
+        self.assertFalse(IDX_UNIVERSE["GIAA"]["isSyariah"])
+
+    def test_screener_concurrent_batch_and_scan_limit(self) -> None:
+        os.environ["SCREENER_SCAN_LIMIT"] = "8"
+        res_empty_q = self.client.get("/api/screener", params={"syariah_only": "false", "q": ""})
+        self.assertEqual(res_empty_q.status_code, 200)
+        items = res_empty_q.json()["items"]
+        self.assertEqual(len(items), 8)
+
+        # Non-empty q searches across all 290 tickers (e.g., WEHA is near the end of the 290 list)
+        res_tail = self.client.get("/api/screener", params={"syariah_only": "true", "q": "WEHA"})
+        self.assertEqual(res_tail.status_code, 200)
+        tail_items = res_tail.json()["items"]
+        self.assertEqual(len(tail_items), 1)
+        self.assertEqual(tail_items[0]["ticker"], "WEHA")
+        self.assertEqual(tail_items[0]["name"], "WEHA Transportasi Indonesia Tbk.")
+
+
+class TestYahooCrumbAuth(unittest.TestCase):
+    def test_yahoo_crumb_acquisition_and_401_retry(self) -> None:
+        calls: list[tuple[str, str]] = []
+        state = {"crumb_fetch_count": 0, "summary_attempts": 0}
+
+        sample_quote_summary = {
+            "quoteSummary": {
+                "result": [
+                    {
+                        "summaryDetail": {
+                            "trailingPE": {"raw": 14.2},
+                            "forwardPE": {"raw": 12.9},
+                            "dividendYield": {"raw": 0.035},
+                            "marketCap": {"raw": 1_000_000_000_000_000.0},
+                        },
+                        "defaultKeyStatistics": {"priceToBook": {"raw": 2.8}},
+                        "financialData": {
+                            "financialCurrency": "IDR",
+                            "returnOnEquity": {"raw": 0.195},
+                            "profitMargins": {"raw": 0.28},
+                            "debtToEquity": {"raw": 45.0},
+                            "freeCashflow": {"raw": 50_000_000_000_000.0},
+                        },
+                        "incomeStatementHistory": {"incomeStatementHistory": []},
+                        "incomeStatementHistoryQuarterly": {"incomeStatementHistory": []},
+                    }
+                ]
+            }
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url_str = str(request.url)
+            calls.append((request.method, url_str))
+            if request.url.host == "fc.yahoo.com":
+                # fc.yahoo.com typically returns 404 while setting session cookies
+                return httpx.Response(404, headers={"Set-Cookie": "A3=mock-cookie; Path=/"})
+            if request.url.path == "/v1/test/getcrumb":
+                state["crumb_fetch_count"] += 1
+                if state["crumb_fetch_count"] == 1:
+                    return httpx.Response(200, text="crumb-initial-1")
+                if request.url.host == "query1.finance.yahoo.com":
+                    # Simulate query1 failure to verify fallback to query2
+                    return httpx.Response(503, text="Service Unavailable")
+                return httpx.Response(200, text="crumb-refreshed-2")
+            if "/v10/finance/quoteSummary/" in request.url.path:
+                state["summary_attempts"] += 1
+                crumb = request.url.params.get("crumb")
+                if state["summary_attempts"] == 1:
+                    assert crumb == "crumb-initial-1"
+                    return httpx.Response(401, json={"finance": {"error": {"code": "Unauthorized"}}})
+                assert crumb == "crumb-refreshed-2"
+                return httpx.Response(200, json=sample_quote_summary)
+            return httpx.Response(404)
+
+        client = httpx.Client(
+            transport=httpx.MockTransport(handler),
+            headers={"User-Agent": YAHOO_USER_AGENT},
+            follow_redirects=True,
+        )
+        provider = YahooFinanceProvider(cache=TTLCache(default_ttl=300.0), client=client)
+
+        # 1st call: gets crumb-initial-1 -> 401 -> refreshes via fallback query2 -> retries with crumb-refreshed-2 -> 200
+        fund_bbca = provider.fetch_fundamentals("BBCA")
+        self.assertEqual(fund_bbca["provider"], "yahoo_finance")
+        self.assertEqual(fund_bbca["per"], 14.2)
+        self.assertEqual(fund_bbca["roePct"], 19.5)
+        self.assertEqual(fund_bbca["derRatio"], 0.45)
+        self.assertEqual(state["summary_attempts"], 2)
+        self.assertEqual(provider._crumb, "crumb-refreshed-2")
+
+        # 2nd call for a different ticker: reuses cached crumb-refreshed-2 without re-fetching getcrumb
+        crumb_calls_before = sum(1 for _, u in calls if "/v1/test/getcrumb" in u)
+        fund_tlkm = provider.fetch_fundamentals("TLKM")
+        crumb_calls_after = sum(1 for _, u in calls if "/v1/test/getcrumb" in u)
+        self.assertEqual(fund_tlkm["per"], 14.2)
+        self.assertEqual(crumb_calls_after, crumb_calls_before)
+
+
+
+
+class TestFcmPushAndCronEndpoints(unittest.TestCase):
+    def setUp(self) -> None:
+        os.environ.pop("SAHAMBOT_API_KEY", None)
+        os.environ.pop("FIREBASE_SERVICE_ACCOUNT_JSON", None)
+        os.environ.pop("FIREBASE_SERVICE_ACCOUNT_PATH", None)
+        os.environ["SCREENER_SCAN_LIMIT"] = "5"
+        self.cache = TTLCache(default_ttl=300.0)
+        self.yahoo = _StubYahooProvider(self.cache)
+        self.service = IDXMarketDataService(
+            cache=self.cache,
+            goapi=GoApiProvider("", self.cache),
+            sectors=SectorsProvider("", self.cache),
+            eodhd=EodhdProvider("", self.cache),
+            yahoo=self.yahoo,
+            tracker=SignalTrackerStore(":memory:"),
+        )
+
+    def tearDown(self) -> None:
+        os.environ.pop("SAHAMBOT_API_KEY", None)
+        os.environ.pop("FIREBASE_SERVICE_ACCOUNT_JSON", None)
+        os.environ.pop("FIREBASE_SERVICE_ACCOUNT_PATH", None)
+        os.environ.pop("SCREENER_SCAN_LIMIT", None)
+
+    def test_device_token_store_memory_and_sqlite(self) -> None:
+        mem = DeviceTokenStore(backend="memory")
+        self.assertEqual(mem.count(), 0)
+        self.assertTrue(mem.register("tok-1", platform="android", app_version="1.2.0"))
+        self.assertTrue(mem.register("tok-1", platform="android", app_version="1.2.1"))
+        self.assertTrue(mem.register("tok-2", platform="android"))
+        self.assertEqual(mem.count(), 2)
+        self.assertEqual(set(mem.list_tokens()), {"tok-1", "tok-2"})
+        self.assertTrue(mem.unregister("tok-1"))
+        self.assertFalse(mem.unregister("tok-1"))
+        self.assertEqual(mem.list_tokens(), ["tok-2"])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "tracker.db")
+            s1 = DeviceTokenStore(backend="sqlite", sqlite_path=db_path)
+            s1.register("sql-tok-a", platform="android", app_version="1.2.0")
+            s1.register("sql-tok-b", platform="android", app_version="1.2.0")
+            self.assertEqual(s1.count(), 2)
+            s1.close()
+
+            s2 = DeviceTokenStore(backend="sqlite", sqlite_path=db_path)
+            self.assertEqual(s2.count(), 2)
+            self.assertEqual(set(s2.list_tokens()), {"sql-tok-a", "sql-tok-b"})
+            self.assertTrue(s2.unregister("sql-tok-a"))
+            self.assertEqual(s2.count(), 1)
+            s2.close()
+
+    def test_device_register_endpoint_and_auth(self) -> None:
+        fcm = FcmPushClient(token_store=DeviceTokenStore(backend="memory"))
+        client = TestClient(create_app(service=self.service, fcm_client=fcm, api_key=""))
+
+        # Blank token rejected with 422
+        bad = client.post("/api/devices/register", json={"token": "   ", "platform": "android"})
+        self.assertEqual(bad.status_code, 422)
+
+        # Valid registration
+        r1 = client.post(
+            "/api/devices/register",
+            json={"token": "fcm-device-token-1", "platform": "android", "appVersion": "8.0.0"},
+        )
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(
+            r1.json(),
+            {"status": "ok", "registeredDevices": 1, "fcmConfigured": False},
+        )
+
+        # Duplicate token does not inflate count
+        r2 = client.post(
+            "/api/devices/register",
+            json={"token": "fcm-device-token-1", "platform": "android", "appVersion": "8.0.1"},
+        )
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.json()["registeredDevices"], 1)
+
+        # Root endpoint reflects registeredDevices
+        root = client.get("/").json()
+        self.assertEqual(root["registeredDevices"], 1)
+        self.assertFalse(root["fcmConfigured"])
+
+        # API key protection
+        os.environ["SAHAMBOT_API_KEY"] = "cron-secret-key"
+        self.assertEqual(
+            client.post("/api/devices/register", json={"token": "tok-2"}).status_code,
+            401,
+        )
+        self.assertEqual(
+            client.post(
+                "/api/devices/register",
+                json={"token": "tok-2"},
+                headers={"X-API-Key": "cron-secret-key"},
+            ).status_code,
+            200,
+        )
+
+    def test_cron_endpoints_graceful_when_fcm_unconfigured(self) -> None:
+        fcm = FcmPushClient(token_store=DeviceTokenStore(backend="memory"))
+        fcm.token_store.register("fcm-unconf-device-1")
+        client = TestClient(create_app(service=self.service, fcm_client=fcm, api_key=""))
+
+        for path, expected_type, expected_title_sub in [
+            ("/api/cron/morning-brief", "morning_brief", "Morning Brief"),
+            ("/api/cron/closing-brief", "closing_brief", "Closing Brief"),
+            ("/api/cron/test-push", "test_push", "SahamBot Push Aktif"),
+        ]:
+            res = client.post(path)
+            self.assertEqual(res.status_code, 200, f"Unexpected status for {path}: {res.text}")
+            data = res.json()
+            self.assertEqual(data["status"], "ok")
+            self.assertEqual(data["briefType"], expected_type)
+            self.assertIn(expected_title_sub, data["title"])
+            self.assertFalse(data["fcmConfigured"])
+            self.assertEqual(data["sent"], 0)
+            self.assertEqual(data["failed"], 0)
+            self.assertEqual(data["registeredDevices"], 1)
+            self.assertEqual(data["message"], UNCONFIGURED_MESSAGE)
+
+        # Auth check on cron endpoints
+        os.environ["SAHAMBOT_API_KEY"] = "cron-secret-key"
+        self.assertEqual(client.post("/api/cron/test-push").status_code, 401)
+        self.assertEqual(
+            client.post("/api/cron/test-push", headers={"X-API-Key": "cron-secret-key"}).status_code,
+            200,
+        )
+
+    def test_default_fcm_tokens_seeded_from_env_and_list_endpoint(self) -> None:
+        old_val = os.environ.get("DEFAULT_FCM_TOKENS")
+        os.environ["DEFAULT_FCM_TOKENS"] = "tok_env_1, tok_env_2\ntok_env_3"
+        try:
+            store = DeviceTokenStore(backend="memory")
+            self.assertEqual(store.count(), 3)
+            self.assertEqual(set(store.list_tokens()), {"tok_env_1", "tok_env_2", "tok_env_3"})
+            fcm = FcmPushClient(token_store=store, service_account_json="")
+            app = create_app(service=IDXMarketDataService(), fcm_client=fcm, api_key="")
+            client = TestClient(app)
+            r = client.get("/api/devices/tokens")
+            self.assertEqual(r.status_code, 200)
+            body = r.json()
+            self.assertEqual(body["registeredDevices"], 3)
+            self.assertNotIn("tokens", body)
+        finally:
+            if old_val is None:
+                os.environ.pop("DEFAULT_FCM_TOKENS", None)
+            else:
+                os.environ["DEFAULT_FCM_TOKENS"] = old_val
+
+    def test_fcm_http_v1_mocked_send_and_invalid_token_cleanup(self) -> None:
+        sa_info = {
+            "type": "service_account",
+            "project_id": "sahambot-test-proj",
+            "private_key_id": "key-1",
+            "client_email": "fcm@sahambot-test-proj.iam.gserviceaccount.com",
+        }
+        # Test base64-encoded FIREBASE_SERVICE_ACCOUNT_JSON
+        os.environ["FIREBASE_SERVICE_ACCOUNT_JSON"] = base64.b64encode(
+            json.dumps(sa_info).encode("utf-8")
+        ).decode("ascii")
+
+        sent_requests: list[tuple[str, str, dict[str, Any]]] = []
+
+        def fcm_handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            sent_requests.append((str(request.url), request.headers.get("Authorization", ""), body))
+            tok = body["message"]["token"]
+            if tok == "tok-valid":
+                return httpx.Response(200, json={"name": "projects/sahambot-test-proj/messages/123"})
+            if tok == "tok-404":
+                return httpx.Response(
+                    404,
+                    json={"error": {"code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND"}},
+                )
+            if tok == "tok-unregistered":
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "code": 400,
+                            "message": "Invalid registration token",
+                            "details": [{"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED"}],
+                        }
+                    },
+                )
+            return httpx.Response(500, text="Server error")
+
+        mock_http = httpx.Client(transport=httpx.MockTransport(fcm_handler))
+        store = DeviceTokenStore(backend="memory")
+        store.register("tok-valid")
+        store.register("tok-404")
+        store.register("tok-unregistered")
+
+        fcm = FcmPushClient(
+            token_store=store,
+            http_client=mock_http,
+            access_token_provider=lambda info: f"mock-bearer-{info['project_id']}",
+        )
+        client = TestClient(create_app(service=self.service, fcm_client=fcm, api_key=""))
+
+        # Root reports fcmConfigured=True and 3 devices
+        root = client.get("/").json()
+        self.assertTrue(root["fcmConfigured"])
+        self.assertEqual(root["registeredDevices"], 3)
+
+        # Trigger test-push -> 1 sent, 2 failed & auto-removed
+        res = client.post("/api/cron/test-push")
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertTrue(data["fcmConfigured"])
+        self.assertEqual(data["title"], "SahamBot Push Aktif")
+        self.assertEqual(data["sent"], 1)
+        self.assertEqual(data["failed"], 2)
+        self.assertEqual(data["removedInvalid"], 2)
+        self.assertEqual(data["registeredDevices"], 1)
+        self.assertEqual(store.list_tokens(), ["tok-valid"])
+
+        # Verify HTTP v1 endpoint and Bearer header
+        self.assertEqual(len(sent_requests), 3)
+        for url, auth_header, payload in sent_requests:
+            self.assertEqual(url, "https://fcm.googleapis.com/v1/projects/sahambot-test-proj/messages:send")
+            self.assertEqual(auth_header, "Bearer mock-bearer-sahambot-test-proj")
+            self.assertEqual(payload["message"]["notification"]["title"], "SahamBot Push Aktif")
+            self.assertEqual(
+                payload["message"]["android"]["notification"]["channel_id"],
+                "sahambot_price_alerts",
+            )
+
+        # Trigger morning-brief & closing-brief -> only remaining valid token receives them
+        sent_requests.clear()
+        m_res = client.post("/api/cron/morning-brief")
+        self.assertEqual(m_res.status_code, 200)
+        self.assertEqual(m_res.json()["sent"], 1)
+        self.assertIn("IHSG", m_res.json()["body"])
+
+        c_res = client.post("/api/cron/closing-brief")
+        self.assertEqual(c_res.status_code, 200)
+        self.assertEqual(c_res.json()["sent"], 1)
+        self.assertIn("Penutupan IHSG", c_res.json()["body"])
+        self.assertEqual(len(sent_requests), 2)
+        for _, _, payload in sent_requests:
+            self.assertEqual(
+                payload["message"]["android"]["notification"]["channel_id"],
+                "sahambot_scheduled_reports",
+            )
+
+        # Direct send_to_all with type='report' uses scheduled reports channel; default uses price alerts
+        sent_requests.clear()
+        fcm.send_to_all(title="Weekly Report", body="Ringkasan mingguan", data={"type": "report"})
+        fcm.send_to_all(title="Alert BBCA", body="Target tercapai", data={"type": "price_alert"})
+        self.assertEqual(len(sent_requests), 2)
+        self.assertEqual(
+            sent_requests[0][2]["message"]["android"]["notification"]["channel_id"],
+            "sahambot_scheduled_reports",
+        )
+        self.assertEqual(
+            sent_requests[1][2]["message"]["android"]["notification"]["channel_id"],
+            "sahambot_price_alerts",
+        )
+        mock_http.close()
+
+
+
+class TestVerdictAliasesAndEodhdCircuitBreaker(unittest.TestCase):
+    def tearDown(self) -> None:
+        os.environ.pop("SCREENER_SCAN_LIMIT", None)
+
+    def test_screener_indonesian_verdict_filter_aliases(self) -> None:
+        cache = TTLCache(default_ttl=300.0)
+        yahoo = _StubYahooProvider(cache)
+        svc = IDXMarketDataService(
+            cache=cache,
+            goapi=GoApiProvider("", cache),
+            sectors=SectorsProvider("", cache),
+            eodhd=EodhdProvider("", cache),
+            yahoo=yahoo,
+            tracker=SignalTrackerStore(":memory:"),
+        )
+
+        # Pick 6 syariah tickers from IDX_UNIVERSE and assign distinct verdicts
+        syariah_tickers = [t for t, m in IDX_UNIVERSE.items() if m.get("isSyariah")][:6]
+        verdict_map = {
+            syariah_tickers[0]: "BUY",
+            syariah_tickers[1]: "ACCUMULATE",
+            syariah_tickers[2]: "WAIT",
+            syariah_tickers[3]: "HOLD",
+            syariah_tickers[4]: "AVOID",
+            syariah_tickers[5]: "SELL",
+        }
+
+        original_analyze = svc._analyze_stock
+
+        def patched_analyze(
+            ticker: str, bars: list[dict[str, Any]], fund=None, ihsg_ret20=None, regime_status=None
+        ):
+            res = original_analyze(
+                ticker, bars, fund=fund, ihsg_ret20=ihsg_ret20, regime_status=regime_status
+            )
+            if ticker in verdict_map:
+                res["cek"]["verdict"] = verdict_map[ticker]
+            return res
+
+        svc._analyze_stock = patched_analyze  # type: ignore[method-assign]
+        os.environ["SCREENER_SCAN_LIMIT"] = "6"
+        client = TestClient(create_app(service=svc, api_key=""))
+
+        # LAYAK -> BUY, ACCUMULATE, LAYAK
+        res_layak = client.get("/api/screener", params={"syariah_only": "true", "signal": "LAYAK"})
+        self.assertEqual(res_layak.status_code, 200)
+        layak_tickers = {it["ticker"] for it in res_layak.json()["items"]}
+        self.assertEqual(layak_tickers, {syariah_tickers[0], syariah_tickers[1]})
+
+        # Case-insensitive alias check
+        res_layak_lower = client.get("/api/screener", params={"syariah_only": "true", "signal": "layak"})
+        self.assertEqual(res_layak_lower.status_code, 200)
+        self.assertEqual(
+            {it["ticker"] for it in res_layak_lower.json()["items"]},
+            {syariah_tickers[0], syariah_tickers[1]},
+        )
+
+        # TUNGGU -> WAIT, HOLD, TUNGGU
+        res_tunggu = client.get("/api/screener", params={"syariah_only": "true", "signal": "TUNGGU"})
+        self.assertEqual(res_tunggu.status_code, 200)
+        tunggu_tickers = {it["ticker"] for it in res_tunggu.json()["items"]}
+        self.assertEqual(tunggu_tickers, {syariah_tickers[2], syariah_tickers[3]})
+
+        # HINDARI -> AVOID, SELL, HINDARI
+        res_hindari = client.get("/api/screener", params={"syariah_only": "true", "signal": "HINDARI"})
+        self.assertEqual(res_hindari.status_code, 200)
+        hindari_tickers = {it["ticker"] for it in res_hindari.json()["items"]}
+        self.assertEqual(hindari_tickers, {syariah_tickers[4], syariah_tickers[5]})
+
+        # Direct English verdict still matches strictly
+        res_buy = client.get("/api/screener", params={"syariah_only": "true", "signal": "BUY"})
+        self.assertEqual(res_buy.status_code, 200)
+        self.assertEqual({it["ticker"] for it in res_buy.json()["items"]}, {syariah_tickers[0]})
+
+    def test_eodhd_circuit_breaker_on_402_and_429_skips_subsequent_calls(self) -> None:
+        for status_code in (402, 429):
+            with self.subTest(status_code=status_code):
+                cache = TTLCache(default_ttl=300.0)
+                yahoo = _StubYahooProvider(cache)
+                eodhd_requests: list[str] = []
+
+                def eodhd_handler(request: httpx.Request) -> httpx.Response:
+                    eodhd_requests.append(str(request.url))
+                    return httpx.Response(status_code, json={"message": "Quota exceeded"})
+
+                mock_http = httpx.Client(transport=httpx.MockTransport(eodhd_handler))
+                eodhd = EodhdProvider("live-eodhd-key", cache, client=mock_http)
+                svc = IDXMarketDataService(
+                    cache=cache,
+                    goapi=GoApiProvider("", cache),
+                    sectors=SectorsProvider("", cache),
+                    eodhd=eodhd,
+                    yahoo=yahoo,
+                    tracker=SignalTrackerStore(":memory:"),
+                )
+
+                self.assertTrue(eodhd.enabled)
+                self.assertFalse(eodhd.is_quota_blocked)
+
+                # First call hits EODHD -> receives 402/429 -> trips 60-min breaker -> falls back to Yahoo
+                bars1, provider1 = svc.get_ohlcv_with_fallback("BBCA")
+                self.assertEqual(provider1, "yahoo_finance")
+                self.assertGreater(len(bars1), 50)
+                self.assertEqual(len(eodhd_requests), 1)
+                self.assertTrue(eodhd.is_quota_blocked)
+                self.assertFalse(eodhd.enabled)
+                self.assertGreater(eodhd._quota_blocked_until - time.monotonic(), 3500.0)
+
+                # Subsequent OHLCV, fundamentals, and corporate action calls skip EODHD completely
+                bars2, provider2 = svc.get_ohlcv_with_fallback("TLKM")
+                self.assertEqual(provider2, "yahoo_finance")
+                self.assertGreater(len(bars2), 50)
+
+                fund = svc.get_fundamentals_with_fallback("BRIS")
+                self.assertEqual(fund["provider"], "yahoo_finance")
+
+                ca = svc.get_corporate_actions("ASII")
+                self.assertEqual(ca["provider"], "yahoo_finance")
+
+                # Direct call on EodhdProvider also fails fast without HTTP request
+                with self.assertRaises(RuntimeError):
+                    eodhd.fetch_ohlcv("BMRI")
+
+                # Still only 1 HTTP call ever sent to EODHD
+                self.assertEqual(len(eodhd_requests), 1)
+
+                # Expiring the 60-min cooldown re-enables EODHD
+                eodhd._quota_blocked_until = time.monotonic() - 1.0
+                self.assertFalse(eodhd.is_quota_blocked)
+                self.assertTrue(eodhd.enabled)
+                mock_http.close()
+
+class TestGeminiAiProxyEndpoints(unittest.TestCase):
+    def setUp(self) -> None:
+        os.environ.pop("SAHAMBOT_API_KEY", None)
+        os.environ.pop("GEMINI_API_KEY", None)
+        os.environ.pop("GEMINI_MODEL", None)
+        self.cache = TTLCache(default_ttl=300.0)
+        self.yahoo = _StubYahooProvider(self.cache)
+        self.service = IDXMarketDataService(
+            cache=self.cache,
+            goapi=GoApiProvider("", self.cache),
+            sectors=SectorsProvider("", self.cache),
+            eodhd=EodhdProvider("", self.cache),
+            yahoo=self.yahoo,
+            tracker=SignalTrackerStore(":memory:"),
+        )
+        self.fcm = FcmPushClient(token_store=DeviceTokenStore(backend="memory"))
+
+    def tearDown(self) -> None:
+        os.environ.pop("SAHAMBOT_API_KEY", None)
+        os.environ.pop("GEMINI_API_KEY", None)
+        os.environ.pop("GEMINI_MODEL", None)
+
+    def test_root_reports_gemini_configured_and_model(self) -> None:
+        # Unconfigured by default
+        client_unconf = TestClient(
+            create_app(service=self.service, fcm_client=self.fcm, gemini_client=GeminiRestClient(api_key=""))
+        )
+        root_unconf = client_unconf.get("/").json()
+        self.assertFalse(root_unconf["geminiConfigured"])
+        self.assertEqual(root_unconf["geminiModel"], DEFAULT_GEMINI_MODEL)
+
+        # Configured via env vars
+        os.environ["GEMINI_API_KEY"] = "test-gemini-secret"
+        os.environ["GEMINI_MODEL"] = "gemini-3.8-flash"
+        client_conf = TestClient(create_app(service=self.service, fcm_client=self.fcm))
+        root_conf = client_conf.get("/").json()
+        self.assertTrue(root_conf["geminiConfigured"])
+        self.assertEqual(root_conf["geminiModel"], "gemini-3.8-flash")
+
+    def test_ai_endpoints_return_503_when_unconfigured_and_enforce_api_key(self) -> None:
+        gemini = GeminiRestClient(api_key="")
+        client = TestClient(create_app(service=self.service, fcm_client=self.fcm, gemini_client=gemini, api_key=""))
+
+        r_gen = client.post(
+            "/api/ai/generate",
+            json={
+                "systemPrompt": "Anda analis saham IDX.",
+                "userPrompt": "Analisa BBCA.",
+                "expectJson": True,
+                "temperature": 0.25,
+            },
+        )
+        self.assertEqual(r_gen.status_code, 503)
+        self.assertEqual(r_gen.json()["detail"], UNCONFIGURED_GEMINI_MESSAGE)
+
+        r_chat = client.post(
+            "/api/ai/chat",
+            json={
+                "systemPrompt": "Anda asisten saham IDX.",
+                "history": [],
+                "message": "Bagaimana prospek BBCA?",
+                "temperature": 0.35,
+            },
+        )
+        self.assertEqual(r_chat.status_code, 503)
+        self.assertEqual(r_chat.json()["detail"], UNCONFIGURED_GEMINI_MESSAGE)
+
+        # X-API-Key protection takes precedence before 503
+        os.environ["SAHAMBOT_API_KEY"] = "ai-proxy-secret"
+        self.assertEqual(
+            client.post(
+                "/api/ai/generate",
+                json={"systemPrompt": "sys", "userPrompt": "usr"},
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            client.post(
+                "/api/ai/chat",
+                json={"systemPrompt": "sys", "history": [], "message": "halo"},
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            client.post(
+                "/api/ai/generate",
+                json={"systemPrompt": "sys", "userPrompt": "usr"},
+                headers={"X-API-Key": "ai-proxy-secret"},
+            ).status_code,
+            503,
+        )
+
+    def test_ai_generate_mocked_json_and_404_fallback(self) -> None:
+        captured: list[tuple[str, str, dict[str, Any]]] = []
+        sample_json = json.dumps({"verdict": "BUY", "confidence": 84, "summary": "Momentum kuat"})
+
+        def primary_handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            captured.append((str(request.url), request.headers.get("x-goog-api-key", ""), body))
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "role": "model",
+                                "parts": [{"text": sample_json}],
+                            },
+                            "finishReason": "STOP",
+                        }
+                    ]
+                },
+            )
+
+        mock_http = httpx.Client(transport=httpx.MockTransport(primary_handler))
+        gemini = GeminiRestClient(
+            api_key="AIza-mock-key-123",
+            model="gemini-3.8-flash",
+            http_client=mock_http,
+        )
+        client = TestClient(create_app(service=self.service, fcm_client=self.fcm, gemini_client=gemini, api_key=""))
+
+        res = client.post(
+            "/api/ai/generate",
+            json={
+                "systemPrompt": "Jawab dalam format JSON ketat.",
+                "userPrompt": "Evaluasi saham TLKM.",
+                "expectJson": True,
+                "temperature": 0.2,
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(
+            set(data.keys()),
+            {"status", "text", "model", "geminiConfigured"},
+        )
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual(data["text"], sample_json)
+        self.assertEqual(data["model"], "gemini-3.8-flash")
+        self.assertTrue(data["geminiConfigured"])
+
+        self.assertEqual(len(captured), 1)
+        url, key_hdr, req_body = captured[0]
+        self.assertEqual(
+            url,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+        )
+        self.assertEqual(key_hdr, "AIza-mock-key-123")
+        self.assertEqual(req_body["systemInstruction"]["parts"][0]["text"], "Jawab dalam format JSON ketat.")
+        self.assertEqual(req_body["contents"][0]["role"], "user")
+        self.assertEqual(req_body["contents"][0]["parts"][0]["text"], "Evaluasi saham TLKM.")
+        self.assertEqual(req_body["generationConfig"]["responseMimeType"], "application/json")
+        self.assertAlmostEqual(req_body["generationConfig"]["temperature"], 0.2)
+        mock_http.close()
+
+        # Verify 404 fallback to gemini-3.5-flash-lite
+        fallback_urls: list[str] = []
+
+        def fallback_handler(request: httpx.Request) -> httpx.Response:
+            fallback_urls.append(str(request.url))
+            if "gemini-3.8-flash" in str(request.url):
+                return httpx.Response(404, json={"error": {"code": 404, "message": "Model not found"}})
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]},
+            )
+
+        fb_http = httpx.Client(transport=httpx.MockTransport(fallback_handler))
+        gemini_fb = GeminiRestClient(api_key="AIza-mock-key-fb", http_client=fb_http)
+        fb_client = TestClient(create_app(service=self.service, fcm_client=self.fcm, gemini_client=gemini_fb, api_key=""))
+
+        fb_res = fb_client.post(
+            "/api/ai/generate",
+            json={"systemPrompt": "sys", "userPrompt": "usr", "expectJson": True},
+        )
+        self.assertEqual(fb_res.status_code, 200)
+        self.assertEqual(fb_res.json()["model"], FALLBACK_GEMINI_MODEL)
+        self.assertEqual(fb_res.json()["text"], '{"ok": true}')
+        self.assertEqual(len(fallback_urls), 2)
+        self.assertIn("gemini-3.8-flash:generateContent", fallback_urls[0])
+        self.assertIn("gemini-3.5-flash-lite:generateContent", fallback_urls[1])
+        fb_http.close()
+
+    def test_ai_chat_mocked_multi_turn(self) -> None:
+        captured: list[tuple[str, str, dict[str, Any]]] = []
+
+        def chat_handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            captured.append((str(request.url), request.headers.get("x-goog-api-key", ""), body))
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "role": "model",
+                                "parts": [
+                                    {"text": "Support kuat BBCA berada di area 9.200 dengan R/R 1:2.3."}
+                                ],
+                            }
+                        }
+                    ]
+                },
+            )
+
+        mock_http = httpx.Client(transport=httpx.MockTransport(chat_handler))
+        gemini = GeminiRestClient(api_key="AIza-chat-key", http_client=mock_http)
+        client = TestClient(create_app(service=self.service, fcm_client=self.fcm, gemini_client=gemini, api_key=""))
+
+        res = client.post(
+            "/api/ai/chat",
+            json={
+                "systemPrompt": "Anda mentor teknikal IDX untuk saham BBCA.",
+                "history": [
+                    {"role": "user", "text": "Tren BBCA saat ini bagaimana?"},
+                    {"role": "model", "text": "Tren jangka menengah BBCA masih bullish di atas MA50."},
+                ],
+                "message": "Di mana area support terdekatnya?",
+                "temperature": 0.35,
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(
+            set(data.keys()),
+            {"status", "reply", "model", "geminiConfigured"},
+        )
+        self.assertEqual(data["status"], "ok")
+        self.assertIn("9.200", data["reply"])
+        self.assertEqual(data["model"], DEFAULT_GEMINI_MODEL)
+        self.assertTrue(data["geminiConfigured"])
+
+        self.assertEqual(len(captured), 1)
+        url, key_hdr, req_body = captured[0]
+        self.assertIn("gemini-3.8-flash:generateContent", url)
+        self.assertEqual(key_hdr, "AIza-chat-key")
+        self.assertEqual(req_body["systemInstruction"]["parts"][0]["text"], "Anda mentor teknikal IDX untuk saham BBCA.")
+        self.assertNotIn("responseMimeType", req_body["generationConfig"])
+        self.assertAlmostEqual(req_body["generationConfig"]["temperature"], 0.35)
+        self.assertEqual(
+            req_body["contents"],
+            [
+                {"role": "user", "parts": [{"text": "Tren BBCA saat ini bagaimana?"}]},
+                {"role": "model", "parts": [{"text": "Tren jangka menengah BBCA masih bullish di atas MA50."}]},
+                {"role": "user", "parts": [{"text": "Di mana area support terdekatnya?"}]},
+            ],
+        )
+        mock_http.close()
+
+
+
+
+class TestV13MuseAuditFixes(unittest.TestCase):
+    def setUp(self) -> None:
+        for k in (
+            "SAHAMBOT_API_KEY",
+            "ALLOW_UNAUTHENTICATED",
+            "AI_RATE_LIMIT_PER_MIN",
+            "AI_MAX_OUTPUT_TOKENS",
+            "GEMINI_API_KEY",
+            "GEMINI_MODEL",
+        ):
+            os.environ.pop(k, None)
+        self.cache = TTLCache(default_ttl=300.0)
+        self.yahoo = _StubYahooProvider(self.cache)
+        self.service = IDXMarketDataService(
+            cache=self.cache,
+            goapi=GoApiProvider("", self.cache),
+            sectors=SectorsProvider("", self.cache),
+            eodhd=EodhdProvider("", self.cache),
+            yahoo=self.yahoo,
+            tracker=SignalTrackerStore(":memory:"),
+        )
+        self.fcm = FcmPushClient(token_store=DeviceTokenStore(backend="memory"))
+
+    def tearDown(self) -> None:
+        for k in (
+            "SAHAMBOT_API_KEY",
+            "ALLOW_UNAUTHENTICATED",
+            "AI_RATE_LIMIT_PER_MIN",
+            "AI_MAX_OUTPUT_TOKENS",
+            "GEMINI_API_KEY",
+            "GEMINI_MODEL",
+            "NO_PROXY",
+        ):
+            os.environ.pop(k, None)
+
+    def _make_clean_buy_bars(self) -> list[dict[str, Any]]:
+        """Generate bars in an uptrend with last_c right near SMA20 (good pullback entry, RSI < 70)."""
+        base = datetime(2025, 1, 1)
+        bars: list[dict[str, Any]] = []
+        price = 1000.0
+        for i in range(180):
+            dt = base + timedelta(days=i)
+            # Gentle steady uptrend with small pullbacks so RSI stays ~55-65 and last_c ~= SMA20
+            if i >= 170:
+                delta = -2.0 if i % 2 == 0 else 1.5
+            else:
+                delta = 4.0 if i % 3 != 0 else -2.5
+            o = round(price, 2)
+            c = round(max(100.0, price + delta), 2)
+            h = round(max(o, c) + 8.0, 2)
+            l = round(max(50.0, min(o, c) - 6.0), 2)
+            v = 15_000_000 if c >= o else 8_000_000
+            bars.append(
+                {
+                    "timestamp": dt.strftime("%Y-%m-%d"),
+                    "open": o,
+                    "high": h,
+                    "low": l,
+                    "close": c,
+                    "volume": v,
+                }
+            )
+            price = c
+        return bars
+
+    def test_price_vs_zone_gate_and_net_rr_now(self) -> None:
+        # Case A: Price spikes far above SMA20 (>2% above entry_ref AND >= TP1) -> net_rr_now == 0.0, vetoed to WAIT
+        bars = self._make_clean_buy_bars()
+        bars_spike = [dict(b) for b in bars]
+        last = bars_spike[-1]
+        # Spike +15% on the final bar -> well above entry_ref * 1.02 and >= TP1
+        spike_c = round(last["close"] * 1.15, 2)
+        bars_spike[-1] = {
+            "timestamp": last["timestamp"],
+            "open": last["close"],
+            "high": spike_c + 10.0,
+            "low": last["close"] - 5.0,
+            "close": spike_c,
+            "volume": 25_000_000,
+        }
+        detail_spike = self.service._analyze_stock("TLKM", bars_spike, fund={"roePct": 20.0, "per": 12.0, "dividendYieldPct": 4.0})
+        self.assertEqual(detail_spike["levels"]["netRiskRewardRatio"], 0.0)
+        self.assertTrue(detail_spike["powerScore"]["vetoCapped"])
+        self.assertNotIn(detail_spike["cek"]["verdict"], {"BUY", "ACCUMULATE"})
+        self.assertEqual(detail_spike["cek"]["verdict"], "WAIT")
+        self.assertLessEqual(detail_spike["powerScore"]["pct"], 59)
+
+        # Case B: Price slightly above entry_ref * 1.02 (e.g. +3.5%) but below TP1 -> vetoed to WAIT
+        bars_chase = [dict(b) for b in bars]
+        last2 = bars_chase[-1]
+        chase_c = round(last2["close"] * 1.035, 2)
+        bars_chase[-1] = {
+            "timestamp": last2["timestamp"],
+            "open": last2["close"],
+            "high": chase_c + 5.0,
+            "low": last2["close"] - 3.0,
+            "close": chase_c,
+            "volume": 18_000_000,
+        }
+        detail_chase = self.service._analyze_stock("TLKM", bars_chase, fund={"roePct": 20.0, "per": 12.0, "dividendYieldPct": 4.0})
+        self.assertTrue(detail_chase["powerScore"]["vetoCapped"])
+        self.assertNotIn(detail_chase["cek"]["verdict"], {"BUY", "ACCUMULATE"})
+        self.assertTrue(
+            any("zona beli" in r.lower() or "tp1" in r.lower() or "risk:reward" in r.lower() for r in detail_chase["powerScore"]["vetoReasons"])
+        )
+
+    def test_bearish_regime_and_rsi_overbought_veto(self) -> None:
+        fund_strong = {"roePct": 22.0, "per": 11.0, "dividendYieldPct": 4.5}
+        bars = self._make_clean_buy_bars()
+
+        # Under BULLISH regime, clean pullback setup can achieve BUY/ACCUMULATE
+        detail_bull = self.service._analyze_stock("TLKM", bars, fund=fund_strong, regime_status="BULLISH")
+        self.assertIn(detail_bull["cek"]["verdict"], {"BUY", "ACCUMULATE"})
+
+        # Under BEARISH or DEFENSIVE regime, same setup is vetoed and cannot emit BUY/ACCUMULATE
+        for reg in ("BEARISH", "DEFENSIVE"):
+            detail_def = self.service._analyze_stock("TLKM", bars, fund=fund_strong, regime_status=reg)
+            self.assertTrue(detail_def["powerScore"]["vetoCapped"])
+            self.assertNotIn(detail_def["cek"]["verdict"], {"BUY", "ACCUMULATE"})
+            self.assertTrue(any(reg in r for r in detail_def["powerScore"]["vetoReasons"]))
+
+        # RSI14 >= 70.0 veto prevents BUY even under BULLISH regime
+        base = datetime(2025, 1, 1)
+        overbought_bars: list[dict[str, Any]] = []
+        p = 1000.0
+        for i in range(180):
+            dt = base + timedelta(days=i)
+            # Relentless climb -> RSI14 well above 70
+            p = round(p + 12.0, 2)
+            overbought_bars.append(
+                {
+                    "timestamp": dt.strftime("%Y-%m-%d"),
+                    "open": p - 4.0,
+                    "high": p + 6.0,
+                    "low": p - 6.0,
+                    "close": p,
+                    "volume": 20_000_000,
+                }
+            )
+        detail_rsi = self.service._analyze_stock("TLKM", overbought_bars, fund=fund_strong, regime_status="BULLISH")
+        self.assertGreaterEqual(detail_rsi["candles"][-1]["rsi14"], 70.0)
+        self.assertTrue(detail_rsi["powerScore"]["vetoCapped"])
+        self.assertNotIn(detail_rsi["cek"]["verdict"], {"BUY", "ACCUMULATE"})
+        self.assertTrue(any("RSI14 overbought" in r for r in detail_rsi["powerScore"]["vetoReasons"]))
+
+    def test_bei_asymmetric_arb_limit_7_pct(self) -> None:
+        self.assertEqual(_idx_arb_limit_pct(150.0), 7.0)
+        self.assertEqual(_idx_arb_limit_pct(2500.0), 7.0)
+        self.assertEqual(_idx_arb_limit_pct(9500.0), 7.0)
+        bars = self._make_clean_buy_bars()
+        detail = self.service._analyze_stock("BBCA", bars)
+        self.assertEqual(detail["levels"]["arbLimitPct"], 7.0)
+
+    def test_signal_tracker_expired_and_filled_count(self) -> None:
+        tracker = SignalTrackerStore(":memory:")
+        # 1. Stale PENDING signal (>7 days old) -> should become EXPIRED on evaluate()
+        stale_id = tracker.record(
+            {
+                "ticker": "TLKM",
+                "verdict": "BUY",
+                "powerScore": 80,
+                "entryPrice": 3000.0,
+                "stopLoss": 2850.0,
+                "takeProfit1": 3300.0,
+                "regime": "BULLISH",
+            }
+        )
+        old_ts = (datetime.now() - timedelta(days=10)).isoformat(timespec="seconds")
+        tracker._conn.execute("UPDATE signal_records SET created_at = ? WHERE id = ?", (old_ts, stale_id))
+        tracker._conn.commit()
+
+        # 2. Fresh PENDING signal that fills to OPEN (price <= entry*1.02, between SL and TP1)
+        tracker.record(
+            {
+                "ticker": "BBCA",
+                "verdict": "BUY",
+                "powerScore": 82,
+                "entryPrice": 9500.0,
+                "stopLoss": 9000.0,
+                "takeProfit1": 10500.0,
+                "regime": "BULLISH",
+            }
+        )
+
+        # 3. Fresh PENDING signal that hits TP1 -> TP1_HIT (truly filled/closed)
+        tracker.record(
+            {
+                "ticker": "BRIS",
+                "verdict": "BUY",
+                "powerScore": 84,
+                "entryPrice": 2500.0,
+                "stopLoss": 2350.0,
+                "takeProfit1": 2520.0,
+                "regime": "BULLISH",
+            }
+        )
+
+        # 4. Fresh PENDING signal that stays PENDING (price > entry * 1.02)
+        tracker.record(
+            {
+                "ticker": "ASII",
+                "verdict": "BUY",
+                "powerScore": 78,
+                "entryPrice": 5000.0,
+                "stopLoss": 4700.0,
+                "takeProfit1": 5600.0,
+                "regime": "NEUTRAL",
+            }
+        )
+
+        prices = {
+            "TLKM": 3000.0,  # would fill if not expired, but >7d old -> EXPIRED
+            "BBCA": 9550.0,  # <= 9500*1.02 -> OPEN
+            "BRIS": 2530.0,  # <= 2500*1.02 (2550) AND >= 2520 -> TP1_HIT
+            "ASII": 5300.0,  # > 5000*1.02 -> stays PENDING
+        }
+        updated = tracker.evaluate(lambda t: prices[t])
+        self.assertEqual(updated, 3)
+
+        rep = tracker.report()
+        self.assertEqual(rep["totalRecords"], 4)
+        self.assertEqual(rep["expiredUnfilled"], 1)
+        self.assertEqual(rep["open"], 1)
+        self.assertEqual(rep["pending"], 1)
+        self.assertEqual(rep["tp1HitCount"], 1)
+        self.assertEqual(rep["closedCount"], 1)
+        # filledCount must count ONLY truly filled/closed trades, NOT OPEN or PENDING
+        self.assertEqual(rep["filledCount"], 1)
+        self.assertEqual(rep["byRegime"]["BULLISH"]["filled"], 1)
+
+    def test_fail_closed_auth_and_allow_unauthenticated(self) -> None:
+        # Default create_app() with empty SAHAMBOT_API_KEY and ALLOW_UNAUTHENTICATED unset -> fail-closed 503
+        app_closed = create_app(service=self.service, fcm_client=self.fcm)
+        client = TestClient(app_closed)
+        self.assertEqual(client.get("/").status_code, 200)
+        self.assertEqual(client.get("/health").status_code, 200)
+        self.assertEqual(client.get("/api/health").status_code, 503)
+        self.assertEqual(client.get("/api/regime").status_code, 503)
+
+        # ALLOW_UNAUTHENTICATED=true explicitly opts into unauthenticated mode
+        os.environ["ALLOW_UNAUTHENTICATED"] = "true"
+        self.assertEqual(client.get("/api/health").status_code, 200)
+
+        # Setting SAHAMBOT_API_KEY enforces X-API-Key (401 without, 200 with)
+        os.environ["ALLOW_UNAUTHENTICATED"] = "false"
+        os.environ["SAHAMBOT_API_KEY"] = "prod-key-v13"
+        self.assertEqual(client.get("/api/health").status_code, 401)
+        self.assertEqual(
+            client.get("/api/health", headers={"X-API-Key": "prod-key-v13"}).status_code,
+            200,
+        )
+
+    def test_devices_tokens_is_count_only(self) -> None:
+        self.fcm.token_store.register("secret-fcm-token-abc")
+        self.fcm.token_store.register("secret-fcm-token-xyz")
+        client = TestClient(create_app(service=self.service, fcm_client=self.fcm, api_key=""))
+        res = client.get("/api/devices/tokens")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["registeredDevices"], 2)
+        self.assertNotIn("tokens", body)
+
+    def test_ai_rate_limiter_and_max_output_tokens(self) -> None:
+        captured_bodies: list[dict[str, Any]] = []
+
+        def ok_handler(request: httpx.Request) -> httpx.Response:
+            captured_bodies.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]},
+            )
+
+        mock_http = httpx.Client(transport=httpx.MockTransport(ok_handler))
+        gemini = GeminiRestClient(api_key="AIza-rate-key", http_client=mock_http)
+        os.environ["AI_RATE_LIMIT_PER_MIN"] = "2"
+        os.environ["AI_MAX_OUTPUT_TOKENS"] = "1024"
+        client = TestClient(
+            create_app(service=self.service, fcm_client=self.fcm, gemini_client=gemini, api_key="")
+        )
+
+        # 1st call (/api/ai/generate) -> 200, maxOutputTokens == 1024
+        r1 = client.post(
+            "/api/ai/generate",
+            json={"systemPrompt": "sys", "userPrompt": "usr", "expectJson": True},
+        )
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(captured_bodies[0]["generationConfig"]["maxOutputTokens"], 1024)
+
+        # 2nd call (/api/ai/chat) -> 200, maxOutputTokens == 1024 (shares same sliding window)
+        r2 = client.post(
+            "/api/ai/chat",
+            json={"systemPrompt": "sys", "history": [], "message": "halo"},
+        )
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(captured_bodies[1]["generationConfig"]["maxOutputTokens"], 1024)
+
+        # 3rd call within 1 minute -> HTTP 429
+        r3 = client.post(
+            "/api/ai/generate",
+            json={"systemPrompt": "sys", "userPrompt": "usr2"},
+        )
+        self.assertEqual(r3.status_code, 429)
+
+        # Verify default maxOutputTokens == 2048 when env unset
+        os.environ.pop("AI_MAX_OUTPUT_TOKENS", None)
+        self.assertEqual(gemini._resolve_max_output_tokens(), DEFAULT_MAX_OUTPUT_TOKENS)
+        self.assertEqual(DEFAULT_MAX_OUTPUT_TOKENS, 2048)
+        mock_http.close()
+
+    def test_http_clients_ignore_ipv6_no_proxy_env(self) -> None:
+        os.environ["NO_PROXY"] = "localhost,127.0.0.1,::1,fe80::/10"
+        cache = TTLCache(default_ttl=60.0)
+        # None of these should raise httpx.InvalidURL even with IPv6 NO_PROXY entries
+        yf = YahooFinanceProvider(cache=cache)
+        go = GoApiProvider("k", cache=cache)
+        sec = SectorsProvider("k", cache=cache)
+        eo = EodhdProvider("k", cache=cache)
+        self.assertFalse(yf._client._trust_env)
+        self.assertFalse(go._client._trust_env)
+        self.assertFalse(sec._client._trust_env)
+        self.assertFalse(eo._client._trust_env)
+        yf._client.close()
+        go._client.close()
+        sec._client.close()
+        eo._client.close()
+
+
+
+class TestV17BackendAuditHardening(unittest.TestCase):
+    def setUp(self) -> None:
+        for k in (
+            "SAHAMBOT_API_KEY",
+            "ALLOW_UNAUTHENTICATED",
+            "AI_RATE_LIMIT_PER_MIN",
+            "SCREENER_RATE_LIMIT_PER_MIN",
+            "STOCKBIT_RATE_LIMIT_PER_MIN",
+            "FALLBACK_GEMINI_MODEL",
+            "GEMINI_API_KEY",
+            "GEMINI_MODEL",
+            "SCREENER_SCAN_LIMIT",
+        ):
+            os.environ.pop(k, None)
+        self.cache = TTLCache(default_ttl=300.0)
+        self.yahoo = _StubYahooProvider(self.cache)
+        self.service = IDXMarketDataService(
+            cache=self.cache,
+            goapi=GoApiProvider("", self.cache),
+            sectors=SectorsProvider("", self.cache),
+            eodhd=EodhdProvider("", self.cache),
+            yahoo=self.yahoo,
+            tracker=SignalTrackerStore(":memory:"),
+        )
+        self.fcm = FcmPushClient(token_store=DeviceTokenStore(backend="memory"))
+
+    def tearDown(self) -> None:
+        for k in (
+            "SAHAMBOT_API_KEY",
+            "ALLOW_UNAUTHENTICATED",
+            "AI_RATE_LIMIT_PER_MIN",
+            "SCREENER_RATE_LIMIT_PER_MIN",
+            "STOCKBIT_RATE_LIMIT_PER_MIN",
+            "FALLBACK_GEMINI_MODEL",
+            "GEMINI_API_KEY",
+            "GEMINI_MODEL",
+            "SCREENER_SCAN_LIMIT",
+        ):
+            os.environ.pop(k, None)
+
+    def test_sqlite_busy_timeout_and_cache_cap_pruning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            c = SQLiteTTLCache(db_path=os.path.join(tmpdir, "c.db"), default_ttl=10.0, max_entries=3)
+            self.assertEqual(c._conn.execute("PRAGMA busy_timeout;").fetchone()[0], 5000)
+            c.set("expired_k", {"v": 0}, ttl=0.03)
+            time.sleep(0.05)
+            c.set("k1", {"v": 1}, ttl=10.0)
+            c.set("k2", {"v": 2}, ttl=20.0)
+            c.set("k3", {"v": 3}, ttl=30.0)
+            c.set("k4", {"v": 4}, ttl=40.0)
+            # Expired key pruned and cap=3 enforced (soonest-to-expire k1 evicted)
+            self.assertEqual(c.stats()["entries"], 3)
+            self.assertEqual(c.stats()["maxEntries"], 3)
+            self.assertIsNone(c.get("expired_k"))
+            self.assertIsNone(c.get("k1"))
+            self.assertEqual(c.get("k4"), {"v": 4})
+            c.close()
+
+            tracker = SignalTrackerStore(os.path.join(tmpdir, "t.db"))
+            self.assertEqual(tracker._conn.execute("PRAGMA busy_timeout;").fetchone()[0], 5000)
+            tracker._conn.close()
+
+            dev_store = DeviceTokenStore(backend="sqlite", sqlite_path=os.path.join(tmpdir, "d.db"))
+            self.assertEqual(dev_store._conn.execute("PRAGMA busy_timeout;").fetchone()[0], 5000)
+            dev_store.close()
+
+    def test_falling_knife_liquidity_veto_and_idx_tick_rounding(self) -> None:
+        # 1) IDX BEI tick rounding across all 5 price tiers
+        self.assertEqual(_round_idx_tick(153.4), 153.0)
+        self.assertEqual(_round_idx_tick(341.3), 342.0)
+        self.assertEqual(_round_idx_tick(1233.0), 1235.0)
+        self.assertEqual(_round_idx_tick(3416.0), 3420.0)
+        self.assertEqual(_round_idx_tick(9213.0), 9225.0)
+
+        # 2) Falling Knife veto: close < sma50 < sma200
+        base = datetime(2025, 1, 1)
+        fk_bars: list[dict[str, Any]] = []
+        p = 5000.0
+        for i in range(240):
+            dt = base + timedelta(days=i)
+            p = max(500.0, round(p - 12.0, 2))
+            fk_bars.append(
+                {
+                    "timestamp": dt.strftime("%Y-%m-%d"),
+                    "open": p + 5.0,
+                    "high": p + 15.0,
+                    "low": p - 10.0,
+                    "close": p,
+                    "volume": 5_000_000,
+                }
+            )
+        detail_fk = self.service._analyze_stock("TLKM", fk_bars, fund={"roePct": 20.0, "per": 10.0})
+        self.assertTrue(detail_fk["powerScore"]["vetoCapped"])
+        self.assertLessEqual(detail_fk["powerScore"]["pct"], 59)
+        self.assertNotIn(detail_fk["cek"]["verdict"], {"BUY", "ACCUMULATE"})
+        self.assertTrue(any("Falling Knife" in r for r in detail_fk["powerScore"]["vetoReasons"]))
+
+        # Verify levels are snapped to valid IDX ticks
+        lvl = detail_fk["levels"]
+        for key in ("entryPullbackMa20", "sl1xAtr", "tp1", "tp2"):
+            val = lvl[key]
+            self.assertIsNotNone(val)
+            self.assertEqual(val, _round_idx_tick(val))
+
+        # 3) Liquidity veto: avg daily value < 500_000_000 IDR when volume > 0
+        illiq_bars: list[dict[str, Any]] = []
+        p2 = 1000.0
+        for i in range(180):
+            dt = base + timedelta(days=i)
+            delta = -2.0 if (i >= 170 and i % 2 == 0) else (1.5 if i >= 170 else (4.0 if i % 3 != 0 else -2.5))
+            o = round(p2, 2)
+            c = round(max(100.0, p2 + delta), 2)
+            illiq_bars.append(
+                {
+                    "timestamp": dt.strftime("%Y-%m-%d"),
+                    "open": o,
+                    "high": round(max(o, c) + 8.0, 2),
+                    "low": round(max(50.0, min(o, c) - 6.0), 2),
+                    "close": c,
+                    "volume": 100_000,  # ~100M IDR/day < 500M IDR
+                }
+            )
+            p2 = c
+        detail_illiq = self.service._analyze_stock(
+            "TLKM", illiq_bars, fund={"roePct": 22.0, "per": 10.0, "dividendYieldPct": 4.0}, regime_status="BULLISH"
+        )
+        self.assertTrue(detail_illiq["powerScore"]["vetoCapped"])
+        self.assertNotIn(detail_illiq["cek"]["verdict"], {"BUY", "ACCUMULATE"})
+        self.assertTrue(any("Likuiditas rendah" in r for r in detail_illiq["powerScore"]["vetoReasons"]))
+
+    def test_screener_reweights_without_fund_and_uses_cached_fundamentals(self) -> None:
+        bars = _generate_synthetic_bars(180, start_price=2000.0, drift=2.0)
+        no_fund = self.service._analyze_stock("TLKM", bars, fund=None, regime_status="BULLISH")
+        self.assertIsNone(no_fund["pillarScores"]["fundamental"])
+        self.assertIsNone(no_fund["fundamental"]["scorePct"])
+        self.assertNotEqual(no_fund["pillarScores"]["dominantSignal"], "Fundamental")
+
+        # Warm fundamentals in cache -> get_screener should pick it up without calling fetch_fundamentals
+        self.cache.set(
+            "yf:fund:TLKM",
+            {"provider": "yahoo_finance", "roePct": 22.0, "per": 11.0, "dividendYieldPct": 4.5},
+            ttl=600.0,
+        )
+        self.assertIsNotNone(self.service.get_cached_fundamentals("TLKM"))
+        self.yahoo.calls.clear()
+        res = self.service.get_screener(syariah_only=True, signal="ALL", query="TLKM")
+        self.assertEqual(len(res["items"]), 1)
+        self.assertFalse(any(c.startswith("fund:") for c in self.yahoo.calls))
+
+    def test_gemini_429_503_fallback_env_override_and_shared_pool(self) -> None:
+        os.environ["FALLBACK_GEMINI_MODEL"] = "gemini-custom-lite"
+        for status_code in (429, 503):
+            with self.subTest(status_code=status_code):
+                urls: list[str] = []
+
+                def handler(request: httpx.Request) -> httpx.Response:
+                    urls.append(str(request.url))
+                    if "gemini-3.8-flash" in str(request.url):
+                        return httpx.Response(status_code, json={"error": {"message": f"HTTP {status_code}"}})
+                    return httpx.Response(
+                        200,
+                        json={"candidates": [{"content": {"parts": [{"text": '{"fallback": true}'}]}}]},
+                    )
+
+                mock_http = httpx.Client(transport=httpx.MockTransport(handler))
+                client_ai = GeminiRestClient(api_key="AIza-test", http_client=mock_http)
+                out = client_ai.generate(system_prompt="sys", user_prompt="usr")
+                self.assertEqual(out["model"], "gemini-custom-lite")
+                self.assertEqual(out["text"], '{"fallback": true}')
+                self.assertEqual(len(urls), 2)
+                self.assertIn("gemini-custom-lite:generateContent", urls[1])
+                mock_http.close()
+
+        # Verify shared httpx.Client pool is instantiated once and reused
+        pooled = GeminiRestClient(api_key="AIza-pool")
+        self.assertIsNotNone(pooled._http_client)
+        self.assertFalse(pooled._http_client._trust_env)
+        first_client = pooled._http_client
+        self.assertIs(pooled._http_client, first_client)
+        pooled.close()
+
+    def test_x_forwarded_for_rate_limiter_eviction_and_screener_limit(self) -> None:
+        # 1) Stale bucket eviction on _SlidingWindowRateLimiter
+        limiter = _SlidingWindowRateLimiter(window_seconds=0.05, evict_interval_checks=2)
+        self.assertTrue(limiter.check("10.0.0.1", 5))
+        self.assertIn("10.0.0.1", limiter._buckets)
+        time.sleep(0.07)
+        self.assertTrue(limiter.check("10.0.0.2", 5))
+        self.assertNotIn("10.0.0.1", limiter._buckets)
+
+        # 2) X-Forwarded-For first IP keying + /api/screener rate limit
+        os.environ["SCREENER_RATE_LIMIT_PER_MIN"] = "2"
+        os.environ["SCREENER_SCAN_LIMIT"] = "2"
+        client = TestClient(_with_peer_host(create_app(service=self.service, fcm_client=self.fcm, api_key=""), "127.0.0.1"))
+
+        h_ip1 = {"X-Forwarded-For": "203.0.113.10, 10.0.0.1"}
+        h_ip2 = {"X-Forwarded-For": "198.51.100.22, 10.0.0.1"}
+        self.assertEqual(client.get("/api/screener", params={"q": "TLKM"}, headers=h_ip1).status_code, 200)
+        self.assertEqual(client.get("/api/screener", params={"q": "TLKM"}, headers=h_ip1).status_code, 200)
+        self.assertEqual(client.get("/api/screener", params={"q": "TLKM"}, headers=h_ip1).status_code, 429)
+        # Distinct first IP in X-Forwarded-For still allowed
+        self.assertEqual(client.get("/api/screener", params={"q": "TLKM"}, headers=h_ip2).status_code, 200)
+
+    def test_pydantic_request_bounds_max_length_and_temperature(self) -> None:
+        gemini = GeminiRestClient(api_key="AIza-bounds")
+        client = TestClient(create_app(service=self.service, fcm_client=self.fcm, gemini_client=gemini, api_key=""))
+
+        # AiGenerateRequest: userPrompt > 40000 and temperature out of [0, 2]
+        r_long_prompt = client.post(
+            "/api/ai/generate",
+            json={"systemPrompt": "sys", "userPrompt": "x" * 40001, "temperature": 0.25},
+        )
+        self.assertEqual(r_long_prompt.status_code, 422)
+
+        r_bad_temp = client.post(
+            "/api/ai/generate",
+            json={"systemPrompt": "sys", "userPrompt": "hi", "temperature": 2.5},
+        )
+        self.assertEqual(r_bad_temp.status_code, 422)
+
+        # AiChatRequest: message > 20000 and history > 50 turns
+        r_long_msg = client.post(
+            "/api/ai/chat",
+            json={"systemPrompt": "sys", "history": [], "message": "m" * 20001},
+        )
+        self.assertEqual(r_long_msg.status_code, 422)
+
+        r_long_hist = client.post(
+            "/api/ai/chat",
+            json={
+                "systemPrompt": "sys",
+                "history": [{"role": "user", "text": "hi"} for _ in range(51)],
+                "message": "hello",
+            },
+        )
+        self.assertEqual(r_long_hist.status_code, 422)
+
+        # DeviceRegisterRequest: token > 512 and platform > 32
+        r_long_tok = client.post(
+            "/api/devices/register",
+            json={"token": "t" * 513, "platform": "android"},
+        )
+        self.assertEqual(r_long_tok.status_code, 422)
+        r_long_plat = client.post(
+            "/api/devices/register",
+            json={"token": "tok-ok", "platform": "p" * 33},
+        )
+        self.assertEqual(r_long_plat.status_code, 422)
+        gemini.close()
+
+
+class TestV18AuditHardening(unittest.TestCase):
+    def setUp(self) -> None:
+        for k in (
+            "SAHAMBOT_API_KEY",
+            "ALLOW_UNAUTHENTICATED",
+            "API_RATE_LIMIT_PER_MIN",
+            "SCREENER_RATE_LIMIT_PER_MIN",
+            "TRUSTED_PROXY_IPS",
+            "CORS_ALLOW_ORIGINS",
+        ):
+            os.environ.pop(k, None)
+        self.cache = TTLCache(default_ttl=300.0)
+        self.yahoo = _StubYahooProvider(self.cache)
+        self.service = IDXMarketDataService(
+            cache=self.cache,
+            goapi=GoApiProvider("", self.cache),
+            sectors=SectorsProvider("", self.cache),
+            eodhd=EodhdProvider("", self.cache),
+            yahoo=self.yahoo,
+            tracker=SignalTrackerStore(":memory:"),
+        )
+        self.fcm = FcmPushClient(token_store=DeviceTokenStore(backend="memory"))
+
+    def tearDown(self) -> None:
+        for k in (
+            "SAHAMBOT_API_KEY",
+            "ALLOW_UNAUTHENTICATED",
+            "API_RATE_LIMIT_PER_MIN",
+            "SCREENER_RATE_LIMIT_PER_MIN",
+            "TRUSTED_PROXY_IPS",
+            "CORS_ALLOW_ORIGINS",
+        ):
+            os.environ.pop(k, None)
+
+    def test_b2_untrusted_xff_spoofing_rejected_and_trusted_proxy_honored(self) -> None:
+        os.environ["API_RATE_LIMIT_PER_MIN"] = "2"
+        app = create_app(service=self.service, fcm_client=self.fcm, api_key="")
+
+        # 1) Direct untrusted public caller tries to spoof distinct X-Forwarded-For values -> ignored!
+        untrusted = TestClient(_with_peer_host(app, "203.0.113.99"))
+        self.assertEqual(
+            untrusted.get("/api/regime", headers={"X-Forwarded-For": "1.1.1.1"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            untrusted.get("/api/regime", headers={"X-Forwarded-For": "2.2.2.2"}).status_code,
+            200,
+        )
+        # 3rd request from same untrusted peer hits 429 despite spoofed XFF
+        self.assertEqual(
+            untrusted.get("/api/regime", headers={"X-Forwarded-For": "3.3.3.3"}).status_code,
+            429,
+        )
+
+        # 2) Trusted private proxy (10.x) -> X-Forwarded-For IS honored
+        trusted = TestClient(_with_peer_host(app, "10.0.0.5"))
+        self.assertEqual(
+            trusted.get("/api/regime", headers={"X-Forwarded-For": "198.51.100.10"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            trusted.get("/api/regime", headers={"X-Forwarded-For": "198.51.100.10"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            trusted.get("/api/regime", headers={"X-Forwarded-For": "198.51.100.10"}).status_code,
+            429,
+        )
+        self.assertEqual(
+            trusted.get("/api/regime", headers={"X-Forwarded-For": "198.51.100.11"}).status_code,
+            200,
+        )
+
+        # 3) TRUSTED_PROXY_IPS=none ignores XFF even from 127.0.0.1
+        os.environ["TRUSTED_PROXY_IPS"] = "none"
+        app_none = create_app(service=self.service, fcm_client=self.fcm, api_key="")
+        loopback = TestClient(_with_peer_host(app_none, "127.0.0.1"))
+        self.assertEqual(
+            loopback.get("/api/regime", headers={"X-Forwarded-For": "198.51.100.1"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            loopback.get("/api/regime", headers={"X-Forwarded-For": "198.51.100.2"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            loopback.get("/api/regime", headers={"X-Forwarded-For": "198.51.100.3"}).status_code,
+            429,
+        )
+
+    def test_b2_global_api_rate_limit_across_endpoints(self) -> None:
+        os.environ["API_RATE_LIMIT_PER_MIN"] = "3"
+        client = TestClient(_with_peer_host(create_app(service=self.service, fcm_client=self.fcm, api_key=""), "127.0.0.1"))
+        hdr = {"X-Forwarded-For": "198.51.100.55"}
+        self.assertEqual(client.get("/api/regime", headers=hdr).status_code, 200)
+        self.assertEqual(client.get("/api/stocks/BBCA/detail", headers=hdr).status_code, 200)
+        self.assertEqual(client.get("/api/tracker/report", headers=hdr).status_code, 200)
+        # 4th call across /api/* general endpoints (e.g. devices / cron) hits 429
+        self.assertEqual(client.get("/api/devices/tokens", headers=hdr).status_code, 429)
+        self.assertEqual(client.post("/api/cron/test-push", headers=hdr).status_code, 429)
+        # Health endpoints remain accessible
+        self.assertEqual(client.get("/health", headers=hdr).status_code, 200)
+
+    def test_b3_safe_cors_default_empty_and_explicit_allowlist(self) -> None:
+        # Default CORS_ALLOW_ORIGINS unset -> empty list [], blocks untrusted web origins
+        os.environ.pop("CORS_ALLOW_ORIGINS", None)
+        client_default = TestClient(create_app(service=self.service, fcm_client=self.fcm, api_key=""))
+        r_blocked = client_default.get("/health", headers={"Origin": "https://evil.example.com"})
+        self.assertEqual(r_blocked.status_code, 200)
+        self.assertNotIn("access-control-allow-origin", r_blocked.headers)
+
+        # Explicit allowlist permits only listed origin
+        os.environ["CORS_ALLOW_ORIGINS"] = "https://trusted.example.com"
+        client_allow = TestClient(create_app(service=self.service, fcm_client=self.fcm, api_key=""))
+        r_ok = client_allow.get("/health", headers={"Origin": "https://trusted.example.com"})
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertEqual(r_ok.headers.get("access-control-allow-origin"), "https://trusted.example.com")
+        r_evil = client_allow.get("/health", headers={"Origin": "https://evil.example.com"})
+        self.assertNotIn("access-control-allow-origin", r_evil.headers)
+
+    def test_b5_discriminative_fundamental_score_20_to_100_and_none_when_missing(self) -> None:
+        from main import StockDetailResponse
+
+        bars = _generate_synthetic_bars(180, start_price=2500.0, drift=2.0)
+
+        # 1) Missing fundamentals -> pillarScores.fundamental is None & scorePct is None (validates Pydantic DTO)
+        detail_none = self.service._analyze_stock("TLKM", bars, fund=None, regime_status="BULLISH")
+        self.assertIsNone(detail_none["pillarScores"]["fundamental"])
+        self.assertIsNone(detail_none["fundamental"]["scorePct"])
+        detail_none.pop("_rsIhsg20d", None)
+        validated = StockDetailResponse(**detail_none)
+        self.assertIsNone(validated.pillarScores.fundamental)
+
+        # 2) Weak/distressed fundamentals -> penalized down to floor 20
+        weak_fund = {
+            "provider": "yahoo_finance",
+            "roePct": -12.0,
+            "per": -8.0,
+            "pbv": 7.5,
+            "derRatio": 3.2,
+            "dividendYieldPct": 0.0,
+        }
+        detail_weak = self.service._analyze_stock("TLKM", bars, fund=weak_fund, regime_status="BULLISH")
+        self.assertEqual(detail_weak["pillarScores"]["fundamental"], 20)
+        self.assertEqual(detail_weak["fundamental"]["scorePct"], 20)
+
+        # 3) Mediocre/neutral fundamentals -> mid-range (~50)
+        mid_fund = {
+            "provider": "yahoo_finance",
+            "roePct": 9.0,
+            "per": 22.0,
+            "pbv": 3.0,
+            "derRatio": 1.2,
+            "dividendYieldPct": 1.5,
+        }
+        detail_mid = self.service._analyze_stock("TLKM", bars, fund=mid_fund, regime_status="BULLISH")
+        self.assertEqual(detail_mid["pillarScores"]["fundamental"], 50)
+
+        # 4) Strong fundamentals -> rewarded up to 100
+        strong_fund = {
+            "provider": "yahoo_finance",
+            "roePct": 24.0,
+            "per": 11.0,
+            "pbv": 1.2,
+            "derRatio": 0.4,
+            "dividendYieldPct": 5.5,
+        }
+        detail_strong = self.service._analyze_stock("TLKM", bars, fund=strong_fund, regime_status="BULLISH")
+        self.assertEqual(detail_strong["pillarScores"]["fundamental"], 100)
+        self.assertLess(detail_weak["pillarScores"]["fundamental"], detail_mid["pillarScores"]["fundamental"])
+        self.assertLess(detail_mid["pillarScores"]["fundamental"], detail_strong["pillarScores"]["fundamental"])
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+def test_head_health_endpoints_return_200():
+    app = create_app(api_key="test-key-v19")
+    client = TestClient(app)
+    r1 = client.head("/health")
+    assert r1.status_code == 200
+    r2 = client.head("/api/health", headers={"X-API-Key": "test-key-v19"})
+    assert r2.status_code == 200
+    r3 = client.head("/api/health")
+    assert r3.status_code == 401
+
+
+def test_screener_uses_1y_period_and_catches_falling_knife():
+    class _FakeService(IDXMarketDataService):
+        def __init__(self):
+            super().__init__()
+            self.requested_periods = []
+
+        def get_regime(self):
+            return {"status": "NEUTRAL", "label": "Sideways", "exposureScale": 0.7}
+
+        def get_ohlcv_with_fallback(self, ticker: str, period: str = "1y", interval: str = "1d"):
+            self.requested_periods.append((ticker, period))
+            # 240 declining bars so price < SMA50 < SMA200 (Falling Knife)
+            bars = []
+            for i in range(240):
+                px = 3000.0 - i * 5.0
+                bars.append({
+                    "timestamp": 1735689600 + i * 86400,
+                    "open": px + 5.0,
+                    "high": px + 15.0,
+                    "low": px - 15.0,
+                    "close": px,
+                    "volume": 5_000_000,
+                })
+            return bars, "fake"
+
+        def get_cached_fundamentals(self, ticker: str):
+            return None
+
+    svc = _FakeService()
+    res = svc.get_screener(syariah_only=True, signal="ALL", query="TLKM")
+    assert any(t == "TLKM" and p == "1y" for t, p in svc.requested_periods)
+    assert len(res["items"]) == 1
+    item = res["items"][0]
+    assert any("falling knife" in r.lower() for r in item["vetoReasons"])
+
+
+def test_daily_briefing_excludes_falling_knife_from_top_watchlist():
+    class _StubBriefingService(IDXMarketDataService):
+        def get_regime(self):
+            return {"status": "BEARISH", "label": "Downtrend", "exposureScale": 0.35}
+
+        def get_screener(self, syariah_only: bool = True, signal: str = "ALL", query: str = "", bypass_cache: bool = False):
+            return {
+                "updatedAt": "2026-12-03T12:00:00+07:00",
+                "regime": "BEARISH",
+                "items": [
+                    {
+                        "ticker": "TLKM",
+                        "verdict": "WAIT",
+                        "powerScore": 59,
+                        "netRiskReward": 1.9,
+                        "vetoReasons": ["Falling Knife: harga < SMA50 < SMA200", "Regime IHSG BEARISH"],
+                    },
+                    {
+                        "ticker": "SMRA",
+                        "verdict": "WAIT",
+                        "powerScore": 59,
+                        "netRiskReward": 1.78,
+                        "vetoReasons": ["Regime IHSG BEARISH"],
+                    },
+                ],
+            }
+
+    app = create_app(service=_StubBriefingService(), api_key="brief-key")
+    client = TestClient(app)
+    r = client.get("/api/briefing?syariah_only=true&top_n=5", headers={"X-API-Key": "brief-key"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["counts"]["totalScanned"] == 2
+    assert body["counts"]["buy"] == 0
+    tickers = [x["ticker"] for x in body["topWatchlist"]]
+    assert tickers == ["SMRA"]

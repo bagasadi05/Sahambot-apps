@@ -1,0 +1,1160 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import com.example.R
+import com.example.SahamBotApplication
+import com.example.data.local.DataSourceMode
+import com.example.data.remote.AlphaLiveProgressDto
+import com.example.data.remote.AlphaWarehouseStatusDto
+import com.example.data.remote.DynamicServerClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import com.example.data.local.ExperienceMode
+import com.example.data.local.SignalHistoryEntity
+import com.example.domain.BeginnerEducationCatalog
+import com.example.domain.BeiPricing
+import com.example.domain.GlossaryCategory
+import com.example.domain.GlossaryEntry
+import com.example.domain.LiveScorecardSummary
+import com.example.domain.WalkForwardBacktestResult
+import com.example.ui.components.WalkForwardPortfolioBacktestSection
+import com.example.ui.theme.AmberSurface
+import com.example.ui.theme.CoralBearish
+import com.example.ui.theme.CoralSurface
+import com.example.ui.theme.CyanMuted
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ElevatedNavy
+import com.example.ui.theme.EmeraldBullish
+import com.example.ui.theme.EmeraldSurface
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.SlateSurface
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VioletPoc
+import com.example.ui.theme.WarmAmber
+import java.util.Locale
+
+/**
+ * Tab 5 — Riset (Backtest 5 Tahun, Scorecard Live /jejak, Kamus & Edukasi /belajar, Walk-Forward).
+ */
+@Composable
+fun ResearchHubScreen(
+    experienceMode: ExperienceMode,
+    liveScorecard: LiveScorecardSummary?,
+    signalHistory: List<SignalHistoryEntity>,
+    isLoadingScorecard: Boolean,
+    onRefreshScorecard: () -> Unit,
+    onNavigateTab: (Int) -> Unit,
+    backtestContent: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    walkForwardResult: WalkForwardBacktestResult? = null,
+    isRunningWalkForward: Boolean = false,
+    activeCapitalIdr: Double = 10_000_000.0,
+    onRunWalkForward: () -> Unit = {}
+) {
+    var selectedSubTab by rememberSaveable { mutableIntStateOf(if (experienceMode == ExperienceMode.PEMULA) 2 else 0) }
+    val subTabs = listOf("Backtest 5T", "Scorecard", "Kamus / Belajar", "Walk-Forward")
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+    ) {
+        ResearchEditorialHeroBanner(
+            experienceMode = experienceMode,
+            maturedSignals = liveScorecard?.maturedCount ?: 0,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp)
+        )
+
+        ScrollableTabRow(
+            selectedTabIndex = selectedSubTab,
+            edgePadding = 12.dp,
+            containerColor = SlateSurface,
+            contentColor = ElectricCyan
+        ) {
+            subTabs.forEachIndexed { idx, title ->
+                Tab(
+                    selected = selectedSubTab == idx,
+                    onClick = { selectedSubTab = idx },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    text = {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selectedSubTab == idx) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+        }
+
+        when (selectedSubTab) {
+            0 -> backtestContent()
+            1 -> LiveScorecardSubTab(
+                scorecard = liveScorecard,
+                history = signalHistory,
+                isLoading = isLoadingScorecard,
+                onRefresh = onRefreshScorecard
+            )
+            2 -> EducationGlossarySubTab(
+                onNavigateTab = onNavigateTab
+            )
+            else -> WalkForwardPortfolioBacktestSection(
+                result = walkForwardResult,
+                isRunning = isRunningWalkForward,
+                capitalIdr = activeCapitalIdr,
+                onRunWalkForward = onRunWalkForward
+            )
+        }
+    }
+}
+
+@Composable
+private fun ResearchEditorialHeroBanner(
+    experienceMode: ExperienceMode,
+    maturedSignals: Int,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, EmeraldBullish.copy(alpha = 0.30f)),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 140.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 140.dp)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_research_lab_banner),
+                contentDescription = "Lab Riset Kuantitatif",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+            // Smooth dark editorial scrim for crisp text legibility in both Light & Dark modes
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xE00B141E),
+                                Color(0xB80E1E2B),
+                                Color(0x520E1E2B)
+                            )
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 140.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = Color(0xFF0F2922).copy(alpha = 0.86f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "LAB RISET IDX",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF6EE7B7),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                    Surface(
+                        color = Color(0xFF0F172A).copy(alpha = 0.72f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
+                    ) {
+                        Text(
+                            text = if (maturedSignals > 0) "$maturedSignals Sinyal Matang" else experienceMode.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFF8FAFC),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "Riset & Validasi Strategi",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Backtest 5 tahun, scorecard live & kamus pasar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFE2E8F0),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveScorecardSubTab(
+    scorecard: LiveScorecardSummary?,
+    history: List<SignalHistoryEntity>,
+    isLoading: Boolean,
+    onRefresh: () -> Unit
+) {
+    var alphaRefreshTick by remember { mutableIntStateOf(0) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "alpha_live_eval_card") {
+            AlphaEngineLiveEvaluationCard(
+                refreshTick = alphaRefreshTick,
+                onRefreshClick = {
+                    alphaRefreshTick++
+                    onRefresh()
+                }
+            )
+        }
+        // 2-Column Bento KPI Grid Card
+        item {
+            val sc = scorecard
+            val winRateAccent = when {
+                sc == null -> ElectricCyan
+                sc.liveWinRatePct >= 50.0 -> EmeraldBullish
+                else -> CoralBearish
+            }
+            val retAccent = when {
+                sc == null -> ElectricCyan
+                sc.avgReturn20dPct >= 0.0 -> EmeraldBullish
+                else -> CoralBearish
+            }
+            val spreadAccent = when {
+                sc == null -> ElectricCyan
+                sc.q5VsQ1SpreadPct >= 0.0 -> EmeraldBullish
+                else -> CoralBearish
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.30f)),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                color = CyanMuted,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Insights,
+                                        contentDescription = null,
+                                        tint = ElectricCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Scorecard Sinyal Live",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Surface(color = CyanMuted, shape = RoundedCornerShape(999.dp)) {
+                                        Text(
+                                            text = "/jejak",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ElectricCyan,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Evaluasi performa sinyal Q5 tiap 20 hari bursa.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Evaluasi Ulang",
+                                tint = ElectricCyan
+                            )
+                        }
+                    }
+
+                    if (isLoading) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = ElectricCyan)
+                    }
+
+                    // Row 1: Win Rate Live | Avg Ret 20H
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BentoKpiTile(
+                            label = "Win Rate Live",
+                            value = sc?.let { String.format(Locale.US, "%.1f%%", it.liveWinRatePct) } ?: "-",
+                            badge = "20H",
+                            accentColor = winRateAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                        BentoKpiTile(
+                            label = "Avg Ret 20H",
+                            value = sc?.let { String.format(Locale.US, "%+.2f%%", it.avgReturn20dPct) } ?: "-",
+                            badge = "XIDX",
+                            accentColor = retAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Row 2: Q5 - Q1 Spread | Live IC (Rank)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BentoKpiTile(
+                            label = "Spread Q5 − Q1",
+                            value = sc?.let { String.format(Locale.US, "%+.2f%%", it.q5VsQ1SpreadPct) } ?: "-",
+                            badge = "ALPHA",
+                            accentColor = spreadAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                        BentoKpiTile(
+                            label = "Live IC (Rank)",
+                            value = sc?.let { String.format(Locale.US, "%+.3f", it.spearmanRankIc) } ?: "-",
+                            badge = "SPEARMAN",
+                            accentColor = VioletPoc,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Row 3: t_hac (NW) | Matang / Total
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BentoKpiTile(
+                            label = "t_hac (NW)",
+                            value = sc?.let { String.format(Locale.US, "%+.2f", it.neweyWestTHac) } ?: "-",
+                            badge = "UJI-T",
+                            accentColor = WarmAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        BentoKpiTile(
+                            label = "Matang / Total",
+                            value = sc?.let { "${it.maturedCount}/${it.totalLoggedSignals}" } ?: "0/0",
+                            badge = "SINYAL",
+                            accentColor = ElectricCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    sc?.reliabilityLabel?.let { status ->
+                        Surface(
+                            color = ElevatedNavy.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = status,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Signal history list
+        if (history.isEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 64.dp)
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            color = CyanMuted,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ShowChart,
+                                    contentDescription = null,
+                                    tint = ElectricCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Belum ada sinyal. Pindai Screener untuk mencatat otomatis.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        } else {
+            items(history.take(30), key = { it.signalKey }) { sig ->
+                val isEval = sig.evaluatedAfter20d
+                val ret = sig.return20dPct
+                val (badgeColor, badgeBg) = when {
+                    !isEval -> WarmAmber to AmberSurface
+                    (ret ?: 0.0) >= 0.0 -> EmeraldBullish to EmeraldSurface
+                    else -> CoralBearish to CoralSurface
+                }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 64.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = sig.ticker,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                    maxLines = 1
+                                )
+                                Surface(color = CyanMuted, shape = RoundedCornerShape(6.dp)) {
+                                    Text(
+                                        text = sig.relativeQuintile,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ElectricCyan,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "PS ${sig.powerScore}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                            Text(
+                                text = "${sig.signalDateWib} • ${BeiPricing.formatPriceIdr(sig.entryPrice)} • Z=${String.format(Locale.US, "%+.2f", sig.zScore12)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Surface(color = badgeBg, shape = RoundedCornerShape(999.dp)) {
+                            Text(
+                                text = if (isEval && ret != null) String.format(Locale.US, "%+.1f%%", ret) else "PENDING",
+                                color = badgeColor,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun BentoKpiTile(
+    label: String,
+    value: String,
+    badge: String,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = ElevatedNavy.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.25f)),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(4.dp))
+                Surface(
+                    color = accentColor.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = accentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun EducationGlossarySubTab(onNavigateTab: (Int) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf(GlossaryCategory.ALL) }
+    val expandedMap = remember { mutableStateMapOf<String, Boolean>() }
+
+    val filtered = BeginnerEducationCatalog.glossaryEntries.filter { entry ->
+        val catOk = selectedCategory == GlossaryCategory.ALL || entry.category == selectedCategory
+        val qOk = query.isBlank() ||
+            entry.term.contains(query, ignoreCase = true) ||
+            entry.plainMeaning.contains(query, ignoreCase = true)
+        catOk && qOk
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = {
+                    Text(
+                        text = "Cari istilah (VCP, ROE, ARB, Syariah)...",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GlossaryCategory.entries.forEach { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = cat },
+                        label = { Text(cat.labelId) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CyanMuted,
+                            selectedLabelColor = ElectricCyan
+                        ),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    )
+                }
+            }
+        }
+
+        items(filtered, key = { it.term }) { entry ->
+            val isExpanded = expandedMap[entry.term] == true
+            ExpandableGlossaryCard(
+                entry = entry,
+                expanded = isExpanded,
+                onToggle = { expandedMap[entry.term] = !isExpanded }
+            )
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun ExpandableGlossaryCard(
+    entry: GlossaryEntry,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    val badgeIcon = when (entry.category) {
+        GlossaryCategory.TEKNIKAL -> Icons.Rounded.ShowChart
+        GlossaryCategory.FORENSIK, GlossaryCategory.ATURAN_BEI -> Icons.Rounded.Shield
+        GlossaryCategory.SYARIAH -> Icons.Rounded.AutoAwesome
+        else -> Icons.Rounded.MenuBook
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (expanded) ElectricCyan.copy(alpha = 0.45f) else HairlineBorder
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onToggle)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = CyanMuted,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = badgeIcon,
+                            contentDescription = null,
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = entry.term,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!expanded) {
+                        Text(
+                            text = entry.plainMeaning,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Surface(color = CyanMuted, shape = RoundedCornerShape(999.dp)) {
+                    Text(
+                        text = entry.category.labelId,
+                        color = ElectricCyan,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Tutup definisi" else "Buka definisi",
+                    tint = TextMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.45f))
+                    Text(
+                        text = entry.plainMeaning,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                    Surface(
+                        color = EmeraldSurface.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, EmeraldBullish.copy(alpha = 0.25f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Tips Praktik",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = EmeraldBullish
+                            )
+                            Text(
+                                text = entry.practicalTip,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun AlphaEngineLiveEvaluationCard(
+    refreshTick: Int,
+    onRefreshClick: () -> Unit
+) {
+    val context = LocalContext.current
+    var liveProgress by remember { mutableStateOf<AlphaLiveProgressDto?>(null) }
+    var warehouse by remember { mutableStateOf<AlphaWarehouseStatusDto?>(null) }
+    var isFetching by remember { mutableStateOf(false) }
+    var statusNote by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(refreshTick) {
+        val app = context.applicationContext as? SahamBotApplication ?: return@LaunchedEffect
+        isFetching = true
+        try {
+            val (prog, wh, note) = withContext(Dispatchers.IO) {
+                val settings = try {
+                    app.settingsDataStore.settingsFlow.first()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
+                if (settings == null || settings.dataSourceMode != DataSourceMode.SAHAM_BOT_SERVER || settings.baseUrl.isBlank()) {
+                    Triple(null, null, "Mode Standalone aktif — hubungkan server SahamBot untuk memantau ujian LIVE.")
+                } else {
+                    val api = try {
+                        DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Throwable) {
+                        return@withContext Triple(null, null, "URL server belum valid: ${e.message ?: "periksa pengaturan server"}")
+                    }
+                    coroutineScope {
+                        val progDeferred = async {
+                            try {
+                                Result.success(api.getAlphaLiveProgress("v1"))
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Throwable) {
+                                Result.failure<AlphaLiveProgressDto>(e)
+                            }
+                        }
+                        val whDeferred = async {
+                            try {
+                                Result.success(api.getAlphaWarehouseStatus())
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Throwable) {
+                                Result.failure<AlphaWarehouseStatusDto>(e)
+                            }
+                        }
+                        val progRes = progDeferred.await()
+                        val whRes = whDeferred.await()
+                        val p = progRes.getOrNull()
+                        val w = whRes.getOrNull()
+                        val msg = if (p == null) {
+                            val err = progRes.exceptionOrNull()
+                            val detail = err?.localizedMessage?.takeIf { it.isNotBlank() }
+                                ?: err?.javaClass?.simpleName
+                            if (detail != null) {
+                                "Gagal memuat status Alpha Engine: $detail"
+                            } else {
+                                "Endpoint Alpha Engine belum tersedia di server aktif."
+                            }
+                        } else {
+                            null
+                        }
+                        Triple(p, w, msg)
+                    }
+                }
+            }
+            liveProgress = prog
+            warehouse = wh
+            statusNote = note
+        } finally {
+            isFetching = false
+        }
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.30f)),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Sejarah Sistem & Ujian LIVE",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        val badgeText = liveProgress?.contractVersion ?: "LIVE_EVAL_V1.1"
+                        Surface(
+                            color = AmberSurface.copy(alpha = 0.75f),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = WarmAmber,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Engine v1 dibekukan • Evaluasi jujur tanpa optimasi ulang",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+                IconButton(onClick = onRefreshClick, enabled = !isFetching) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Muat ulang ujian LIVE",
+                        tint = ElectricCyan
+                    )
+                }
+            }
+
+            if (isFetching) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(CircleShape),
+                    color = ElectricCyan,
+                    trackColor = ElevatedNavy
+                )
+            }
+
+            val prog = liveProgress
+            if (prog != null) {
+                val t1 = prog.target1PillarCalibration
+                val t2 = prog.target2DecisionEdge
+
+                if (t1 != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Target 1: Kalibrasi Pilar",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${t1.effectiveMature}/${t1.goalEffectiveN} matang (raw ${t1.rawCollected})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ElectricCyan
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { (t1.pctComplete / 100.0).toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                            color = ElectricCyan,
+                            trackColor = ElevatedNavy
+                        )
+                        t1.estReadyDateWib?.let { eta ->
+                            Text(
+                                text = "Estimasi siap evaluasi: $eta WIB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
+                        }
+                    }
+                }
+
+                if (t2 != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Target 2: Edge BUY/ACCUM",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${t2.effectiveMature}/${t2.goalEffectiveN} • Paper aktif: ${prog.paperPortfolioActive}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldBullish
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { (t2.pctComplete / 100.0).toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                            color = EmeraldBullish,
+                            trackColor = ElevatedNavy
+                        )
+                    }
+                }
+
+                Surface(
+                    color = ElevatedNavy.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Text("Snapshot Broker", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                            Text(
+                                text = warehouse?.brokerSnapshots?.toString() ?: "—",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Arsip Katalis", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                            Text(
+                                text = warehouse?.corporateCatalystsArchived?.toString() ?: "—",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ElectricCyan
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Hari Ekstrem", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                            Text(
+                                text = warehouse?.dailyExtremesDays?.let { "$it hari" } ?: "—",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = WarmAmber
+                            )
+                        }
+                    }
+                }
+            } else if (!statusNote.isNullOrBlank()) {
+                Surface(
+                    color = ElevatedNavy.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = statusNote.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = "Baseline jujur: exit_partial memangkas median rugi (-4,62% → -0,93%). Simulasi Monte Carlo: risiko 0,5% (~12,4% DD) • 1,0% (~23,0% DD). Tunggu vonis LIVE sebelum modal besar.",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
+            )
+        }
+    }
+}

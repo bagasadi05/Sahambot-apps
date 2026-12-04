@@ -1,0 +1,433 @@
+"""Post-close daily live signal ingestion (17:30 WIB cron) and health status monitor."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Optional
+from alpha.backfiller import backfill_outcomes, get_signal_id, insert_signal_row
+from alpha.db import get_conn, init_db, tx
+from alpha.engine_adapter import SahamBotEngine, SignalContext
+from alpha.market_data import IHSG_TICKER, get_ohlcv, normalize_symbol, refresh_universe
+
+log = logging.getLogger("alpha.live")
+WIB_TZ = timezone(timedelta(hours=7))
+
+_ALERT_DEDUP_LOCK = threading.Lock()
+_SENT_ALERTS_BY_DAY: set[tuple[str, str]] = set()
+
+
+def _send_alert_once_per_day(alert_key: str, message: str) -> bool:
+    """Send webhook alert at most once per WIB day per alert_key."""
+    today_wib = datetime.now(WIB_TZ).strftime("%Y-%m-%d")
+    dedup_key = (today_wib, alert_key)
+    with _ALERT_DEDUP_LOCK:
+        stale = [k for k in _SENT_ALERTS_BY_DAY if k[0] != today_wib]
+        for k in stale:
+            _SENT_ALERTS_BY_DAY.discard(k)
+        if dedup_key in _SENT_ALERTS_BY_DAY:
+            return False
+    sent = send_alert_webhook(message)
+    if sent:
+        with _ALERT_DEDUP_LOCK:
+            _SENT_ALERTS_BY_DAY.add(dedup_key)
+    return sent
+
+
+def run_daily_live_scan(
+    tickers: list[str],
+    market_service: Any,
+    engine_version: str = "v1",
+    refresh_first: bool = True,
+    stockbit_provider: Any = None,
+    db_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    """Run post-close LIVE scan with full fundamentals and insert into signal_log (source='LIVE')."""
+    init_db(db_path)
+    started_at = datetime.now(WIB_TZ).isoformat(timespec="seconds")
+
+    refresh_stats = None
+    if refresh_first:
+        refresh_stats = refresh_universe(tickers, sleep_s=0.15, period="3y", db_path=db_path)
+
+    engine = SahamBotEngine(market_service)
+    ihsg_bars = get_ohlcv(IHSG_TICKER, max_age_days=1, db_path=db_path)
+    if not ihsg_bars or len(ihsg_bars) < 200:
+        err_stats = {"status": "ERROR", "detail": "IHSG bars unavailable", "errors": ["IHSG bars unavailable"]}
+        finished_at = datetime.now(WIB_TZ).isoformat(timespec="seconds")
+        with tx(db_path) as conn:
+            conn.execute(
+                "INSERT INTO run_log (run_type, started_at, finished_at, stats) VALUES (?,?,?,?)",
+                ("LIVE_SCAN_ERROR", started_at, finished_at, json.dumps(err_stats, ensure_ascii=False)),
+            )
+        _send_alert_once_per_day("LIVE_SCAN_ERROR", f"[SahamBot ALERT] LIVE_SCAN_ERROR: {err_stats['detail']}")
+        return err_stats
+
+    stats: dict[str, Any] = {
+        "status": "OK",
+        "engine_version": engine_version,
+        "scanned": 0,
+        "inserted": 0,
+        "with_fundamentals": 0,
+        "broker_snapshots_saved": 0,
+        "paper_trades_opened": 0,
+        "refresh_ok": refresh_stats["ok"] if refresh_stats else None,
+        "errors": [],
+    }
+    sb_access_tok = os.getenv("STOCKBIT_ACCESS_TOKEN", "").strip() or None
+    sb_refresh_tok = os.getenv("STOCKBIT_REFRESH_TOKEN", "").strip() or None
+    sb_device_id = os.getenv("STOCKBIT_DEVICE_ID", "").strip() or None
+    for raw_t in tickers:
+        ticker = normalize_symbol(raw_t)
+        bars = get_ohlcv(ticker, max_age_days=1, db_path=db_path)
+        if not bars or len(bars) < 200:
+            continue
+        as_of = str(bars[-1]["timestamp"])[:10]
+        tail20 = bars[-20:]
+        avt20 = sum(float(b["close"]) * float(b.get("volume") or 0) for b in tail20) / max(len(tail20), 1)
+        try:
+            fund = market_service.get_fundamentals_with_fallback(ticker)
+        except Exception:
+            fund = None
+        if fund:
+            stats["with_fundamentals"] += 1
+
+        ctx = SignalContext(
+            ticker_name=ticker,
+            as_of=as_of,
+            bars=bars,
+            ihsg_bars=ihsg_bars,
+            avg_value_traded_20d=avt20,
+            fund=fund,
+        )
+        try:
+            res = engine.evaluate(ctx)
+            stats["scanned"] += 1
+            inserted_new = insert_signal_row(
+                as_of,
+                ticker,
+                res,
+                source="LIVE",
+                engine_version=engine_version,
+                db_path=db_path,
+            )
+            if inserted_new:
+                stats["inserted"] += 1
+            sig_id = get_signal_id(as_of, ticker, source="LIVE", engine_version=engine_version, db_path=db_path)
+            if sig_id is not None:
+                # Persist raw perishable Stockbit broker snapshot if provider has active token
+                if stockbit_provider is not None:
+                    try:
+                        if sb_access_tok or sb_refresh_tok or sb_device_id:
+                            sb_raw = stockbit_provider.get_enrichment(
+                                ticker,
+                                header_token=sb_access_tok,
+                                refresh_token=sb_refresh_tok,
+                                device_id=sb_device_id,
+                            )
+                        else:
+                            sb_raw = stockbit_provider.get_enrichment(ticker)
+                        if isinstance(sb_raw, dict):
+                            refreshed = sb_raw.get("refreshedTokens")
+                            if isinstance(refreshed, dict):
+                                if refreshed.get("accessToken"):
+                                    sb_access_tok = str(refreshed["accessToken"])
+                                if refreshed.get("refreshToken"):
+                                    sb_refresh_tok = str(refreshed["refreshToken"])
+                        if isinstance(sb_raw, dict) and sb_raw.get("available"):
+                            with tx(db_path) as cx:
+                                cur_sb = cx.execute(
+                                    "INSERT OR IGNORE INTO broker_snapshot (signal_id, ticker, signal_date, snapshot_json) VALUES (?,?,?,?)",
+                                    (sig_id, ticker, as_of, json.dumps(sb_raw, ensure_ascii=False)),
+                                )
+                                if cur_sb.rowcount > 0:
+                                    stats["broker_snapshots_saved"] += 1
+                    except Exception:
+                        pass
+                # Auto-enroll BUY/ACCUMULATE LIVE signals into paper_portfolio (exit_partial forward-test)
+                if res.decision in {"BUY", "ACCUMULATE"}:
+                    with tx(db_path) as cx:
+                        cur_pp = cx.execute(
+                            """
+                            INSERT OR IGNORE INTO paper_portfolio
+                            (signal_id, ticker, engine_version, entry_date, entry_price, stop_loss, tp1, exit_rule, fill_assumption, status)
+                            VALUES (?,?,?,?,?,?,?,'exit_partial','NEXT_OPEN_PLUS_1_TICK','PENDING_FILL')
+                            """,
+                            (sig_id, ticker, engine_version, as_of, res.entry_ref, res.stop_loss, res.tp1),
+                        )
+                        if cur_pp.rowcount > 0:
+                            stats["paper_trades_opened"] += 1
+        except Exception as exc:
+            if len(stats["errors"]) < 30:
+                stats["errors"].append(f"{ticker}: {exc}")
+
+    # Also update mature outcomes for older LIVE/BACKFILL signals
+    try:
+        out_stats = backfill_outcomes(db_path=db_path)
+        stats["outcomes_updated"] = out_stats.get("updated", 0)
+    except Exception as exc:
+        stats["errors"].append(f"outcomes: {exc}")
+
+    # Archive daily perishable IDX Research Warehouse data (ARA/ARB, foreign flow, weekly Friday catalysts)
+    try:
+        from alpha.warehouse import capture_daily_warehouse
+        is_friday = datetime.now(WIB_TZ).weekday() == 4
+        wh_stats = capture_daily_warehouse(
+            tickers,
+            market_service=market_service,
+            stockbit_provider=stockbit_provider,
+            capture_catalysts=is_friday,
+            db_path=db_path,
+        )
+        stats["warehouse"] = {
+            "ara": wh_stats.get("ara_count", 0),
+            "arb": wh_stats.get("arb_count", 0),
+            "foreign_flow": wh_stats.get("foreign_flow_saved", 0),
+            "catalysts": wh_stats.get("catalysts_saved", 0),
+        }
+    except Exception as exc:
+        stats["errors"].append(f"warehouse: {exc}")
+
+    finished_at = datetime.now(WIB_TZ).isoformat(timespec="seconds")
+    with tx(db_path) as conn:
+        conn.execute(
+            "INSERT INTO run_log (run_type, started_at, finished_at, stats) VALUES (?,?,?,?)",
+            ("LIVE_SCAN", started_at, finished_at, json.dumps(stats, ensure_ascii=False)),
+        )
+    return stats
+
+
+def get_live_scan_status(db_path: Optional[Path | str] = None) -> dict[str, Any]:
+    """Return operational health of daily LIVE ingestion including 2-weekday silent-failure alert."""
+    init_db(db_path)
+    conn = get_conn(db_path)
+    last_run = conn.execute(
+        "SELECT run_type, started_at, finished_at, stats FROM run_log "
+        "WHERE run_type IN ('LIVE_SCAN', 'LIVE_SCAN_ERROR') ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    live_count = int(
+        conn.execute("SELECT COUNT(*) FROM signal_log WHERE source='LIVE'").fetchone()[0]
+    )
+    latest_live_date_row = conn.execute(
+        "SELECT MAX(signal_date) AS d FROM signal_log WHERE source='LIVE'"
+    ).fetchone()
+    latest_live_date = latest_live_date_row["d"] if latest_live_date_row else None
+
+    last_stats = json.loads(last_run["stats"]) if (last_run and last_run["stats"]) else {}
+    error_count = len(last_stats.get("errors") or [])
+
+    # Check if > 2 calendar weekdays have elapsed since last successful LIVE_SCAN
+    now_wib = datetime.now(WIB_TZ)
+    stale_alert = False
+    stale_reason = None
+    if last_run is None:
+        stale_alert = True
+        stale_reason = "Belum pernah ada LIVE_SCAN tercatat di run_log."
+    elif last_run["run_type"] == "LIVE_SCAN_ERROR":
+        stale_alert = True
+        stale_reason = "Run LIVE_SCAN terakhir gagal."
+    else:
+        try:
+            last_dt = datetime.fromisoformat(last_run["finished_at"])
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=WIB_TZ)
+            # Count missed weekdays between last_dt and now_wib
+            missed_weekdays = 0
+            cur = last_dt.date() + timedelta(days=1)
+            while cur <= now_wib.date():
+                if cur.weekday() < 5:
+                    missed_weekdays += 1
+                cur += timedelta(days=1)
+            if missed_weekdays >= 2:
+                stale_alert = True
+                stale_reason = f"LIVE_SCAN tidak berjalan selama {missed_weekdays} hari bursa berturut-turut."
+                log.error("ALERT LIVE_SCAN STALE: %s", stale_reason)
+        except Exception:
+            pass
+
+    if stale_alert and stale_reason:
+        _send_alert_once_per_day("STALE_ALERT", f"[SahamBot ALERT] {stale_reason}")
+
+    latest_broker_snapshots = 0
+    if latest_live_date:
+        latest_broker_snapshots = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM broker_snapshot WHERE signal_date=?",
+                (latest_live_date,),
+            ).fetchone()[0]
+        )
+    broker_snapshot_alert = bool(live_count > 0 and latest_broker_snapshots == 0)
+    broker_snapshot_reason = (
+        f"LIVE scan berjalan tanpa data Stockbit (broker_snapshot=0 pada {latest_live_date}). Segera aktifkan token Stockbit di server."
+        if broker_snapshot_alert
+        else None
+    )
+    if broker_snapshot_alert:
+        log.error("ALERT BROKER_SNAPSHOT_BLIND: %s", broker_snapshot_reason)
+        recent_runs = conn.execute("SELECT stats FROM run_log WHERE run_type='LIVE_SCAN' ORDER BY id DESC LIMIT 2").fetchall()
+        if len(recent_runs) >= 2 and all((json.loads(r["stats"] or "{}").get("broker_snapshots_saved") or 0) == 0 for r in recent_runs):
+            _send_alert_once_per_day("BROKER_SNAPSHOT_BLIND", f"[SahamBot ALERT] {broker_snapshot_reason}")
+
+    return {
+        "status": "ALERT" if (stale_alert or broker_snapshot_alert) else "OK",
+        "staleAlert": stale_alert,
+        "staleReason": stale_reason,
+        "brokerSnapshotAlert": broker_snapshot_alert,
+        "brokerSnapshotReason": broker_snapshot_reason,
+        "latestBrokerSnapshotCount": latest_broker_snapshots,
+        "lastRunType": last_run["run_type"] if last_run else None,
+        "lastRunAtWib": last_run["finished_at"] if last_run else None,
+        "latestLiveSignalDate": latest_live_date,
+        "totalLiveSignals": live_count,
+        "lastRunInserted": last_stats.get("inserted", 0),
+        "lastRunWithFundamentals": last_stats.get("with_fundamentals", 0),
+        "lastRunErrorCount": error_count,
+        "checkedAtWib": now_wib.isoformat(timespec="seconds"),
+    }
+
+
+def main() -> None:
+    from providers import IDX_UNIVERSE, IDXMarketDataService
+    from stockbit_provider import StockbitProvider
+
+    svc = IDXMarketDataService()
+    sb = StockbitProvider()
+    limit = max(1, int(os.getenv("LIVE_SCAN_LIMIT", "120")))
+    syariah_target = [t for t, m in IDX_UNIVERSE.items() if m.get("isSyariah")][:limit]
+    res = run_daily_live_scan(
+        syariah_target,
+        svc,
+        engine_version="v1",
+        refresh_first=True,
+        stockbit_provider=sb,
+    )
+    print(json.dumps(res, ensure_ascii=False))
+    status = get_live_scan_status()
+    print(json.dumps(status, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
+
+
+def register_freeze_and_prereg_contract(db_path: Optional[Path | str] = None) -> dict[str, Any]:
+    """Idempotently record formal ENGINE_FREEZE (v1) and pre-registered LIVE evaluation criteria in run_log."""
+    init_db(db_path)
+    conn = get_conn(db_path)
+    now_iso = datetime.now(WIB_TZ).isoformat(timespec="seconds")
+
+    freeze_exists = conn.execute(
+        "SELECT id FROM run_log WHERE run_type='ENGINE_FREEZE' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    prereg_exists = conn.execute(
+        "SELECT id FROM run_log WHERE run_type='PREREGISTER_LIVE_CONTRACT' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+
+    freeze_doc = {
+        "engine_version": "v1",
+        "status": "FROZEN_CANDIDATE",
+        "frozen_at_wib": now_iso,
+        "policy": "No changes to scoring, weights, vetoes, or SL/TP until first LIVE evaluation completes. Any emergency bugfix must bump engine_version (e.g. v1.1fix).",
+        "default_exit_standard": "exit_partial",
+    }
+    prereg_doc = {
+        "contract_version": "LIVE_EVAL_V1",
+        "registered_at_wib": now_iso,
+        "targets": {
+            "target_1_pillar_calibration": {"metric": "mature_live_all_decisions", "min_n": 300},
+            "target_2_decision_edge": {"metric": "mature_live_buy_accum", "min_n": 150},
+        },
+        "success_criteria": {
+            "pillar_edge": "Spearman(pillar, excess_20d) > 0 in BOTH first and second 8-week windows (n >= 150 each) for fundamental and live bandarmologi.",
+            "production_edge": "BUY/ACCUM net expectancy with exit_partial (0.45% fee + 1 tick slippage) > -0.4% (mrev_pb20 benchmark) in BOTH 8-week windows.",
+            "cadence": "Evaluate once when targets are reached, then monthly review only (no daily peeking).",
+        },
+    }
+
+    with tx(db_path) as cx:
+        if not freeze_exists:
+            cx.execute(
+                "INSERT INTO run_log (run_type, started_at, finished_at, stats) VALUES (?,?,?,?)",
+                ("ENGINE_FREEZE", now_iso, now_iso, json.dumps(freeze_doc, ensure_ascii=False)),
+            )
+        if not prereg_exists:
+            cx.execute(
+                "INSERT INTO run_log (run_type, started_at, finished_at, stats) VALUES (?,?,?,?)",
+                ("PREREGISTER_LIVE_CONTRACT", now_iso, now_iso, json.dumps(prereg_doc, ensure_ascii=False)),
+            )
+    return {"engine_freeze": freeze_doc, "preregister_contract": prereg_doc}
+
+
+def register_live_contract_v1_1(db_path: Optional[Path | str] = None) -> dict[str, Any]:
+    """Record formal LIVE_EVAL_V1.1 amendment before any LIVE signal matures."""
+    init_db(db_path)
+    conn = get_conn(db_path)
+    now_iso = datetime.now(WIB_TZ).isoformat(timespec="seconds")
+
+    existing = conn.execute(
+        "SELECT stats FROM run_log WHERE run_type='PREREGISTER_LIVE_CONTRACT_V1_1' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if existing and existing["stats"]:
+        return json.loads(existing["stats"])
+
+    amendment = {
+        "contract_version": "LIVE_EVAL_V1.1",
+        "amends": "LIVE_EVAL_V1",
+        "registered_at_wib": now_iso,
+        "registered_before_any_mature_live": True,
+        "deduplication_rule": {
+            "method": "MIN_SPACING_PER_TICKER",
+            "min_trading_days": 10,
+            "min_calendar_days_approx": 14,
+            "locked": True,
+            "note": "Per ticker, only retain signals spaced >= 10 trading days apart for calibration and progress effective_n.",
+        },
+        "cluster_aware_check": {
+            "method": "TICKER_CLUSTER_BOOTSTRAP_SPEARMAN",
+            "n_bootstrap": 500,
+            "rule": "If Spearman significance disappears under per-ticker cluster bootstrap CI95, conclude NOT significant.",
+        },
+        "regime_stratification": {
+            "required": True,
+            "strata": ["BULLISH", "NEUTRAL", "BEARISH"],
+            "silence_rule": "If after 90 trading days Target 2 has < 50 BUY/ACCUM signals due to persistent bearish regime, allow AT MOST ONE documented reschedule in run_log.",
+        },
+        "paper_portfolio_fill_assumption": {
+            "rule": "NEXT_TRADING_DAY_OPEN_PLUS_1_BEI_TICK",
+            "roundtrip_fee_pct": 0.45,
+            "note": "Signals generated at 17:30 WIB post-close are filled at next trading day OPEN + 1 tick slippage (never same-day close).",
+        },
+        "expansion_120_to_242_gates": [
+            "At least 5 clean trading days (0 errors and broker_snapshot > 0).",
+            "Measured refresh duration fits cleanly before 17:30 WIB.",
+            "Monitor ILLIQUID veto post-mortem once n >= 20.",
+        ],
+    }
+    with tx(db_path) as cx:
+        cx.execute(
+            "INSERT INTO run_log (run_type, started_at, finished_at, stats) VALUES (?,?,?,?)",
+            ("PREREGISTER_LIVE_CONTRACT_V1_1", now_iso, now_iso, json.dumps(amendment, ensure_ascii=False)),
+        )
+    return amendment
+
+
+def send_alert_webhook(message: str) -> bool:
+    """Send urgent operational alert to ALERT_WEBHOOK_URL (Discord/Telegram/generic JSON webhook)."""
+    url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
+    if not url:
+        return False
+    try:
+        import httpx
+
+        # Discord uses {"content": ...}; Telegram Bot API sendMessage uses {"text": ...}
+        payload = {"text": message, "content": message}
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(url, json=payload)
+        return 200 <= resp.status_code < 300
+    except Exception as exc:
+        log.warning("Webhook alert dispatch failed: %s", exc)
+        return False

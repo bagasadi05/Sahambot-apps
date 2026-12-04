@@ -1,0 +1,1124 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.EventNote
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Newspaper
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.local.DividendEntity
+import com.example.data.local.ExperienceMode
+import com.example.data.remote.RegimeResponse
+import com.example.domain.BeginnerEducationCatalog
+import com.example.domain.BeiPricing
+import com.example.domain.IdxMarketHours
+import com.example.domain.IntermarketMacroSummary
+import com.example.domain.MarketBreadthSummary
+import com.example.domain.NewsSentimentLabel
+import com.example.domain.NewsSentimentSummary
+import com.example.domain.SectorQuadrant
+import com.example.domain.SectorRotationRow
+import com.example.ui.components.IntermarketMacroCard
+import com.example.ui.theme.AmberSurface
+import com.example.ui.theme.CoralBearish
+import com.example.ui.theme.CoralSurface
+import com.example.ui.theme.CyanMuted
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ElevatedNavy
+import com.example.ui.theme.EmeraldBullish
+import com.example.ui.theme.EmeraldSurface
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.SlateSurface
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VioletPoc
+import com.example.ui.theme.WarmAmber
+import java.util.Locale
+import kotlin.math.abs
+
+/**
+ * Tab 1 — Pasar (Makro IHSG, Market Breadth, Heatmap Rotasi 11 Sektor IDX-IC, Sentimen Berita Makro & Agenda 14H).
+ */
+@Composable
+fun MarketOverviewScreen(
+    experienceMode: ExperienceMode,
+    activeCapitalIdr: Double,
+    regime: RegimeResponse?,
+    breadth: MarketBreadthSummary?,
+    sectorRotation: List<SectorRotationRow>,
+    macroNews: NewsSentimentSummary?,
+    isLoadingMacroNews: Boolean,
+    dividends: List<DividendEntity>,
+    onSelectCapitalPreset: (Double) -> Unit,
+    onRefreshMarket: () -> Unit,
+    onRefreshMacroNews: () -> Unit,
+    onOpenTicker: (String) -> Unit,
+    onNavigateTab: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    intermarketMacro: IntermarketMacroSummary? = null,
+    isLoadingIntermarket: Boolean = false,
+    onRefreshIntermarket: () -> Unit = {}
+) {
+    val session = IdxMarketHours.currentSession()
+    val todayWib = IdxMarketHours.formatDateWib()
+    val upcomingDividends = remember(dividends, todayWib) {
+        dividends.filter { div ->
+            val days = IdxMarketHours.tradingDaysBetween(todayWib, div.payDateWib)
+            days in 0..14
+        }
+    }
+    val activeSectors = remember(sectorRotation) {
+        sectorRotation.filter { it.stockCount > 0 }
+    }
+    var beginnerGuideExpanded by rememberSaveable { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianBg),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Editorial Hero Banner — IHSG Status & 1-Line Market Pulse
+        item(key = "market_editorial_hero", contentType = "market_hero") {
+            val isDefensive = regime?.status?.equals("DEFENSIVE", ignoreCase = true) == true
+            val accent = if (isDefensive) WarmAmber else EmeraldBullish
+            val statusLabel = regime?.label ?: if (isDefensive) "DEFENSIF" else "RISK-ON"
+            val heroAccentBright = if (isDefensive) Color(0xFFFBBF24) else Color(0xFF34D399)
+            val pulseLine = if (isDefensive) {
+                "Mode bertahan • Batasi eksposur & pilih defensif"
+            } else {
+                "Tren kondusif • Fokus pemimpin sektor & likuiditas"
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 144.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 144.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_hero_pasar_editorial),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        // Smooth dark gradient scrim for crisp legibility in both Light & Dark themes
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color(0xE60B1520),
+                                            0.55f to Color(0xBD0B1520),
+                                            1.0f to Color(0x730B1520)
+                                        )
+                                    )
+                                )
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color(0x330B1520),
+                                            0.65f to Color(0x660B1520),
+                                            1.0f to Color(0xCC0B1520)
+                                        )
+                                    )
+                                )
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 144.dp)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            // Top row: Live session eyebrow + Regime badge
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(if (session.isOpen) Color(0xFF34D399) else Color(0xFF94A3B8))
+                                    )
+                                    Text(
+                                        text = "IHSG • ${session.label}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFE2E8F0),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Surface(
+                                    color = Color(0xB30F172A),
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, heroAccentBright.copy(alpha = 0.55f))
+                                ) {
+                                    Text(
+                                        text = statusLabel,
+                                        color = heroAccentBright,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            // Bottom block: Big tabular IHSG figure + Gap pill + 1-line pulse
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    Text(
+                                        text = regime?.close?.let { String.format(Locale.US, "%,.1f", it) } ?: "Memuat...",
+                                        style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFF8FAFC),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    regime?.gapPct?.let { gap ->
+                                        val gapColor = if (gap >= 0.0) Color(0xFF34D399) else Color(0xFFF87171)
+                                        Surface(
+                                            color = Color(0xB30F172A),
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, gapColor.copy(alpha = 0.45f))
+                                        ) {
+                                            Text(
+                                                text = "Gap ${String.format(Locale.US, "%+.2f%%", gap)}",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold,
+                                                color = gapColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = pulseLine,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFCBD5E1),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Compact Risk Guardrail & Pro SMA Strip
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                    border = null,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CompactRuleTile(
+                                label = "Maks Risiko",
+                                value = if (isDefensive) "0.5%" else "1.0%",
+                                unit = "/ trade",
+                                accentColor = accent,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactRuleTile(
+                                label = "Maks Alokasi",
+                                value = if (isDefensive) "45%" else "90%",
+                                unit = "ekuitas",
+                                accentColor = ElectricCyan,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (experienceMode == ExperienceMode.PRO) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MiniStatChip(
+                                    label = "SMA50",
+                                    value = regime?.sma50?.let { String.format(Locale.US, "%,.0f", it) } ?: "-",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MiniStatChip(
+                                    label = "SMA200",
+                                    value = regime?.sma200?.let { String.format(Locale.US, "%,.0f", it) } ?: "-",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Mode Pemula: Panduan Cepat & Preset Modal
+        if (experienceMode == ExperienceMode.PEMULA) {
+            item(key = "market_beginner_guide", contentType = "beginner_guide") {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { beginnerGuideExpanded = !beginnerGuideExpanded }
+                        ) {
+                            Surface(
+                                color = CyanMuted,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.School,
+                                        contentDescription = null,
+                                        tint = ElectricCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "Panduan Pemula & Modal",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (beginnerGuideExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (beginnerGuideExpanded) "Sembunyikan panduan" else "Tampilkan panduan",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        // Horizontal capital preset chips (>=48dp touch targets)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BeginnerEducationCatalog.capitalPresets.forEach { preset ->
+                                val selected = abs(activeCapitalIdr - preset.amountIdr) < 1_000.0
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSelectCapitalPreset(preset.amountIdr) },
+                                    label = {
+                                        Text(
+                                            text = preset.label,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CyanMuted,
+                                        selectedLabelColor = ElectricCyan
+                                    ),
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = beginnerGuideExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                HorizontalDivider(color = HairlineBorder.copy(alpha = 0.45f))
+                                // Compact scannable step pills (>=48dp touch height)
+                                BeginnerEducationCatalog.fiveStepBeginnerGuide.forEach { step ->
+                                Surface(
+                                    color = ElevatedNavy.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onNavigateTab(step.targetTabIndex) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            color = CyanMuted,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "${step.stepNumber}",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ElectricCyan
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = step.title,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = step.shortSummary,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = TextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2b. Makro Intermarket Global (USD/IDR, US10Y, Emas, Brent, S&P500)
+        item(key = "intermarket_macro_card", contentType = "intermarket_macro") {
+            IntermarketMacroCard(
+                summary = intermarketMacro,
+                isLoading = isLoadingIntermarket,
+                onRefresh = onRefreshIntermarket
+            )
+        }
+
+        // 3. Compact Market Breadth Segmented Bar
+        if (breadth != null) {
+            item(key = "market_breadth_card", contentType = "market_breadth") {
+                val total = (breadth.advancing + breadth.unchanged + breadth.declining).coerceAtLeast(1)
+                val advWeight = (breadth.advancing.toFloat() / total).coerceAtLeast(0.001f)
+                val uncWeight = (breadth.unchanged.toFloat() / total).coerceAtLeast(0.001f)
+                val decWeight = (breadth.declining.toFloat() / total).coerceAtLeast(0.001f)
+                val isPositiveBreadth = breadth.breadthRatioPct >= 50.0
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                    border = null,
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Market Breadth",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            )
+                            Surface(
+                                color = if (isPositiveBreadth) EmeraldSurface else CoralSurface,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "${String.format(Locale.US, "%.0f", breadth.breadthRatioPct)}% Menguat",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        // 3-Segment visual breadth bar
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (breadth.advancing > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(advWeight)
+                                        .fillMaxHeight()
+                                        .background(EmeraldBullish)
+                                )
+                            }
+                            if (breadth.unchanged > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(uncWeight)
+                                        .fillMaxHeight()
+                                        .background(TextMuted.copy(alpha = 0.45f))
+                                )
+                            }
+                            if (breadth.declining > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(decWeight)
+                                        .fillMaxHeight()
+                                        .background(CoralBearish)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            BreadthLegendChip(label = "Naik", count = breadth.advancing, color = EmeraldBullish)
+                            BreadthLegendChip(label = "Stagnan", count = breadth.unchanged, color = TextMuted)
+                            BreadthLegendChip(label = "Turun", count = breadth.declining, color = CoralBearish)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. 11-Sector IDX-IC 2-Column Visual Heatmap Tile Grid
+        item(key = "sector_heatmap_card", contentType = "sector_heatmap") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                border = null,
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoGraph,
+                                contentDescription = null,
+                                tint = VioletPoc,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Heatmap 11 Sektor IDX-IC",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = onRefreshMarket, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Segarkan Sektor",
+                                tint = ElectricCyan
+                            )
+                        }
+                    }
+
+                    if (activeSectors.isEmpty()) {
+                        Text(
+                            text = "Memindai 11 sektor IDX-IC...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            activeSectors.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    pair.forEach { row ->
+                                        SectorHeatmapTile(
+                                            row = row,
+                                            onOpenTicker = onOpenTicker,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Top 3 Macro News Headlines with 1-Word Sentiment Pills
+        item(key = "macro_news_card", contentType = "macro_news") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                border = null,
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Newspaper,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Berita Makro",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            macroNews?.let { summary ->
+                                val (oColor, oBg) = sentimentColors(summary.overallLabel)
+                                Spacer(Modifier.width(8.dp))
+                                Surface(color = oBg, shape = RoundedCornerShape(999.dp)) {
+                                    Text(
+                                        text = summary.overallLabel.labelId,
+                                        color = oColor,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(onClick = onRefreshMacroNews, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Segarkan Berita",
+                                tint = ElectricCyan
+                            )
+                        }
+                    }
+
+                    if (isLoadingMacroNews) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = ElectricCyan)
+                    }
+
+                    val topArticles = macroNews?.articles?.take(3).orEmpty()
+                    if (topArticles.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            topArticles.forEach { art ->
+                                val (sColor, sBg) = sentimentColors(art.sentiment)
+                                Surface(
+                                    color = ElevatedNavy.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = art.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = TextPrimary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = art.source,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Surface(color = sBg, shape = RoundedCornerShape(999.dp)) {
+                                            Text(
+                                                text = art.sentiment.labelId,
+                                                color = sColor,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Ketuk segarkan untuk berita makro.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // 6. Kalender Agenda & Ex-Date Dividen 14 Hari ke Depan
+        item(key = "upcoming_dividends_card", contentType = "upcoming_dividends") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                border = null,
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.EventNote,
+                            contentDescription = null,
+                            tint = WarmAmber,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Dividen 14 Hari",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (upcomingDividends.isEmpty()) {
+                        Text(
+                            text = "Belum ada dividen 14 hari ke depan.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            upcomingDividends.forEach { div ->
+                                val dLeft = IdxMarketHours.tradingDaysBetween(todayWib, div.payDateWib)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ElevatedNavy.copy(alpha = 0.55f))
+                                        .clickable { onOpenTicker(div.ticker) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = "${div.ticker} • ${div.payDateWib}",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${BeiPricing.formatPriceIdr(div.dividendPerShare)}/lbr • Net ${BeiPricing.formatIdr(div.netAmountIdr)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Surface(color = AmberSurface, shape = RoundedCornerShape(999.dp)) {
+                                        Text(
+                                            text = if (dLeft == 0) "HARI INI" else "H-$dLeft",
+                                            color = WarmAmber,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "market_bottom_spacer", contentType = "spacer") { Spacer(Modifier.height(14.dp)) }
+    }
+}
+
+@Composable
+private fun CompactRuleTile(
+    label: String,
+    value: String,
+    unit: String,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = ElevatedNavy.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.25f)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = unit,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 3.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BreadthLegendChip(
+    label: String,
+    count: Int,
+    color: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = "$label $count",
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.SemiBold,
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SectorHeatmapTile(
+    row: SectorRotationRow,
+    onOpenTicker: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val (qColor, qBg) = when (row.quadrant) {
+        SectorQuadrant.LEADING -> EmeraldBullish to EmeraldSurface
+        SectorQuadrant.IMPROVING -> ElectricCyan to CyanMuted
+        SectorQuadrant.WEAKENING -> WarmAmber to AmberSurface
+        SectorQuadrant.LAGGING -> CoralBearish to CoralSurface
+    }
+    val quadrantWord = row.quadrant.labelId.substringBefore(" ")
+
+    Surface(
+        color = qBg.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, qColor.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+            .heightIn(min = 84.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = row.topTicker != null) {
+                row.topTicker?.let(onOpenTicker)
+            }
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = row.sector.labelId,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(4.dp))
+                Surface(color = qBg, shape = RoundedCornerShape(6.dp)) {
+                    Text(
+                        text = quadrantWord,
+                        color = qColor,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = String.format(Locale.US, "%+.1f%%", row.avgRs20dPct),
+                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = qColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = row.topTicker ?: "-",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "PS ${row.avgPowerScore}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniStatChip(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = ElevatedNavy.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+internal fun sentimentColors(label: NewsSentimentLabel): Pair<Color, Color> = when (label) {
+    NewsSentimentLabel.POSITIF -> EmeraldBullish to EmeraldSurface
+    NewsSentimentLabel.NEGATIF -> CoralBearish to CoralSurface
+    NewsSentimentLabel.CAMPURAN -> WarmAmber to AmberSurface
+    NewsSentimentLabel.NETRAL -> TextSecondary to ElevatedNavy
+}

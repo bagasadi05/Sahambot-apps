@@ -1,0 +1,90 @@
+package com.example
+
+import android.app.Application
+import com.example.ai.GeminiStockAnalyzer
+import com.example.data.cloud.CloudSyncRepository
+import com.example.data.local.DataSourceMode
+import com.example.data.local.SahamBotDatabase
+import com.example.data.local.SettingsDataStore
+import com.example.data.remote.DynamicServerClient
+import com.example.data.repository.SevenLayerCoordinator
+import com.example.data.repository.StockRepository
+import com.example.domain.IdxSyariahUniverse
+import com.example.notifications.PriceAlertNotifier
+import com.example.notifications.SahamBotMessagingService
+import com.example.security.ProductionDiagnostics
+import com.example.widget.SahamBotWidgetProvider
+import com.example.workers.MarketAutomationScheduler
+import com.example.workers.PriceAlertWorkScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+class SahamBotApplication : Application() {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val database: SahamBotDatabase by lazy { SahamBotDatabase.getInstance(this) }
+    val settingsDataStore: SettingsDataStore by lazy { SettingsDataStore(this) }
+    val geminiAnalyzer: GeminiStockAnalyzer by lazy { GeminiStockAnalyzer() }
+    val cloudSyncRepository: CloudSyncRepository by lazy { CloudSyncRepository(this) }
+    val sevenLayerCoordinator: SevenLayerCoordinator by lazy {
+        SevenLayerCoordinator(
+            signalHistoryDao = database.signalHistoryDao(),
+            alertStatusLogDao = database.alertStatusLogDao(),
+            dividendDao = database.dividendDao()
+        )
+    }
+    val repository: StockRepository by lazy {
+        StockRepository(
+            context = this,
+            settingsDataStore = settingsDataStore,
+            watchlistDao = database.watchlistDao(),
+            portfolioDao = database.portfolioDao(),
+            realizedTradeDao = database.realizedTradeDao(),
+            dividendDao = database.dividendDao(),
+            syariahOverrideDao = database.syariahOverrideDao(),
+            cacheDao = database.cacheDao(),
+            backtestDao = database.backtestDao(),
+            priceAlertDao = database.priceAlertDao(),
+            cloudSyncRepository = cloudSyncRepository
+        )
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        ProductionDiagnostics.install(this)
+        PriceAlertNotifier.ensureChannel(this)
+        appScope.launch {
+            runCatching {
+                val overrides = database.syariahOverrideDao().getAllOnce()
+                IdxSyariahUniverse.applyOverrides(overrides.associate { it.ticker to it.isSyariah })
+            }
+            val settings = runCatching { settingsDataStore.settingsFlow.first() }.getOrNull()
+            if (settings != null) {
+                DynamicServerClient.configureFailover(settings.backupBaseUrl, settings.backupApiKey)
+            }
+            PriceAlertWorkScheduler.syncSchedule(
+                context = this@SahamBotApplication,
+                enabled = settings?.backgroundAlertsEnabled ?: true
+            )
+            MarketAutomationScheduler.syncAll(
+                context = this@SahamBotApplication,
+                morningEnabled = settings?.autoMorningReportEnabled ?: true,
+                closingEnabled = settings?.autoClosingReportEnabled ?: true,
+                dividendReminderEnabled = settings?.dividendExDateReminderEnabled ?: true
+            )
+            SahamBotWidgetProvider.requestUpdate(this@SahamBotApplication)
+            if (settings?.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER &&
+                settings.baseUrl.isNotBlank()
+            ) {
+                launch(Dispatchers.IO) {
+                    runCatching {
+                        SahamBotMessagingService.syncCurrentTokenToServer(this@SahamBotApplication)
+                    }
+                }
+            }
+        }
+    }
+}

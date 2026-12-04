@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">SahamBot</string>
+    <string name="nav_screener">Screener</string>
+    <string name="nav_chart">Analisis</string>
+    <string name="nav_portfolio">Portofolio</string>
+    <string name="nav_backtest">Backtest</string>
+    <string name="nav_settings">Pengaturan</string>
+    <string name="tab_watchlist">Pantau</string>
+    <string name="tab_portfolio">Posisi</string>
+    <string name="tab_alerts">Alert</string>
+    <string name="tab_tracker">Rapor</string>
+    <string name="syariah_badge">Syariah</string>
+    <string name="non_syariah_badge">Non-Syariah</string>
+    <string name="intraday_warning">Data Intraday (Belum Penutupan)</string>
+    <string name="offline_cache_notice">Mode Offline • Menampilkan data tersimpan</string>
+    <string name="widget_watchlist_label">SahamBot Pantauan &amp; IHSG</string>
+    <string name="widget_watchlist_desc">Pantau IHSG dan saham pilihan BEI langsung dari layar utama.</string>
+</resources>

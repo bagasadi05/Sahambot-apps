@@ -1,0 +1,905 @@
+package com.example.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.AiChatMessage
+import com.example.ai.AiScreenerBriefing
+import com.example.ai.AiStockDecision
+import com.example.ai.AiUiState
+import com.example.ai.GeminiStockAnalyzer
+import com.example.data.local.DataSourceMode
+import com.example.data.local.PortfolioPositionEntity
+import com.example.data.local.PriceAlertEntity
+import com.example.data.local.TradingProfile
+import com.example.data.local.UserSettings
+import com.example.data.remote.RegimeResponse
+import com.example.data.remote.ScreenerItemDto
+import com.example.data.remote.ScreenerResponse
+import com.example.data.remote.StockDetailResponse
+import com.example.data.remote.StockbitEnrichmentDto
+import com.example.data.repository.RepoResult
+import com.example.data.repository.ScreenerFetchEvent
+import com.example.data.repository.StockRepository
+import com.example.domain.BeiPricing
+import com.google.firebase.ai.Chat
+import java.util.LinkedHashMap
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class ScreenerSort {
+    POWER_SCORE,
+    RS_IHSG_20D
+}
+
+enum class ChartTimeframe(val label: String, val period: String, val interval: String) {
+    D1_3M("1D (3B)", "3mo", "1d"),
+    D1_6M("1D (6B)", "6mo", "1d"),
+    D1_1Y("1D (1T)", "1y", "1d"),
+    W1_2Y("1W (2T)", "2y", "1wk")
+}
+
+data class ChartOverlays(
+    val showSma20: Boolean = true,
+    val showSma50: Boolean = true,
+    val showSma200: Boolean = false,
+    val showBollinger: Boolean = false,
+    val showVwap: Boolean = false,
+    val showPoc60d: Boolean = true,
+    val showSwingLevels: Boolean = true,
+    val showTradeLevels: Boolean = true,
+    val showVolume: Boolean = true,
+    val showRsi: Boolean = true,
+    val showMacd: Boolean = false,
+    val showStochastic: Boolean = false,
+    val showAdx: Boolean = false,
+    val showObv: Boolean = false
+)
+
+data class ScanProgress(
+    val scanned: Int,
+    val total: Int,
+    val currentTicker: String
+)
+
+sealed interface UiLoadState<out T> {
+    data object Idle : UiLoadState<Nothing>
+    data object Loading : UiLoadState<Nothing>
+    data class Ready<T>(
+        val data: T,
+        val isFromCache: Boolean = false,
+        val notice: String? = null,
+        val fetchedAtMillis: Long? = null,
+        val sourceLabel: String? = null
+    ) : UiLoadState<T>
+    data class StandaloneNotice(val message: String) : UiLoadState<Nothing>
+    data class NeedsConfig(val message: String) : UiLoadState<Nothing>
+    data class Error(val message: String) : UiLoadState<Nothing>
+}
+
+data class ScreenerUiState(
+    val dataSourceMode: DataSourceMode = DataSourceMode.STANDALONE_YAHOO,
+    val syariahOnly: Boolean = true,
+    val verdictFilter: String = "ALL",
+    val searchQuery: String = "",
+    val sortBy: ScreenerSort = ScreenerSort.POWER_SCORE,
+    val regimeState: UiLoadState<RegimeResponse> = UiLoadState.Idle,
+    val screenerState: UiLoadState<ScreenerResponse> = UiLoadState.Idle,
+    val scanProgress: ScanProgress? = null,
+    val sortedItems: List<ScreenerItemDto> = emptyList(),
+    val isRefreshing: Boolean = false,
+    val aiBriefingState: AiUiState<AiScreenerBriefing> = AiUiState.Idle
+)
+
+data class DetailUiState(
+    val selectedTicker: String? = null,
+    val timeframe: ChartTimeframe = ChartTimeframe.D1_1Y,
+    val overlays: ChartOverlays = ChartOverlays(),
+    val detailState: UiLoadState<StockDetailResponse> = UiLoadState.Idle,
+    val isRefreshing: Boolean = false,
+    val isTrackingSubmitting: Boolean = false,
+    val actionFeedback: String? = null,
+    val aiDecisionState: AiUiState<AiStockDecision> = AiUiState.Idle,
+    val aiChatMessages: List<AiChatMessage> = emptyList(),
+    val isAiChatStreaming: Boolean = false,
+    val aiChatError: String? = null,
+    val lastFailedChatQuestion: String? = null,
+    val stockbitEnrichment: StockbitEnrichmentDto? = null,
+    val isLoadingStockbit: Boolean = false
+)
+
+private const val MAX_AI_SESSION_CACHE = 10
+
+private data class ProxyConfigKey(
+    val mode: DataSourceMode,
+    val baseUrl: String,
+    val apiKey: String
+)
+
+private data class CachedAiStockSession(
+    val decisionState: AiUiState<AiStockDecision> = AiUiState.Idle,
+    val chatMessages: List<AiChatMessage> = emptyList(),
+    val chatSession: Chat? = null
+)
+
+class ScreenerDetailViewModel(
+    private val repository: StockRepository,
+    private val geminiAnalyzer: GeminiStockAnalyzer
+) : ViewModel() {
+
+    private val _screenerState = MutableStateFlow(ScreenerUiState())
+    val screenerState: StateFlow<ScreenerUiState> = _screenerState.asStateFlow()
+
+    private val _detailState = MutableStateFlow(DetailUiState())
+    val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
+
+    val watchlistedTickers: StateFlow<Set<String>> = repository.watchlistFlow
+        .map { list -> list.map { it.ticker.uppercase() }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val defaultSettings: StateFlow<UserSettings> = repository.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val isSelectedWatchlisted: StateFlow<Boolean> = _detailState
+        .map { it.selectedTicker }
+        .distinctUntilChanged()
+        .flatMapLatest { ticker ->
+            if (ticker.isNullOrBlank()) flowOf(false)
+            else repository.observeIsWatchlisted(ticker)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val selectedTickerAlerts: StateFlow<List<PriceAlertEntity>> = _detailState
+        .map { it.selectedTicker }
+        .distinctUntilChanged()
+        .flatMapLatest { ticker ->
+            if (ticker.isNullOrBlank()) flowOf(emptyList())
+            else repository.observePriceAlertsForTicker(ticker)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private var screenerJob: Job? = null
+    private var searchDebounceJob: Job? = null
+    private var regimeJob: Job? = null
+    private var detailJob: Job? = null
+    private var stockbitJob: Job? = null
+    private var aiStockJob: Job? = null
+    private var aiChatJob: Job? = null
+    private var aiScreenerJob: Job? = null
+    private var lastProxyConfig: ProxyConfigKey? = null
+    private val aiSessionCache = object : LinkedHashMap<String, CachedAiStockSession>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, CachedAiStockSession>?
+        ): Boolean = size > MAX_AI_SESSION_CACHE
+    }
+
+    private fun configureProxyIfChanged(settings: UserSettings) {
+        val key = ProxyConfigKey(
+            mode = settings.dataSourceMode,
+            baseUrl = settings.baseUrl,
+            apiKey = settings.apiKey
+        )
+        if (key != lastProxyConfig) {
+            lastProxyConfig = key
+            configureProxyIfChanged(settings)
+        }
+    }
+
+    init {
+        viewModelScope.launch {
+            val prefs = repository.settingsFlow.first()
+            configureProxyIfChanged(prefs)
+            _screenerState.update {
+                it.copy(
+                    syariahOnly = prefs.syariahOnlyDefault,
+                    dataSourceMode = prefs.dataSourceMode
+                )
+            }
+            refreshAllMarketData(forceRefresh = false)
+
+            // Automatically react when DataSourceMode, server URL, TradingProfile, or syariahOnlyDefault changes
+            var lastProfile = prefs.tradingProfile
+            var lastSyariahPref = prefs.syariahOnlyDefault
+            repository.settingsFlow
+                .collect { settings ->
+                    geminiAnalyzer.configureServerProxy(settings.dataSourceMode, settings.baseUrl, settings.apiKey)
+                    val mode = settings.dataSourceMode
+                    val profile = settings.tradingProfile
+                    val syariahPref = settings.syariahOnlyDefault
+                    val modeChanged = _screenerState.value.dataSourceMode != mode
+                    val profileChanged = lastProfile != profile
+                    val syariahPrefChanged = lastSyariahPref != syariahPref
+                    lastProfile = profile
+                    lastSyariahPref = syariahPref
+
+                    if (syariahPrefChanged && _screenerState.value.syariahOnly != syariahPref) {
+                        var needsStandaloneReload = false
+                        _screenerState.update { state ->
+                            val raw = (state.screenerState as? UiLoadState.Ready)?.data?.items ?: emptyList()
+                            if (!syariahPref && mode == DataSourceMode.STANDALONE_YAHOO && state.scanProgress == null && raw.isNotEmpty() && raw.none { !it.isSyariah }) {
+                                needsStandaloneReload = true
+                            }
+                            val updated = state.copy(syariahOnly = syariahPref)
+                            updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
+                        }
+                        if (!modeChanged && !profileChanged) {
+                            if (mode == DataSourceMode.SAHAM_BOT_SERVER) {
+                                refreshScreener(forceRefresh = false)
+                            } else if (needsStandaloneReload) {
+                                refreshScreener(forceRefresh = true)
+                            }
+                        }
+                    }
+
+                    if (modeChanged || profileChanged) {
+                        _screenerState.update { it.copy(dataSourceMode = mode, aiBriefingState = AiUiState.Idle) }
+                        if (profileChanged) {
+                            val selectedTicker = _detailState.value.selectedTicker
+                            val hadActiveAi = selectedTicker != null && (
+                                _detailState.value.aiDecisionState is AiUiState.Success ||
+                                    _detailState.value.aiDecisionState is AiUiState.Loading
+                                )
+                            aiStockJob?.cancel()
+                            aiChatJob?.cancel()
+                            aiSessionCache.clear()
+                            _detailState.update {
+                                it.copy(
+                                    aiDecisionState = if (hadActiveAi) AiUiState.Loading else AiUiState.Idle,
+                                    aiChatMessages = emptyList(),
+                                    isAiChatStreaming = false,
+                                    aiChatError = null,
+                                    lastFailedChatQuestion = null
+                                )
+                            }
+                            selectedTicker?.let { ticker ->
+                                loadStockDetail(
+                                    ticker = ticker,
+                                    timeframe = _detailState.value.timeframe,
+                                    forceRefresh = false,
+                                    autoRunAiAfterLoad = hadActiveAi
+                                )
+                            }
+                        }
+                        refreshAllMarketData(forceRefresh = false)
+                    }
+                }
+        }
+    }
+
+    fun setTradingProfile(profile: TradingProfile) {
+        viewModelScope.launch {
+            repository.saveTradingProfile(profile)
+        }
+    }
+
+    fun refreshAllMarketData(forceRefresh: Boolean = true) {
+        refreshRegime(forceRefresh)
+        refreshScreener(forceRefresh)
+    }
+
+    fun refreshRegime(forceRefresh: Boolean = false) {
+        regimeJob?.cancel()
+        regimeJob = viewModelScope.launch {
+            _screenerState.update { state ->
+                if (state.regimeState is UiLoadState.Ready) state
+                else state.copy(regimeState = UiLoadState.Loading)
+            }
+            val result = repository.fetchRegime(forceRefresh = forceRefresh)
+            _screenerState.update { state ->
+                state.copy(
+                    regimeState = when (result) {
+                        is RepoResult.Success -> UiLoadState.Ready(
+                            data = result.data,
+                            isFromCache = result.isFromCache,
+                            notice = result.warningMessage
+                        )
+                        is RepoResult.StandaloneModeNotice -> UiLoadState.StandaloneNotice(result.message)
+                        is RepoResult.NeedsConfiguration -> UiLoadState.NeedsConfig(result.message)
+                        is RepoResult.Error -> UiLoadState.Error(result.message)
+                    }
+                )
+            }
+        }
+    }
+
+    fun refreshScreener(forceRefresh: Boolean = false) {
+        screenerJob?.cancel()
+        screenerJob = viewModelScope.launch {
+            val snapshot = _screenerState.value
+            val hasCachedReady = snapshot.screenerState is UiLoadState.Ready &&
+                snapshot.screenerState.data.items.isNotEmpty()
+            _screenerState.update {
+                it.copy(
+                    screenerState = if (hasCachedReady) it.screenerState else UiLoadState.Loading,
+                    isRefreshing = true,
+                    scanProgress = null
+                )
+            }
+            repository.fetchScreenerFlow(
+                syariahOnly = snapshot.syariahOnly,
+                signal = snapshot.verdictFilter,
+                query = snapshot.searchQuery,
+                forceRefresh = forceRefresh
+            ).collect { event ->
+                when (event) {
+                    is ScreenerFetchEvent.Progress -> {
+                        _screenerState.update { state ->
+                            val partialResponse = ScreenerResponse(
+                                updatedAt = "Memindai...",
+                                items = event.partialItems
+                            )
+                            state.copy(
+                                scanProgress = ScanProgress(
+                                    scanned = event.scanned,
+                                    total = event.total,
+                                    currentTicker = event.currentTicker
+                                ),
+                                screenerState = if (event.partialItems.isNotEmpty()) {
+                                    UiLoadState.Ready(data = partialResponse)
+                                } else {
+                                    state.screenerState
+                                },
+                                sortedItems = applyLocalFilterAndSort(event.partialItems, state)
+                            )
+                        }
+                    }
+                    is ScreenerFetchEvent.Completed -> {
+                        _screenerState.update { state ->
+                            val newState = when (val res = event.result) {
+                                is RepoResult.Success -> UiLoadState.Ready(
+                                    data = res.data,
+                                    isFromCache = res.isFromCache,
+                                    notice = res.warningMessage
+                                )
+                                is RepoResult.StandaloneModeNotice -> UiLoadState.StandaloneNotice(res.message)
+                                is RepoResult.NeedsConfiguration -> UiLoadState.NeedsConfig(res.message)
+                                is RepoResult.Error -> UiLoadState.Error(res.message)
+                            }
+                            val rawItems = (newState as? UiLoadState.Ready)?.data?.items ?: emptyList()
+                            state.copy(
+                                scanProgress = null,
+                                isRefreshing = false,
+                                screenerState = newState,
+                                sortedItems = applyLocalFilterAndSort(rawItems, state)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun setSyariahOnly(enabled: Boolean) {
+        var needsStandaloneReload = false
+        _screenerState.update { state ->
+            val raw = (state.screenerState as? UiLoadState.Ready)?.data?.items ?: emptyList()
+            if (!enabled &&
+                state.dataSourceMode == DataSourceMode.STANDALONE_YAHOO &&
+                state.scanProgress == null &&
+                raw.isNotEmpty() &&
+                raw.none { !it.isSyariah }
+            ) {
+                needsStandaloneReload = true
+            }
+            val updated = state.copy(syariahOnly = enabled)
+            updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
+        }
+        viewModelScope.launch {
+            repository.setSyariahOnlyDefault(enabled)
+        }
+        if (_screenerState.value.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+            refreshScreener(forceRefresh = false)
+        } else if (needsStandaloneReload) {
+            refreshScreener(forceRefresh = true)
+        }
+    }
+
+    fun setVerdictFilter(verdict: String) {
+        _screenerState.update { state ->
+            val raw = (state.screenerState as? UiLoadState.Ready)?.data?.items ?: emptyList()
+            val updated = state.copy(verdictFilter = verdict)
+            updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
+        }
+        if (_screenerState.value.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+            refreshScreener(forceRefresh = false)
+        }
+    }
+
+    fun setSearchQuery(query: String) {
+        val clean = query.uppercase().replace(Regex("[^A-Z0-9.]"), "").take(10)
+        val previousQuery = _screenerState.value.searchQuery
+        _screenerState.update { state ->
+            val raw = (state.screenerState as? UiLoadState.Ready)?.data?.items ?: emptyList()
+            val updated = state.copy(searchQuery = clean)
+            updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
+        }
+        if (clean != previousQuery && _screenerState.value.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+            searchDebounceJob?.cancel()
+            searchDebounceJob = viewModelScope.launch {
+                delay(350L)
+                if (_screenerState.value.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+                    refreshScreener(forceRefresh = false)
+                }
+            }
+        }
+    }
+
+    fun setSort(sort: ScreenerSort) {
+        _screenerState.update { state ->
+            val raw = (state.screenerState as? UiLoadState.Ready)?.data?.items ?: emptyList()
+            val updated = state.copy(sortBy = sort)
+            updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
+        }
+    }
+
+    private fun applyLocalFilterAndSort(
+        items: List<ScreenerItemDto>,
+        state: ScreenerUiState
+    ): List<ScreenerItemDto> {
+        val filtered = items.filter { item ->
+            val matchSyariah = !state.syariahOnly || item.isSyariah
+            val verdictUpper = item.verdict.orEmpty().uppercase()
+            val matchVerdict = when (state.verdictFilter.uppercase()) {
+                "ALL" -> true
+                "LAYAK" -> verdictUpper.contains("LAYAK") || verdictUpper.contains("BUY")
+                "TUNGGU" -> verdictUpper.contains("TUNGGU") || verdictUpper.contains("WAIT") || verdictUpper.contains("HOLD")
+                "HINDARI" -> verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") || verdictUpper.contains("AVOID")
+                else -> verdictUpper == state.verdictFilter.uppercase()
+            }
+            val matchQuery = state.searchQuery.isBlank() ||
+                item.ticker.contains(state.searchQuery, ignoreCase = true) ||
+                (item.name?.contains(state.searchQuery, ignoreCase = true) == true)
+            matchSyariah && matchVerdict && matchQuery
+        }
+        return when (state.sortBy) {
+            ScreenerSort.POWER_SCORE -> filtered.sortedByDescending { it.powerScore ?: Int.MIN_VALUE }
+            ScreenerSort.RS_IHSG_20D -> filtered.sortedByDescending { it.rsIhsg20d ?: Double.NEGATIVE_INFINITY }
+        }
+    }
+
+    fun openTickerDetail(rawTicker: String) {
+        val clean = rawTicker.uppercase().trim().removeSuffix(".JK")
+        if (clean.isEmpty()) return
+        aiStockJob?.cancel()
+        aiChatJob?.cancel()
+        stockbitJob?.cancel()
+        val cachedAi = aiSessionCache[clean]
+        _detailState.update {
+            it.copy(
+                selectedTicker = clean,
+                actionFeedback = null,
+                aiDecisionState = cachedAi?.decisionState ?: AiUiState.Idle,
+                aiChatMessages = cachedAi?.chatMessages ?: emptyList(),
+                isAiChatStreaming = false,
+                aiChatError = null,
+                lastFailedChatQuestion = null,
+                stockbitEnrichment = null,
+                isLoadingStockbit = false
+            )
+        }
+        loadStockDetail(clean, _detailState.value.timeframe, forceRefresh = false)
+    }
+
+    fun setTimeframe(timeframe: ChartTimeframe) {
+        val ticker = _detailState.value.selectedTicker ?: return
+        _detailState.update { it.copy(timeframe = timeframe) }
+        loadStockDetail(ticker, timeframe, forceRefresh = false)
+    }
+
+    fun refreshCurrentDetail() {
+        val state = _detailState.value
+        val ticker = state.selectedTicker ?: return
+        loadStockDetail(ticker, state.timeframe, forceRefresh = true)
+    }
+
+    fun refreshStockbitEnrichment(ticker: String) {
+        val clean = ticker.uppercase().trim().removeSuffix(".JK")
+        if (clean.isEmpty()) return
+        stockbitJob?.cancel()
+        stockbitJob = viewModelScope.launch {
+            _detailState.update { it.copy(isLoadingStockbit = true) }
+            try {
+                val enrichment = repository.fetchStockbitEnrichment(clean)
+                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                    _detailState.update {
+                        it.copy(
+                            stockbitEnrichment = enrichment,
+                            isLoadingStockbit = false
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                    _detailState.update { it.copy(isLoadingStockbit = false) }
+                }
+            }
+        }
+    }
+
+    private fun loadStockDetail(
+        ticker: String,
+        timeframe: ChartTimeframe,
+        forceRefresh: Boolean,
+        autoRunAiAfterLoad: Boolean = false
+    ) {
+        val alreadyLoadedStockbit = _detailState.value.stockbitEnrichment
+            ?.ticker
+            ?.equals(ticker, ignoreCase = true) == true
+        if (forceRefresh || !alreadyLoadedStockbit) {
+            refreshStockbitEnrichment(ticker)
+        }
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
+            val currentReady = _detailState.value.detailState as? UiLoadState.Ready
+            val hasSameTickerData = currentReady != null &&
+                currentReady.data.ticker.equals(ticker, ignoreCase = true)
+            _detailState.update {
+                it.copy(
+                    detailState = if (hasSameTickerData) it.detailState else UiLoadState.Loading,
+                    isRefreshing = hasSameTickerData
+                )
+            }
+            val result = repository.fetchStockDetail(
+                rawTicker = ticker,
+                period = timeframe.period,
+                interval = timeframe.interval,
+                forceRefresh = forceRefresh
+            )
+            _detailState.update { state ->
+                state.copy(
+                    isRefreshing = false,
+                    detailState = when (result) {
+                        is RepoResult.Success -> UiLoadState.Ready(
+                            data = result.data,
+                            isFromCache = result.isFromCache,
+                            notice = result.warningMessage,
+                            fetchedAtMillis = result.cachedAtMillis,
+                            sourceLabel = result.sourceLabel
+                        )
+                        is RepoResult.StandaloneModeNotice -> UiLoadState.StandaloneNotice(result.message)
+                        is RepoResult.NeedsConfiguration -> UiLoadState.NeedsConfig(result.message)
+                        is RepoResult.Error -> UiLoadState.Error(result.message)
+                    }
+                )
+            }
+            if (autoRunAiAfterLoad) {
+                if (result is RepoResult.Success) {
+                    analyzeCurrentStockWithAi(forceRefresh = true)
+                } else {
+                    _detailState.update { it.copy(aiDecisionState = AiUiState.Idle) }
+                }
+            }
+        }
+    }
+
+    fun updateOverlays(transform: (ChartOverlays) -> ChartOverlays) {
+        _detailState.update { it.copy(overlays = transform(it.overlays)) }
+    }
+
+    fun toggleWatchlist(item: ScreenerItemDto) {
+        viewModelScope.launch { repository.toggleWatchlist(item) }
+    }
+
+    fun toggleCurrentDetailWatchlist() {
+        val detail = (_detailState.value.detailState as? UiLoadState.Ready)?.data ?: return
+        viewModelScope.launch { repository.toggleWatchlist(detail) }
+    }
+
+    fun recordCurrentToTracker() {
+        val detail = (_detailState.value.detailState as? UiLoadState.Ready)?.data ?: return
+        val regime = (_screenerState.value.regimeState as? UiLoadState.Ready)?.data?.status
+        viewModelScope.launch {
+            _detailState.update { it.copy(isTrackingSubmitting = true, actionFeedback = null) }
+            val res = repository.recordToTracker(detail, regime)
+            _detailState.update {
+                it.copy(
+                    isTrackingSubmitting = false,
+                    actionFeedback = res.fold(
+                        onSuccess = { resp -> resp.message ?: "${detail.ticker} dicatat ke Pelacak Akurasi" },
+                        onFailure = { err -> err.message ?: "Gagal mencatat ke Pelacak Akurasi" }
+                    )
+                )
+            }
+        }
+    }
+
+    fun saveOrderToPortfolio(
+        ticker: String,
+        name: String,
+        isSyariah: Boolean,
+        lots: Int,
+        entryPrice: Double,
+        stopLoss: Double,
+        tp1: Double,
+        validity: String,
+        lastPrice: Double?,
+        notes: String = "",
+        status: String = "OPEN"
+    ) {
+        if (lots <= 0) return
+        val normalizedStatus = if (status.equals("MATCHED", ignoreCase = true)) "MATCHED" else "OPEN"
+        viewModelScope.launch {
+            repository.addPortfolioPosition(
+                PortfolioPositionEntity(
+                    ticker = ticker.uppercase().trim(),
+                    name = name,
+                    isSyariah = isSyariah,
+                    status = normalizedStatus,
+                    orderValidity = validity,
+                    lots = lots,
+                    entryPrice = entryPrice,
+                    stopLoss = stopLoss,
+                    takeProfit1 = tp1,
+                    orderDateWib = BeiPricing.currentWibDateIso(),
+                    lastPrice = lastPrice,
+                    notes = notes
+                )
+            )
+            _detailState.update {
+                it.copy(
+                    actionFeedback = if (normalizedStatus == "MATCHED") {
+                        "Posisi HOLD $lots lot $ticker disimpan ke Portofolio"
+                    } else {
+                        "Antrean order $validity $lots lot $ticker disimpan ke Portofolio"
+                    }
+                )
+            }
+        }
+    }
+
+    fun createPriceAlertForCurrent(
+        ticker: String,
+        stockName: String,
+        condition: String,
+        targetPrice: Double,
+        notes: String
+    ) {
+        val clean = ticker.uppercase().trim().removeSuffix(".JK")
+        if (clean.length < 3 || targetPrice <= 0.0) return
+        val rounded = BeiPricing.roundToBeiFraction(targetPrice)
+        viewModelScope.launch {
+            repository.createPriceAlert(
+                rawTicker = clean,
+                stockName = stockName.ifBlank { clean },
+                condition = condition,
+                targetPrice = rounded,
+                notes = notes
+            )
+            val dir = if (condition.equals("BELOW", ignoreCase = true)) "≤" else "≥"
+            _detailState.update {
+                it.copy(actionFeedback = "Alert harga $clean ($dir ${BeiPricing.formatPriceIdr(rounded)}) aktif")
+            }
+        }
+    }
+
+    fun deletePriceAlert(id: Long) {
+        viewModelScope.launch { repository.deletePriceAlert(id) }
+    }
+
+    fun analyzeCurrentStockWithAi(forceRefresh: Boolean = false) {
+        val detail = (_detailState.value.detailState as? UiLoadState.Ready)?.data ?: return
+        val ticker = detail.ticker.uppercase()
+        val cached = aiSessionCache[ticker]
+        if (!forceRefresh && cached?.decisionState is AiUiState.Success) {
+            _detailState.update {
+                it.copy(
+                    aiDecisionState = cached.decisionState,
+                    aiChatMessages = cached.chatMessages
+                )
+            }
+            return
+        }
+
+        aiStockJob?.cancel()
+        aiStockJob = viewModelScope.launch {
+            _detailState.update { it.copy(aiDecisionState = AiUiState.Loading, aiChatError = null) }
+            try {
+                val regime = (_screenerState.value.regimeState as? UiLoadState.Ready)?.data
+                val portfolioPositions = repository.portfolioFlow.first()
+                val settings = repository.settingsFlow.first()
+                val liveStockbit = _detailState.value.stockbitEnrichment
+                    ?.takeIf { it.ticker.isBlank() || it.ticker.equals(ticker, ignoreCase = true) }
+                val decision = geminiAnalyzer.analyzeStockDecision(
+                    detail = detail,
+                    regime = regime,
+                    portfolioPositions = portfolioPositions,
+                    userSettings = settings,
+                    stockbit = liveStockbit
+                )
+                val successState = AiUiState.Success(decision)
+                val prev = aiSessionCache[ticker] ?: CachedAiStockSession()
+                aiSessionCache[ticker] = prev.copy(
+                    decisionState = successState,
+                    chatSession = null
+                )
+                if (_detailState.value.selectedTicker.equals(ticker, ignoreCase = true)) {
+                    _detailState.update { it.copy(aiDecisionState = successState) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val errState = AiUiState.Error(e.message ?: "Gagal menjalankan analisis Gemini.")
+                if (_detailState.value.selectedTicker.equals(ticker, ignoreCase = true)) {
+                    _detailState.update { it.copy(aiDecisionState = errState) }
+                }
+            }
+        }
+    }
+
+    fun retryLastAiChatQuestion() {
+        val pending = _detailState.value.lastFailedChatQuestion?.takeIf { it.isNotBlank() } ?: return
+        sendAiChatQuestion(pending)
+    }
+
+    fun sendAiChatQuestion(rawQuestion: String) {
+        val question = rawQuestion.trim()
+        if (question.isEmpty() || _detailState.value.isAiChatStreaming) return
+        val detail = (_detailState.value.detailState as? UiLoadState.Ready)?.data ?: return
+        val ticker = detail.ticker.uppercase()
+
+        aiChatJob?.cancel()
+        aiChatJob = viewModelScope.launch {
+            val previousMessages = _detailState.value.aiChatMessages
+            val userMsg = AiChatMessage(
+                id = UUID.randomUUID().toString(),
+                isUser = true,
+                text = question
+            )
+            val modelMsgId = UUID.randomUUID().toString()
+            val placeholderMsg = AiChatMessage(
+                id = modelMsgId,
+                isUser = false,
+                text = "",
+                isStreaming = true
+            )
+            val updatedInitial = previousMessages + userMsg + placeholderMsg
+            _detailState.update {
+                it.copy(
+                    aiChatMessages = updatedInitial,
+                    isAiChatStreaming = true,
+                    aiChatError = null,
+                    lastFailedChatQuestion = null
+                )
+            }
+
+            try {
+                val existing = aiSessionCache[ticker] ?: CachedAiStockSession()
+                val regime = (_screenerState.value.regimeState as? UiLoadState.Ready)?.data
+                val portfolioPositions = repository.portfolioFlow.first()
+                val settings = repository.settingsFlow.first()
+                val currentDecision = (existing.decisionState as? AiUiState.Success)?.data
+                val liveStockbit = _detailState.value.stockbitEnrichment
+                    ?.takeIf { it.ticker.isBlank() || it.ticker.equals(ticker, ignoreCase = true) }
+                var activeChat = existing.chatSession ?: geminiAnalyzer.startStockChatSession(
+                    detail = detail,
+                    regime = regime,
+                    decision = currentDecision,
+                    portfolioPositions = portfolioPositions,
+                    userSettings = settings,
+                    priorMessages = previousMessages,
+                    stockbit = liveStockbit
+                )
+                aiSessionCache[ticker] = existing.copy(chatSession = activeChat)
+
+                geminiAnalyzer.streamChatReply(
+                    chat = activeChat,
+                    question = question,
+                    fallbackChatProvider = {
+                        val fallbackChat = geminiAnalyzer.startStockChatSession(
+                            detail = detail,
+                            regime = regime,
+                            decision = currentDecision,
+                            portfolioPositions = portfolioPositions,
+                            userSettings = settings,
+                            priorMessages = previousMessages,
+                            useFallbackModel = true,
+                            stockbit = liveStockbit
+                        )
+                        activeChat = fallbackChat
+                        aiSessionCache[ticker] = (aiSessionCache[ticker] ?: existing).copy(chatSession = fallbackChat)
+                        fallbackChat
+                    }
+                ).collect { partial ->
+                    if (_detailState.value.selectedTicker.equals(ticker, ignoreCase = true)) {
+                        _detailState.update { state ->
+                            state.copy(
+                                aiChatMessages = state.aiChatMessages.map { msg ->
+                                    if (msg.id == modelMsgId) msg.copy(text = partial, isStreaming = true)
+                                    else msg
+                                }
+                            )
+                        }
+                    }
+                }
+
+                val finalizedMessages = _detailState.value.aiChatMessages.map { msg ->
+                    if (msg.id == modelMsgId) msg.copy(isStreaming = false) else msg
+                }
+                aiSessionCache[ticker] = (aiSessionCache[ticker] ?: CachedAiStockSession())
+                    .copy(chatMessages = finalizedMessages)
+                if (_detailState.value.selectedTicker.equals(ticker, ignoreCase = true)) {
+                    _detailState.update {
+                        it.copy(
+                            aiChatMessages = finalizedMessages,
+                            isAiChatStreaming = false,
+                            lastFailedChatQuestion = null
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Reset chatSession to null so the SDK never retains a broken unpaired user turn (prevents HTTP 400 on next message)
+                val cleaned = _detailState.value.aiChatMessages.filterNot {
+                    it.id == modelMsgId || it.id == userMsg.id
+                }
+                aiSessionCache[ticker] = (aiSessionCache[ticker] ?: CachedAiStockSession())
+                    .copy(chatMessages = cleaned, chatSession = null)
+                if (_detailState.value.selectedTicker.equals(ticker, ignoreCase = true)) {
+                    _detailState.update {
+                        it.copy(
+                            aiChatMessages = cleaned,
+                            isAiChatStreaming = false,
+                            aiChatError = e.message ?: "Gagal mengirim pertanyaan ke Gemini.",
+                            lastFailedChatQuestion = question
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun analyzeScreenerWithAi() {
+        val stateSnapshot = _screenerState.value
+        val items = stateSnapshot.sortedItems.ifEmpty {
+            (stateSnapshot.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+        }
+        if (items.isEmpty()) {
+            _screenerState.update {
+                it.copy(aiBriefingState = AiUiState.Error("Data screener belum tersedia untuk dikurasi AI."))
+            }
+            return
+        }
+
+        aiScreenerJob?.cancel()
+        aiScreenerJob = viewModelScope.launch {
+            _screenerState.update { it.copy(aiBriefingState = AiUiState.Loading) }
+            try {
+                val regime = (stateSnapshot.regimeState as? UiLoadState.Ready)?.data
+                val portfolioPositions = repository.portfolioFlow.first()
+                val settings = repository.settingsFlow.first()
+                val briefing = geminiAnalyzer.analyzeScreenerTopPicks(
+                    regime = regime,
+                    items = items,
+                    syariahOnly = stateSnapshot.syariahOnly,
+                    portfolioPositions = portfolioPositions,
+                    tradingProfile = settings.tradingProfile
+                )
+                _screenerState.update { it.copy(aiBriefingState = AiUiState.Success(briefing)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _screenerState.update {
+                    it.copy(aiBriefingState = AiUiState.Error(e.message ?: "Gagal membuat kurasi Screener AI."))
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,2669 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AddAlert
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.CandlestickChart
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Newspaper
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.ai.AiUiState
+import com.example.data.local.DataSourceMode
+import com.example.data.local.ExperienceMode
+import com.example.data.local.PriceAlertEntity
+import com.example.data.local.TradingProfile
+import com.example.data.local.UserSettings
+import com.example.data.remote.StockDetailResponse
+import com.example.domain.BeiPricing
+import com.example.domain.SevenLayerProEngine
+import com.example.domain.SevenLayerStockReport
+import com.example.ui.components.AiStockDecisionCard
+import com.example.ui.components.AnalysisSevenLayerDeepPanel
+import com.example.ui.components.BacktestSummaryCard
+import com.example.ui.components.BandarmologiProxyCard
+import com.example.ui.components.BeiLotCalculatorSheet
+import com.example.ui.components.BoardBadge
+import com.example.ui.components.DataSourceInfoCard
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.FivePillarScoreCard
+import com.example.ui.components.FourPanelProChart
+import com.example.ui.components.IntradayWarningBanner
+import com.example.ui.components.MultiTimeframeAndOscillatorsCard
+import com.example.ui.components.OfflineCacheBanner
+import com.example.ui.components.PriceAlertCreateDialog
+import com.example.ui.components.ProFundamentalCard
+import com.example.ui.components.ServerSetupPromptCard
+import com.example.ui.components.StockDetailSkeleton
+import com.example.ui.components.StockbitBandarCard
+import com.example.ui.components.StockHeaderPreview
+import com.example.ui.components.StockMotionKeys
+import com.example.ui.components.SyariahBadge
+import com.example.ui.components.TickerActiveAlertsStrip
+import com.example.ui.components.VerdictChip
+import com.example.ui.components.WarningBanner
+import com.example.ui.components.materialSharedAxisXTransition
+import com.example.ui.components.stockSharedBounds
+import com.example.ui.components.stockSharedElement
+import com.example.ui.theme.AmberSurface
+import com.example.ui.theme.CoralBearish
+import com.example.ui.theme.CoralSurface
+import com.example.ui.theme.CyanMuted
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ElevatedNavy
+import com.example.ui.theme.EmeraldBullish
+import com.example.ui.theme.EmeraldSurface
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.LocalTerminalColors
+import com.example.ui.theme.MetricValueStyle
+import com.example.ui.theme.MonoLabelSmallStyle
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.PriceHeadlineStyle
+import com.example.ui.theme.SlateSurface
+import com.example.ui.theme.SubtleSurface
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VioletPoc
+import com.example.ui.theme.WarmAmber
+import com.example.ui.viewmodel.ChartOverlays
+import com.example.ui.viewmodel.ChartTimeframe
+import com.example.ui.viewmodel.DetailUiState
+import com.example.ui.viewmodel.UiLoadState
+import java.util.Locale
+
+private val TICKER_SANITIZE_REGEX = Regex("[^A-Z0-9]")
+
+enum class DetailSubTab(val label: String, val testTag: String) {
+    SUMMARY_AI("Ringkasan", "detail_tab_summary_ai"),
+    CHART_LEVELS("Grafik", "detail_tab_chart_levels"),
+    QUANT_PRO("Quant", "detail_tab_quant_pro"),
+    NEWS_NLP("Berita", "detail_tab_news_nlp")
+}
+
+@Composable
+fun StockDetailScreen(
+    uiState: DetailUiState,
+    userSettings: UserSettings,
+    isWatchlisted: Boolean,
+    showBackButton: Boolean,
+    onBack: () -> Unit,
+    onSearchTicker: (String) -> Unit,
+    onSelectTimeframe: (ChartTimeframe) -> Unit,
+    onUpdateOverlays: ((ChartOverlays) -> ChartOverlays) -> Unit,
+    onRefresh: () -> Unit,
+    onToggleWatchlist: () -> Unit,
+    onRecordToTracker: () -> Unit,
+    onSaveOrderToPortfolio: (lots: Int, entry: Double, sl: Double, tp1: Double, validity: String) -> Unit,
+    onAnalyzeWithAi: (forceRefresh: Boolean) -> Unit,
+    onSendAiChat: (String) -> Unit,
+    onSelectTradingProfile: (TradingProfile) -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    previewHeader: StockHeaderPreview? = null,
+    tickerAlerts: List<PriceAlertEntity> = emptyList(),
+    onCreatePriceAlert: (ticker: String, stockName: String, condition: String, targetPrice: Double, notes: String) -> Unit = { _, _, _, _, _ -> },
+    onDeletePriceAlert: (Long) -> Unit = {},
+    onRetryAiChat: () -> Unit = {},
+    sevenLayerReport: SevenLayerStockReport? = null,
+    isLoadingSevenLayer: Boolean = false,
+    onRefreshSevenLayerNews: () -> Unit = {},
+    onCopiedStockbitTicket: (String) -> Unit = {},
+    onRefreshStockbit: (() -> Unit)? = null,
+    onSavePositionWithStatus: ((lots: Int, entry: Double, sl: Double, tp1: Double, validity: String, status: String) -> Unit)? = null
+) {
+    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val activeDetail = (uiState.detailState as? UiLoadState.Ready)?.data
+    val activeTickerKey = activeDetail?.ticker ?: uiState.selectedTicker
+    var manualTickerInput by remember(uiState.selectedTicker) { mutableStateOf(uiState.selectedTicker.orEmpty()) }
+    var showLotCalculator by remember(activeTickerKey) { mutableStateOf(false) }
+    var showPriceAlertDialog by remember(activeTickerKey) { mutableStateOf(false) }
+    var showQuickSearch by rememberSaveable(uiState.selectedTicker) { mutableStateOf(false) }
+    var selectedSubTab by rememberSaveable(uiState.selectedTicker) { mutableStateOf(DetailSubTab.SUMMARY_AI) }
+
+    BackHandler(enabled = showQuickSearch) {
+        showQuickSearch = false
+    }
+    val summaryListState = rememberLazyListState()
+    val chartListState = rememberLazyListState()
+    val technicalListState = rememberLazyListState()
+    val newsListState = rememberLazyListState()
+    val shareAnalysisCard: () -> Unit = {
+        val header = activeDetail
+        if (header != null) {
+            val aiSuccess = (uiState.aiDecisionState as? AiUiState.Success)?.data
+            val text = buildShareAnalysisText(header, aiSuccess?.verdict?.label, aiSuccess?.executiveSummary)
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Analisis Saham ${header.ticker} — SahamBot IDX")
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            runCatching {
+                context.startActivity(Intent.createChooser(sendIntent, "Bagikan Analisis ${header.ticker}"))
+            }
+        }
+    }
+    val headerPreview = when {
+        activeDetail != null -> StockHeaderPreview(
+            ticker = activeDetail.ticker,
+            name = activeDetail.name,
+            sector = activeDetail.sector,
+            board = activeDetail.board,
+            isSyariah = activeDetail.isSyariah,
+            price = activeDetail.price,
+            changePercent = activeDetail.changePercent,
+            asOf = activeDetail.asOf
+        )
+        uiState.detailState is UiLoadState.Loading &&
+            previewHeader != null &&
+            previewHeader.ticker.equals(uiState.selectedTicker, ignoreCase = true) -> previewHeader
+        else -> null
+    }
+
+    if (showPriceAlertDialog && headerPreview != null) {
+        PriceAlertCreateDialog(
+            initialTicker = headerPreview.ticker,
+            stockName = headerPreview.name ?: headerPreview.ticker,
+            currentPrice = activeDetail?.price ?: headerPreview.price,
+            levels = activeDetail?.levels,
+            lockTicker = true,
+            onDismiss = { showPriceAlertDialog = false },
+            onSave = { ticker, name, condition, targetPrice, notes ->
+                onCreatePriceAlert(ticker, name, condition, targetPrice, notes)
+                showPriceAlertDialog = false
+            }
+        )
+    }
+
+    if (showLotCalculator && activeDetail != null) {
+        val levels = activeDetail.levels
+        BeiLotCalculatorSheet(
+            ticker = activeDetail.ticker,
+            defaultCapitalIdr = userSettings.defaultCapitalIdr,
+            defaultRiskPct = userSettings.defaultRiskPct,
+            initialEntry = levels?.entryPullbackMa20 ?: activeDetail.price ?: 0.0,
+            initialStopLoss = levels?.sl1xAtr ?: ((activeDetail.price ?: 0.0) * 0.95),
+            initialTp1 = levels?.tp1 ?: ((activeDetail.price ?: 0.0) * 1.06),
+            onDismiss = { showLotCalculator = false },
+            onSaveOrderToPortfolio = onSaveOrderToPortfolio,
+            onSavePositionWithStatus = onSavePositionWithStatus
+        )
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Streamlined Hero Header + Collapsible Ticker Search (maximizes above-the-fold space)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val searchVisible = headerPreview == null || showQuickSearch
+                AnimatedVisibility(
+                    visible = searchVisible,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (showBackButton) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("detail_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Kembali",
+                                    tint = TextPrimary
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = manualTickerInput,
+                            onValueChange = { manualTickerInput = it.uppercase().replace(TICKER_SANITIZE_REGEX, "").take(6) },
+                            placeholder = { Text("Cari saham (BBCA, BRIS)", color = TextMuted) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary) },
+                            trailingIcon = if (headerPreview != null) {
+                                {
+                                    IconButton(
+                                        onClick = { showQuickSearch = false },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Tutup pencarian",
+                                            tint = TextMuted
+                                        )
+                                    }
+                                }
+                            } else null,
+                            singleLine = true,
+                            shape = RoundedCornerShape(28.dp),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Characters,
+                                imeAction = ImeAction.Search
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    if (manualTickerInput.isNotBlank()) {
+                                        showQuickSearch = false
+                                        onSearchTicker(manualTickerInput)
+                                    }
+                                }
+                            ),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ElectricCyan,
+                                unfocusedBorderColor = HairlineBorder,
+                                focusedContainerColor = SlateSurface,
+                                unfocusedContainerColor = SlateSurface
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("detail_ticker_input")
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                if (manualTickerInput.isNotBlank()) {
+                                    showQuickSearch = false
+                                    onSearchTicker(manualTickerInput)
+                                }
+                            },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = CyanMuted,
+                                contentColor = ElectricCyan
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 52.dp)
+                                .testTag("detail_lookup_button")
+                        ) {
+                            Text("Cek", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                if (uiState.actionFeedback != null) {
+                    OfflineCacheBanner(message = uiState.actionFeedback)
+                }
+
+                if (headerPreview != null) {
+                    val liveBandarPill = uiState.stockbitEnrichment
+                        ?.takeIf { it.available }
+                        ?.bandar
+                        ?.brokerAccDist
+                        ?.takeIf { it.isNotBlank() }
+                        ?: activeDetail?.bandarmologi?.phase?.takeIf { it.isNotBlank() }
+                    StockDetailHeaderCard(
+                        header = headerPreview,
+                        isWatchlisted = isWatchlisted,
+                        activeAlertCount = tickerAlerts.count { it.isActive },
+                        powerScorePct = activeDetail?.powerScore?.pct,
+                        hasDecisionData = activeDetail != null,
+                        verdict = activeDetail?.cek?.verdict,
+                        netRiskReward = activeDetail?.levels?.netRiskRewardRatio,
+                        bandarLabel = liveBandarPill,
+                        canCalculateLot = activeDetail != null,
+                        canShare = activeDetail != null,
+                        isSearchOpen = showQuickSearch,
+                        onToggleSearch = { showQuickSearch = !showQuickSearch },
+                        onOpenLotCalculator = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            showLotCalculator = true
+                        },
+                        onShare = shareAnalysisCard,
+                        onToggleWatchlist = onToggleWatchlist,
+                        onOpenPriceAlert = { showPriceAlertDialog = true }
+                    )
+                }
+
+                if (tickerAlerts.isNotEmpty() && headerPreview != null) {
+                    TickerActiveAlertsStrip(
+                        alerts = tickerAlerts,
+                        onAddAlert = { showPriceAlertDialog = true },
+                        onDeleteAlert = onDeletePriceAlert
+                    )
+                }
+            }
+
+        when (val dState = uiState.detailState) {
+            UiLoadState.Idle -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    EmptyStateCard(
+                        icon = Icons.Rounded.CandlestickChart,
+                        title = "Pilih Saham BEI",
+                        subtitle = "Cari kode saham di atas atau pilih emiten populer."
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Emiten Populer",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("BBCA", "BRIS", "TLKM", "INTP").forEach { preset ->
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSearchTicker(preset)
+                                    },
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = SlateSurface,
+                                        contentColor = ElectricCyan
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("detail_quick_pick_$preset")
+                                ) {
+                                    Text(
+                                        text = preset,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            UiLoadState.Loading -> {
+                StockDetailSkeleton(showHeaderSkeleton = headerPreview == null)
+            }
+            is UiLoadState.StandaloneNotice -> {
+                Box(modifier = Modifier.padding(16.dp)) {
+                    OfflineCacheBanner(message = dState.message)
+                }
+            }
+            is UiLoadState.NeedsConfig -> {
+                Box(modifier = Modifier.padding(16.dp)) {
+                    ServerSetupPromptCard(
+                        message = dState.message,
+                        onOpenSettings = onOpenSettings
+                    )
+                }
+            }
+            is UiLoadState.Error -> {
+                Box(modifier = Modifier.padding(16.dp)) {
+                    ErrorStateCard(
+                        message = dState.message,
+                        onRetry = onRefresh,
+                        onOpenSettings = onOpenSettings
+                    )
+                }
+            }
+            is UiLoadState.Ready -> {
+                val detail = dState.data
+
+                DetailSegmentedBar(
+                    selectedSubTab = selectedSubTab,
+                    onSelect = { tab ->
+                        if (selectedSubTab != tab) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedSubTab = tab
+                        }
+                    }
+                )
+
+                if (uiState.isRefreshing) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .testTag("detail_refreshing_indicator"),
+                        color = ElectricCyan,
+                        trackColor = SubtleSurface
+                    )
+                }
+
+                AnimatedContent(
+                    targetState = selectedSubTab,
+                    transitionSpec = {
+                        materialSharedAxisXTransition(forward = targetState.ordinal >= initialState.ordinal)
+                    },
+                    label = "detail_subtab_transition",
+                    modifier = Modifier
+                        .weight(1f)
+                        .clipToBounds()
+                ) { currentSubTab ->
+                    when (currentSubTab) {
+                        DetailSubTab.SUMMARY_AI -> SummaryAndAiSubTab(
+                            detail = detail,
+                            dState = dState,
+                            uiState = uiState,
+                            userSettings = userSettings,
+                            sevenLayerReport = sevenLayerReport,
+                            listState = summaryListState,
+                            onRefresh = onRefresh,
+                            onSelectTradingProfile = onSelectTradingProfile,
+                            onOpenLotCalculator = { showLotCalculator = true },
+                            onRecordToTracker = onRecordToTracker,
+                            onAnalyzeWithAi = onAnalyzeWithAi,
+                            onSendAiChat = onSendAiChat,
+                            onRetryAiChat = onRetryAiChat,
+                            onCopiedStockbitTicket = onCopiedStockbitTicket,
+                            onRefreshStockbit = { (onRefreshStockbit ?: onRefresh)() },
+                            onOpenSettings = onOpenSettings,
+                            onOpenPriceAlert = { showPriceAlertDialog = true }
+                        )
+                        DetailSubTab.CHART_LEVELS -> ChartAndLevelsSubTab(
+                            detail = detail,
+                            uiState = uiState,
+                            listState = chartListState,
+                            onSelectTimeframe = onSelectTimeframe
+                        )
+                        DetailSubTab.QUANT_PRO -> QuantAndSevenLayerSubTab(
+                            detail = detail,
+                            userSettings = userSettings,
+                            sevenLayerReport = sevenLayerReport,
+                            isLoadingSevenLayer = isLoadingSevenLayer,
+                            technicalListState = technicalListState,
+                            onRefreshSevenLayerNews = onRefreshSevenLayerNews,
+                            onCopiedStockbitTicket = onCopiedStockbitTicket
+                        )
+                        DetailSubTab.NEWS_NLP -> NewsAndSentimentSubTab(
+                            detail = detail,
+                            userSettings = userSettings,
+                            sevenLayerReport = sevenLayerReport,
+                            isLoadingSevenLayer = isLoadingSevenLayer,
+                            listState = newsListState,
+                            onRefreshNews = onRefreshSevenLayerNews,
+                            onCopiedTicket = onCopiedStockbitTicket
+                        )
+                    }
+                }
+            }
+        }
+        }
+
+        if (activeDetail != null) {
+            val verdictUpper = activeDetail.cek?.verdict?.uppercase().orEmpty()
+            val isBuyVerdict = verdictUpper.contains("BUY") || verdictUpper.contains("ACCUM") || verdictUpper.contains("LAYAK")
+            val entryPrice = activeDetail.levels?.entryPullbackMa20 ?: activeDetail.price
+            val rrRatio = activeDetail.levels?.netRiskRewardRatio
+            Surface(
+                color = SlateSurface.copy(alpha = 0.96f),
+                tonalElevation = 6.dp,
+                shadowElevation = 10.dp,
+                border = null,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .testTag("detail_sticky_action_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Entry ${BeiPricing.formatPriceIdr(entryPrice)}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (rrRatio != null && rrRatio > 0.0) {
+                                "Net R:R %.2fx".format(rrRatio)
+                            } else {
+                                activeDetail.cek?.verdict ?: "Pantau"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isBuyVerdict) EmeraldBullish else TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = { showPriceAlertDialog = true },
+                        shape = CircleShape,
+                        modifier = Modifier.heightIn(min = 44.dp)
+                    ) {
+                        Text("Alert", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            showLotCalculator = true
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isBuyVerdict) EmeraldBullish else ElectricCyan,
+                            contentColor = ObsidianBg
+                        ),
+                        modifier = Modifier.heightIn(min = 44.dp)
+                    ) {
+                        Text(
+                            text = if (isBuyVerdict) "Hitung Lot Beli" else "Simulasi Lot",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailSegmentedBar(
+    selectedSubTab: DetailSubTab,
+    onSelect: (DetailSubTab) -> Unit
+) {
+    val isDark = LocalTerminalColors.current.isDark
+    Surface(
+        color = ObsidianBg,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DetailSubTab.entries.forEach { tab ->
+                val isSelected = selectedSubTab == tab
+                val pillBg by animateColorAsState(
+                    targetValue = if (isSelected) ElectricCyan else ElevatedNavy,
+                    animationSpec = spring(),
+                    label = "detail_tab_bg_${tab.name}"
+                )
+                val labelColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        if (isDark) ObsidianBg else Color.White
+                    } else {
+                        TextSecondary
+                    },
+                    animationSpec = spring(),
+                    label = "detail_tab_fg_${tab.name}"
+                )
+                Surface(
+                    color = pillBg,
+                    shape = CircleShape,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 40.dp)
+                        .clip(CircleShape)
+                        .semantics {
+                            role = Role.Tab
+                            selected = isSelected
+                        }
+                        .clickable { onSelect(tab) }
+                        .testTag(tab.testTag)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = labelColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SummaryAndAiSubTab(
+    detail: StockDetailResponse,
+    dState: UiLoadState.Ready<StockDetailResponse>,
+    uiState: DetailUiState,
+    userSettings: UserSettings,
+    sevenLayerReport: SevenLayerStockReport?,
+    listState: LazyListState,
+    onRefresh: () -> Unit,
+    onSelectTradingProfile: (TradingProfile) -> Unit,
+    onOpenLotCalculator: () -> Unit,
+    onRecordToTracker: () -> Unit,
+    onAnalyzeWithAi: (forceRefresh: Boolean) -> Unit,
+    onSendAiChat: (String) -> Unit,
+    onRetryAiChat: () -> Unit = {},
+    onCopiedStockbitTicket: (String) -> Unit = {},
+    onRefreshStockbit: () -> Unit = onRefresh,
+    onOpenSettings: () -> Unit = {},
+    onOpenPriceAlert: () -> Unit = {}
+) {
+    val clipboard = LocalClipboardManager.current
+    val isBeginnerMode = userSettings.experienceMode == ExperienceMode.PEMULA
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item(key = "detail_compact_status_strip", contentType = "data_source") {
+            var expandedStatus by remember(detail.ticker) { mutableStateOf(false) }
+            val isNonSyariahWarn = !detail.isSyariah && userSettings.syariahOnlyDefault
+            val hasArbRisk = detail.levels?.arbGapRisk == true
+            val hasCacheNotice = dState.isFromCache && dState.notice != null
+            val allVetos = detail.powerScore?.vetoReasons.orEmpty()
+            val hasHardVeto = hasArbRisk || allVetos.any(::isHardVetoReason)
+            val hasSoftVeto = !hasHardVeto && (allVetos.isNotEmpty() || isNonSyariahWarn || hasCacheNotice)
+            val statusChips = buildList {
+                add(if (userSettings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) "Server" else "Standalone")
+                if (detail.isIntradayBar) add("Intraday")
+                if (hasCacheNotice) add("Cache")
+                if (isNonSyariahWarn) add("Non-Syariah")
+                if (hasArbRisk) add("Risiko ARB")
+            }
+            val stripTint = when {
+                hasHardVeto -> CoralSurface.copy(alpha = 0.45f)
+                hasSoftVeto -> AmberSurface.copy(alpha = 0.35f)
+                else -> SlateSurface
+            }
+            val accentDot = when {
+                hasHardVeto -> CoralBearish
+                hasSoftVeto -> WarmAmber
+                else -> EmeraldBullish
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    onClick = { expandedStatus = !expandedStatus },
+                    shape = RoundedCornerShape(14.dp),
+                    color = stripTint,
+                    border = null,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(accentDot)
+                            )
+                            Text(
+                                text = statusChips.joinToString(" • "),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = if (expandedStatus) "Tutup" else "Info",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricCyan,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                AnimatedVisibility(visible = expandedStatus) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DataSourceInfoCard(
+                            ticker = detail.ticker,
+                            dataSourceMode = userSettings.dataSourceMode,
+                            sourceLabel = dState.sourceLabel,
+                            fetchedAtMillis = dState.fetchedAtMillis,
+                            candleAsOf = detail.asOf,
+                            isFromCache = dState.isFromCache,
+                            isIntradayBar = detail.isIntradayBar,
+                            hasFundamentals = detail.fundamental != null,
+                            onRefresh = onRefresh
+                        )
+                        if (hasCacheNotice && dState.notice != null) {
+                            OfflineCacheBanner(message = dState.notice)
+                        }
+                        if (isNonSyariahWarn) {
+                            WarningBanner(
+                                title = "Non-Syariah (Di Luar DES)",
+                                message = "Mode Syariah aktif — sinyal beli ditahan.",
+                                isCritical = false
+                            )
+                        }
+                        if (detail.isIntradayBar) {
+                            IntradayWarningBanner(asOf = detail.asOf)
+                        }
+                        if (hasArbRisk) {
+                            val arbPct = detail.levels?.arbLimitPct?.toInt() ?: BeiPricing.arbLimitPctForPrice(
+                                detail.price ?: 1000.0,
+                                BeiPricing.isFcaBoard(detail.board)
+                            ).toInt()
+                            val boardLabel = if (BeiPricing.isFcaBoard(detail.board)) "FCA $arbPct%" else "ARB $arbPct%"
+                            WarningBanner(
+                                title = "Risiko Gap $boardLabel",
+                                message = "Jarak SL mendekati batas $boardLabel — kecilkan lot.",
+                                isCritical = true
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val waitVetos = detail.powerScore?.vetoReasons.orEmpty()
+        val verdictStr = detail.cek?.verdict?.uppercase().orEmpty()
+        val isAvoidVerdict = verdictStr.contains("HINDARI") || verdictStr.contains("AVOID")
+        val showWhyWaiting = !isAvoidVerdict && (
+            waitVetos.isNotEmpty() ||
+                verdictStr.contains("WAIT") ||
+                verdictStr.contains("TUNGGU") ||
+                verdictStr.contains("HOLD")
+            )
+        if (showWhyWaiting) {
+            item(key = "detail_why_waiting", contentType = "why_waiting") {
+                WhyWaitingUnlockCard(
+                    detail = detail,
+                    vetos = waitVetos,
+                    onWatchZone = onOpenPriceAlert
+                )
+            }
+        }
+
+        item(key = "detail_ai_decision", contentType = "ai_decision") {
+            AiStockDecisionCard(
+                ticker = detail.ticker,
+                decisionState = uiState.aiDecisionState,
+                chatMessages = uiState.aiChatMessages,
+                isChatStreaming = uiState.isAiChatStreaming,
+                chatError = uiState.aiChatError,
+                canRetryChat = !uiState.lastFailedChatQuestion.isNullOrBlank(),
+                onRetryChat = onRetryAiChat,
+                selectedProfile = userSettings.tradingProfile,
+                onSelectProfile = onSelectTradingProfile,
+                onAnalyzeClick = onAnalyzeWithAi,
+                onSendChatQuestion = onSendAiChat,
+                onOpenLotCalculator = onOpenLotCalculator
+            )
+        }
+
+        if (!isBeginnerMode && detail.pillarScores != null) {
+            item(key = "detail_five_pillars", contentType = "five_pillars") {
+                FivePillarScoreCard(
+                    pillars = detail.pillarScores,
+                    oscillators = detail.oscillators,
+                    levels = detail.levels,
+                    distFrom52wHighPct = detail.distFrom52wHighPct,
+                    newsPinScore = sevenLayerReport?.newsSummary?.newsPinScore
+                        ?: sevenLayerReport?.powerScore3Pin?.newsPin
+                )
+            }
+        }
+
+        // Always render Stockbit Bandarmology & Orderbook card (never silently vanish)
+        item(key = "detail_stockbit_bandar", contentType = "stockbit_bandar") {
+            StockbitBandarCard(
+                enrichment = uiState.stockbitEnrichment,
+                isLoading = uiState.isLoadingStockbit,
+                onRefresh = onRefreshStockbit,
+                onOpenSettings = onOpenSettings,
+                fallbackLastPrice = detail.price
+            )
+        }
+
+        item(key = "detail_eligibility_levels", contentType = "eligibility_levels") {
+            val ticketSizing = computeOrderTicketSizing(
+                detail = detail,
+                userSettings = userSettings,
+                sevenLayerReport = sevenLayerReport
+            )
+            EligibilityAndLevelsCard(
+                detail = detail,
+                isBeginnerMode = isBeginnerMode,
+                stockbitBandarLabel = uiState.stockbitEnrichment
+                    ?.takeIf { it.available }
+                    ?.bandar
+                    ?.brokerAccDist,
+                estimatedLots = ticketSizing.estLots,
+                onCopyOrderTicket = {
+                    val ticket = buildStockbitOrderTicketText(
+                        detail = detail,
+                        userSettings = userSettings,
+                        sevenLayerReport = sevenLayerReport
+                    )
+                    clipboard.setText(AnnotatedString(ticket))
+                    onCopiedStockbitTicket("Tiket order ${detail.ticker} siap Stockbit disalin!")
+                }
+            )
+        }
+
+        if (userSettings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+            item(key = "detail_record_tracker", contentType = "action_button") {
+                OutlinedButton(
+                    onClick = onRecordToTracker,
+                    enabled = !uiState.isTrackingSubmitting,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, EmeraldBullish.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("record_to_tracker_button")
+                ) {
+                    Icon(
+                        Icons.Rounded.TrackChanges,
+                        contentDescription = null,
+                        tint = EmeraldBullish,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(
+                        text = if (uiState.isTrackingSubmitting) "Menyimpan ke Rapor..." else "Catat Sinyal ke Rapor",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EmeraldBullish,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChartAndLevelsSubTab(
+    detail: StockDetailResponse,
+    uiState: DetailUiState,
+    listState: LazyListState,
+    onSelectTimeframe: (ChartTimeframe) -> Unit
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item(key = "chart_timeframes", contentType = "chart_timeframes") {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ChartTimeframe.entries.forEach { tf ->
+                    val selected = uiState.timeframe == tf
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectTimeframe(tf) },
+                        shape = CircleShape,
+                        label = {
+                            Text(tf.label, style = MaterialTheme.typography.labelSmall)
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = SlateSurface,
+                            labelColor = TextSecondary,
+                            selectedContainerColor = CyanMuted,
+                            selectedLabelColor = ElectricCyan
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = HairlineBorder.copy(alpha = 0.6f),
+                            selectedBorderColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("timeframe_${tf.name}")
+                    )
+                }
+            }
+        }
+
+        item(key = "chart_four_panel", contentType = "four_panel_chart") {
+            FourPanelProChart(
+                candles = detail.candles,
+                levels = detail.levels
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuantAndSevenLayerSubTab(
+    detail: StockDetailResponse,
+    userSettings: UserSettings,
+    sevenLayerReport: SevenLayerStockReport?,
+    isLoadingSevenLayer: Boolean,
+    technicalListState: LazyListState,
+    onRefreshSevenLayerNews: () -> Unit,
+    onCopiedStockbitTicket: (String) -> Unit
+) {
+    var selectedSection by rememberSaveable(detail.ticker) { mutableIntStateOf(0) }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("7-Lapisan & Quant", "Indikator & Backtest").forEachIndexed { idx, label ->
+                val selected = selectedSection == idx
+                FilterChip(
+                    selected = selected,
+                    onClick = { selectedSection = idx },
+                    shape = CircleShape,
+                    label = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = SlateSurface,
+                        labelColor = TextSecondary,
+                        selectedContainerColor = CyanMuted,
+                        selectedLabelColor = ElectricCyan
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = HairlineBorder.copy(alpha = 0.6f),
+                        selectedBorderColor = ElectricCyan.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                )
+            }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            if (selectedSection == 0) {
+                AnalysisSevenLayerDeepPanel(
+                    report = sevenLayerReport,
+                    isLoading = isLoadingSevenLayer,
+                    experienceMode = userSettings.experienceMode,
+                    capitalIdr = userSettings.defaultCapitalIdr,
+                    onRefreshNews = onRefreshSevenLayerNews,
+                    onCopiedTicket = onCopiedStockbitTicket,
+                    detail = detail
+                )
+            } else {
+                TechnicalAndProSubTab(
+                    detail = detail,
+                    listState = technicalListState
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NewsAndSentimentSubTab(
+    detail: StockDetailResponse,
+    userSettings: UserSettings,
+    sevenLayerReport: SevenLayerStockReport?,
+    isLoadingSevenLayer: Boolean,
+    listState: LazyListState,
+    onRefreshNews: () -> Unit,
+    onCopiedTicket: (String) -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val newsSummary = sevenLayerReport?.newsSummary
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        if (isLoadingSevenLayer) {
+            item(key = "news_loading_indicator", contentType = "loading_indicator") {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = ElectricCyan
+                )
+            }
+        }
+
+        item(key = "news_sentiment_summary", contentType = "news_summary") {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                border = null
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Sentimen Berita NLP",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Berita RSS • Aksi Korporasi",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = onRefreshNews,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("news_tab_refresh_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Segarkan Berita",
+                                tint = ElectricCyan
+                            )
+                        }
+                    }
+
+                    if (newsSummary == null) {
+                        Text(
+                            text = if (isLoadingSevenLayer) {
+                                "Memuat berita & sentimen ${detail.ticker}..."
+                            } else {
+                                "Ketuk tombol di bawah untuk memuat berita ${detail.ticker}."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        FilledTonalButton(
+                            onClick = onRefreshNews,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = CyanMuted,
+                                contentColor = ElectricCyan
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Muat Berita ${detail.ticker}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        val (overallFg, overallBg) = sentimentColors(newsSummary.overallLabel)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(color = overallBg, shape = CircleShape) {
+                                Text(
+                                    text = "Sentimen ${newsSummary.overallLabel.labelId}",
+                                    color = overallFg,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            Text(
+                                text = "Skor Berita: ${newsSummary.newsPinScore}/100",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = ElectricCyan
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = SubtleSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("Positif", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                                    Text("${newsSummary.positiveCount}", style = MetricValueStyle, color = EmeraldBullish)
+                                }
+                            }
+                            Surface(
+                                color = SubtleSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("Netral", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                                    Text("${newsSummary.neutralCount}", style = MetricValueStyle, color = TextSecondary)
+                                }
+                            }
+                            Surface(
+                                color = SubtleSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("Negatif", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                                    Text("${newsSummary.negativeCount}", style = MetricValueStyle, color = CoralBearish)
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = newsSummary.summaryNote,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+                            textAlign = TextAlign.Start,
+                            color = TextSecondary,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        if (newsSummary.corporateActionTags.isNotEmpty()) {
+                            HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+                            Text(
+                                text = "Aksi Korporasi Terdeteksi",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (newsSummary.hasNegativeCorporateAction) CoralBearish else ElectricCyan
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                newsSummary.corporateActionTags.forEach { tag ->
+                                    val fg = if (tag.isWarning) CoralBearish else ElectricCyan
+                                    val bg = if (tag.isWarning) CoralSurface else CyanMuted
+                                    Surface(color = bg, shape = CircleShape) {
+                                        Text(
+                                            text = tag.labelId,
+                                            color = fg,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (newsSummary != null) {
+            if (newsSummary.articles.isEmpty()) {
+                item(key = "news_empty_state", contentType = "empty_state") {
+                    EmptyStateCard(
+                        icon = Icons.Rounded.Newspaper,
+                        title = "Belum Ada Berita Terbaru",
+                        subtitle = "Belum ada berita terbaru untuk ${detail.ticker}."
+                    )
+                }
+            } else {
+                items(
+                    items = newsSummary.articles,
+                    key = { "${it.url}_${it.publishedAtMillis}" },
+                    contentType = { "news_article" }
+                ) { art ->
+                    val (sCol, sBg) = sentimentColors(art.sentiment)
+                    val ageLabel = if (art.ageDays < 1.0) "Hari ini" else "${art.ageDays.toInt()} hari lalu"
+                    Card(
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                        border = null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = art.url.startsWith("http")) {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(art.url)))
+                                }
+                            }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Text(
+                                    text = art.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                )
+                                Surface(color = sBg, shape = RoundedCornerShape(8.dp)) {
+                                    Text(
+                                        text = art.sentiment.labelId,
+                                        color = sCol,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${art.source} • $ageLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (art.corporateActions.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    art.corporateActions.forEach { tag ->
+                                        val fg = if (tag.isWarning) CoralBearish else ElectricCyan
+                                        val bg = if (tag.isWarning) CoralSurface else CyanMuted
+                                        Surface(color = bg, shape = RoundedCornerShape(6.dp)) {
+                                            Text(
+                                                text = tag.labelId,
+                                                color = fg,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Salin Tiket Order Siap Stockbit
+        item(key = "news_copy_stockbit_ticket", contentType = "action_button") {
+            val newsTicketSizing = computeOrderTicketSizing(
+                detail = detail,
+                userSettings = userSettings,
+                sevenLayerReport = sevenLayerReport
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (newsTicketSizing.estLots <= 0) {
+                    WarningBanner(
+                        title = "Batas 25% Modal / Saldo Bebas (0 lot)",
+                        message = "Modal / saldo bebas tidak mencukupi untuk 1 lot (batas maks 25% modal).",
+                        isCritical = false
+                    )
+                }
+                Button(
+                    onClick = {
+                        val ticket = buildStockbitOrderTicketText(
+                            detail = detail,
+                            userSettings = userSettings,
+                            sevenLayerReport = sevenLayerReport
+                        )
+                        clipboard.setText(AnnotatedString(ticket))
+                        onCopiedTicket("Tiket order ${detail.ticker} siap Stockbit disalin!")
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricCyan,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("news_copy_stockbit_ticket_button")
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (newsTicketSizing.estLots <= 0) {
+                            "Salin Tiket Order ${detail.ticker} (0 lot)"
+                        } else {
+                            "Salin Tiket Order ${detail.ticker}"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TechnicalAndProSubTab(
+    detail: StockDetailResponse,
+    listState: LazyListState
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        if (detail.multiTimeframe != null || detail.oscillators != null) {
+            item(key = "tech_mtf_oscillators", contentType = "mtf_oscillators") {
+                MultiTimeframeAndOscillatorsCard(
+                    mtf = detail.multiTimeframe,
+                    osc = detail.oscillators
+                )
+            }
+        }
+
+        if (detail.bandarmologi != null) {
+            item(key = "tech_bandarmologi", contentType = "bandarmologi") {
+                BandarmologiProxyCard(
+                    bandarmologi = detail.bandarmologi,
+                    currentPrice = detail.price,
+                    poc60d = detail.levels?.poc60d,
+                    changePercent = detail.changePercent,
+                    bandarmologiScore = detail.pillarScores?.bandarmologi
+                )
+            }
+        }
+
+        if (detail.backtest != null) {
+            item(key = "tech_backtest", contentType = "backtest") {
+                BacktestSummaryCard(backtest = detail.backtest)
+            }
+        }
+
+        item(key = "tech_fundamentals", contentType = "fundamentals") {
+            ProFundamentalCard(fundamental = detail.fundamental)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StockDetailHeaderCard(
+    header: StockHeaderPreview,
+    isWatchlisted: Boolean,
+    activeAlertCount: Int,
+    powerScorePct: Int? = null,
+    hasDecisionData: Boolean = false,
+    verdict: String? = null,
+    netRiskReward: Double? = null,
+    bandarLabel: String? = null,
+    canCalculateLot: Boolean = false,
+    canShare: Boolean = false,
+    isSearchOpen: Boolean = false,
+    onToggleSearch: () -> Unit = {},
+    onOpenLotCalculator: () -> Unit = {},
+    onShare: () -> Unit = {},
+    onToggleWatchlist: () -> Unit,
+    onOpenPriceAlert: () -> Unit
+) {
+    val chg = header.changePercent
+    val chgColor = when {
+        chg == null -> TextSecondary
+        chg > 0.0 -> EmeraldBullish
+        chg < 0.0 -> CoralBearish
+        else -> TextSecondary
+    }
+    val chgBg = when {
+        chg == null -> ElevatedNavy
+        chg > 0.0 -> EmeraldBullish.copy(alpha = 0.16f)
+        chg < 0.0 -> CoralBearish.copy(alpha = 0.16f)
+        else -> ElevatedNavy
+    }
+
+    val isDark = LocalTerminalColors.current.isDark
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .stockSharedBounds(
+                key = StockMotionKeys.card(header.ticker),
+                shape = RoundedCornerShape(22.dp)
+            ),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = null
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Row 1: Spacious Identity + Price Header (stacks cleanly at >=150% font scale)
+                val fontScale = LocalDensity.current.fontScale
+                if (fontScale >= 1.5f) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = header.ticker,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                modifier = Modifier.stockSharedElement(StockMotionKeys.ticker(header.ticker))
+                            )
+                            SyariahBadge(isSyariah = header.isSyariah)
+                            BoardBadge(board = header.board)
+                        }
+                        Text(
+                            text = header.name ?: "—",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = BeiPricing.formatPriceIdr(header.price),
+                                style = PriceHeadlineStyle.copy(fontSize = 34.sp, fontWeight = FontWeight.ExtraBold),
+                                color = TextPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.stockSharedElement(StockMotionKeys.price(header.ticker))
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (powerScorePct != null) {
+                                    val psColor = when {
+                                        powerScorePct >= 75 -> EmeraldBullish
+                                        powerScorePct >= 55 -> ElectricCyan
+                                        else -> WarmAmber
+                                    }
+                                    Surface(
+                                        color = psColor.copy(alpha = 0.14f),
+                                        shape = CircleShape
+                                    ) {
+                                        Text(
+                                            text = "PS $powerScorePct",
+                                            style = MonoLabelSmallStyle,
+                                            fontWeight = FontWeight.Bold,
+                                            color = psColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = chgBg,
+                                    shape = CircleShape
+                                ) {
+                                    Text(
+                                        text = BeiPricing.formatPercent(chg),
+                                        style = MonoLabelSmallStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = chgColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "${header.sector ?: "BEI"} • ${header.asOf ?: "—"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = header.ticker,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                    modifier = Modifier.stockSharedElement(StockMotionKeys.ticker(header.ticker))
+                                )
+                                SyariahBadge(isSyariah = header.isSyariah)
+                                BoardBadge(board = header.board)
+                            }
+                            Text(
+                                text = header.name ?: "—",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${header.sector ?: "BEI"} • ${header.asOf ?: "—"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = BeiPricing.formatPriceIdr(header.price),
+                                style = PriceHeadlineStyle.copy(fontSize = 34.sp, fontWeight = FontWeight.ExtraBold),
+                                color = TextPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.stockSharedElement(StockMotionKeys.price(header.ticker))
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (powerScorePct != null) {
+                                    val psColor = when {
+                                        powerScorePct >= 75 -> EmeraldBullish
+                                        powerScorePct >= 55 -> ElectricCyan
+                                        else -> WarmAmber
+                                    }
+                                    Surface(
+                                        color = psColor.copy(alpha = 0.14f),
+                                        shape = CircleShape
+                                    ) {
+                                        Text(
+                                            text = "PS $powerScorePct",
+                                            style = MonoLabelSmallStyle,
+                                            fontWeight = FontWeight.Bold,
+                                            color = psColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = chgBg,
+                                    shape = CircleShape
+                                ) {
+                                    Text(
+                                        text = BeiPricing.formatPercent(chg),
+                                        style = MonoLabelSmallStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = chgColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+            if (hasDecisionData) {
+                val rrSafe = (netRiskReward ?: 0.0).coerceAtLeast(0.0)
+                val (rrFg, rrBg) = when {
+                    rrSafe >= 1.5 -> EmeraldBullish to EmeraldSurface.copy(alpha = 0.80f)
+                    rrSafe >= 1.2 -> WarmAmber to AmberSurface.copy(alpha = 0.80f)
+                    else -> CoralBearish to CoralSurface.copy(alpha = 0.85f)
+                }
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                        .testTag("detail_decision_first_strip"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    VerdictChip(verdict = verdict)
+                    Surface(
+                        color = rrBg,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, rrFg.copy(alpha = 0.40f)),
+                        modifier = Modifier.testTag("detail_header_net_rr_pill")
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "Net R:R %.2fx", rrSafe),
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = rrFg,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (!bandarLabel.isNullOrBlank()) {
+                        val lower = bandarLabel.lowercase(Locale.US)
+                        val (bFg, bBg) = when {
+                            lower.contains("acc") || lower.contains("akumulasi") ->
+                                EmeraldBullish to EmeraldSurface.copy(alpha = 0.80f)
+                            lower.contains("dist") || lower.contains("distribusi") ->
+                                CoralBearish to CoralSurface.copy(alpha = 0.85f)
+                            else -> WarmAmber to AmberSurface.copy(alpha = 0.75f)
+                        }
+                        Surface(
+                            color = bBg,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, bFg.copy(alpha = 0.35f)),
+                            modifier = Modifier.testTag("detail_header_bandar_pill")
+                        ) {
+                            Text(
+                                text = "Bandar: $bandarLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = bFg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = HairlineBorder.copy(alpha = 0.42f))
+
+            // Row 2: Balanced 5-Action Strip (Pantau | Alert | Lot | Bagikan | Cari) — zero FAB overlap
+            val hasActiveAlert = activeAlertCount > 0
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HeaderQuickActionButton(
+                    icon = if (isWatchlisted) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                    label = if (isWatchlisted) "Dipantau" else "Pantau",
+                    tint = if (isWatchlisted) ElectricCyan else TextSecondary,
+                    isActive = isWatchlisted,
+                    onClick = onToggleWatchlist,
+                    modifier = Modifier.weight(1f)
+                )
+                HeaderQuickActionButton(
+                    icon = if (hasActiveAlert) Icons.Rounded.NotificationsActive else Icons.Rounded.AddAlert,
+                    label = if (hasActiveAlert) "Alert ($activeAlertCount)" else "Alert",
+                    tint = if (hasActiveAlert) WarmAmber else TextSecondary,
+                    isActive = hasActiveAlert,
+                    onClick = onOpenPriceAlert,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("detail_price_alert_button")
+                )
+                if (canCalculateLot) {
+                    HeaderQuickActionButton(
+                        icon = Icons.Rounded.Calculate,
+                        label = "Lot",
+                        tint = ElectricCyan,
+                        isActive = true,
+                        onClick = onOpenLotCalculator,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("open_lot_calculator_button")
+                    )
+                }
+                if (canShare) {
+                    HeaderQuickActionButton(
+                        icon = Icons.Rounded.Share,
+                        label = "Bagikan",
+                        tint = TextSecondary,
+                        isActive = false,
+                        onClick = onShare,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("share_stock_analysis_button")
+                    )
+                }
+                HeaderQuickActionButton(
+                    icon = Icons.Rounded.Search,
+                    label = "Cari",
+                    tint = if (isSearchOpen) ElectricCyan else TextSecondary,
+                    isActive = isSearchOpen,
+                    onClick = onToggleSearch,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("detail_toggle_search_button")
+                )
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun HeaderQuickActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = if (isActive) tint.copy(alpha = 0.13f) else Color.Transparent,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                selected = isActive
+            }
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                color = tint,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private fun buildShareAnalysisText(
+    detail: StockDetailResponse,
+    aiAction: String?,
+    aiHeadline: String?
+): String {
+    val lines = mutableListOf<String>()
+    val syariahTag = if (detail.isSyariah) " [SYARIAH]" else ""
+    lines.add("📊 *Analisis Saham ${detail.ticker}*$syariahTag")
+    if (!detail.name.isNullOrBlank()) {
+        lines.add(detail.name)
+    }
+    lines.add("Harga: ${BeiPricing.formatPriceIdr(detail.price)} (${BeiPricing.formatPercent(detail.changePercent)})")
+    detail.cek?.verdict?.let { v ->
+        val score = detail.powerScore?.pct
+        lines.add("Sinyal: $v${if (score != null) " • PowerScore $score/100" else ""}")
+    }
+    val latestRsi = detail.candles.lastOrNull { it.rsi14 != null }?.rsi14
+        ?: detail.multiTimeframe?.weeklyRsi14
+    latestRsi?.let { rsi ->
+        val rsiStatus = when {
+            rsi >= 70.0 -> "Jenuh Beli"
+            rsi <= 30.0 -> "Jenuh Jual"
+            else -> "Netral"
+        }
+        lines.add(String.format(java.util.Locale.US, "RSI(14): %.1f (%s)", rsi, rsiStatus))
+    }
+    detail.levels?.let { lv ->
+        val entry = lv.entryPullbackMa20 ?: detail.price
+        lines.add("Rencana BEI: Entry ${BeiPricing.formatPriceIdr(entry)} | SL ${BeiPricing.formatPriceIdr(lv.sl1xAtr)} | TP1 ${BeiPricing.formatPriceIdr(lv.tp1)}")
+    }
+    if (!aiAction.isNullOrBlank()) {
+        lines.add("Putusan AI: $aiAction${if (!aiHeadline.isNullOrBlank()) " — $aiHeadline" else ""}")
+    }
+    lines.add("Per: ${detail.asOf ?: "n/a"} (Yahoo Finance ~delay 15 mnt)")
+    lines.add("_Disclaimer: Alat bantu analisis SahamBot, bukan rekomendasi jual/beli._")
+    return lines.joinToString("\n")
+}
+
+private data class OrderTicketSizing(
+    val pivot: Double,
+    val bear: Double,
+    val base: Double,
+    val effectivePositionBudget: Double,
+    val estLots: Int
+)
+
+private fun computeOrderTicketSizing(
+    detail: StockDetailResponse,
+    userSettings: UserSettings,
+    sevenLayerReport: SevenLayerStockReport?
+): OrderTicketSizing {
+    val bear = sevenLayerReport?.scenarios?.firstOrNull { it.name == "BEAR" }?.targetPrice
+        ?: detail.levels?.sl1xAtr
+        ?: ((detail.price ?: 0.0) * 0.95)
+    val base = sevenLayerReport?.scenarios?.firstOrNull { it.name == "BASE" }?.targetPrice
+        ?: detail.levels?.tp1
+        ?: ((detail.price ?: 0.0) * 1.06)
+    val pivot = sevenLayerReport?.vcpAndPivot?.pivotPoint?.takeIf { it > 0.0 }
+        ?: detail.levels?.entryPullbackMa20
+        ?: detail.price
+        ?: 1000.0
+    val effectivePositionBudget = minOf(
+        userSettings.defaultCapitalIdr * 0.25,
+        userSettings.effectiveFreeBalanceIdr
+    )
+    val estLots = if (pivot > 0.0) {
+        kotlin.math.floor(effectivePositionBudget / (pivot * 100.0 * 1.0015))
+            .toInt()
+            .coerceAtLeast(0)
+    } else 0
+    return OrderTicketSizing(
+        pivot = pivot,
+        bear = bear,
+        base = base,
+        effectivePositionBudget = effectivePositionBudget,
+        estLots = estLots
+    )
+}
+
+private fun buildStockbitOrderTicketText(
+    detail: StockDetailResponse,
+    userSettings: UserSettings,
+    sevenLayerReport: SevenLayerStockReport?
+): String {
+    val sizing = computeOrderTicketSizing(
+        detail = detail,
+        userSettings = userSettings,
+        sevenLayerReport = sevenLayerReport
+    )
+    return SevenLayerProEngine.formatStockbitOrderTicket(
+        ticker = detail.ticker,
+        lots = sizing.estLots,
+        entryPrice = sizing.pivot,
+        stopLoss = sizing.bear,
+        takeProfit1 = sizing.base
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EligibilityAndLevelsCard(
+    detail: StockDetailResponse,
+    isBeginnerMode: Boolean = false,
+    stockbitBandarLabel: String? = null,
+    estimatedLots: Int? = null,
+    onCopyOrderTicket: (() -> Unit)? = null
+) {
+    val ps = detail.powerScore
+    val cek = detail.cek
+
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Audit Kelayakan & Sinyal",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    VerdictChip(verdict = cek?.verdict)
+                    Surface(
+                        color = ElevatedNavy,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = "Power ${ps?.pct ?: "—"} (${ps?.rating ?: "—"})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ElectricCyan,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            var expandSignals by remember(detail.ticker) { mutableStateOf(false) }
+            val vetos = ps?.vetoReasons.orEmpty()
+            val warnings = cek?.warnings.orEmpty()
+            val bulls = cek?.bullPoints.orEmpty()
+            val bears = cek?.bearPoints.orEmpty()
+            val hasOverflowSignals = warnings.size > 2 || bulls.size > 2 || bears.size > 2
+
+            if (vetos.isNotEmpty() || ps?.vetoCapped == true) {
+                Surface(
+                    color = CoralSurface.copy(alpha = 0.72f),
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (ps?.vetoCapped == true) "Veto Aktif • Skor Dibatasi" else "Peringatan Veto",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = CoralBearish,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        (if (expandSignals) vetos else vetos.take(2)).forEach { reason ->
+                            Text(
+                                text = "• $reason",
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+                                textAlign = TextAlign.Start,
+                                color = TextPrimary,
+                                maxLines = if (expandSignals) 4 else 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (warnings.isNotEmpty()) {
+                SignalBulletSection(
+                    title = "Risiko",
+                    badgeCount = warnings.size,
+                    accentColor = WarmAmber,
+                    prefix = "!",
+                    items = if (expandSignals) warnings else warnings.take(2),
+                    expanded = expandSignals
+                )
+            }
+
+            if (bulls.isNotEmpty()) {
+                SignalBulletSection(
+                    title = "Kekuatan",
+                    badgeCount = bulls.size,
+                    accentColor = EmeraldBullish,
+                    prefix = "+",
+                    items = if (expandSignals) bulls else bulls.take(2),
+                    expanded = expandSignals
+                )
+            }
+
+            if (bears.isNotEmpty()) {
+                SignalBulletSection(
+                    title = "Perhatian",
+                    badgeCount = bears.size,
+                    accentColor = CoralBearish,
+                    prefix = "−",
+                    items = if (expandSignals) bears else bears.take(2),
+                    expanded = expandSignals
+                )
+            }
+
+            if (hasOverflowSignals) {
+                Surface(
+                    color = SubtleSurface,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .clickable { expandSignals = !expandSignals }
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = if (expandSignals) "Ringkas poin" else "Lihat semua poin",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ElectricCyan,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = HairlineBorder)
+
+            if (isBeginnerMode) {
+                Text("Rencana Harga Pemula (Entry / SL / TP1)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                BeginnerPlanAndBandarSummary(
+                    detail = detail,
+                    stockbitBandarLabel = stockbitBandarLabel
+                )
+            } else {
+                Text("Level Teknikal & Fraksi BEI", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                TradeLevelsGrid(detail = detail)
+            }
+            if (estimatedLots != null && estimatedLots <= 0) {
+                WarningBanner(
+                    title = "Batas 25% Modal / Saldo Bebas (0 lot)",
+                    message = "Modal / saldo bebas tidak mencukupi untuk 1 lot (batas maks 25% modal).",
+                    isCritical = false
+                )
+            }
+            if (onCopyOrderTicket != null) {
+                FilledTonalButton(
+                    onClick = onCopyOrderTicket,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = CyanMuted,
+                        contentColor = ElectricCyan
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("summary_copy_stockbit_ticket_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (estimatedLots != null && estimatedLots <= 0) {
+                            "Salin Tiket Order (0 lot)"
+                        } else {
+                            "Salin Tiket Order"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BeginnerPlanAndBandarSummary(
+    detail: StockDetailResponse,
+    stockbitBandarLabel: String?
+) {
+    val levels = detail.levels
+    val rrSafe = (levels?.netRiskRewardRatio ?: 0.0).coerceAtLeast(0.0)
+    val (rrFg, rrBg) = when {
+        rrSafe >= 1.5 -> EmeraldBullish to EmeraldSurface.copy(alpha = 0.78f)
+        rrSafe >= 1.2 -> WarmAmber to AmberSurface.copy(alpha = 0.78f)
+        else -> CoralBearish to CoralSurface.copy(alpha = 0.85f)
+    }
+    val entryPrice = levels?.entryPullbackMa20 ?: detail.price
+    val slPrice = levels?.sl1xAtr
+    val tp1Price = levels?.tp1
+
+    val bandarText = when {
+        !stockbitBandarLabel.isNullOrBlank() -> {
+            val lower = stockbitBandarLabel.lowercase(Locale.US)
+            when {
+                lower.contains("big acc") -> "Bandar ($stockbitBandarLabel): Broker besar terpantau aktif mengakumulasi."
+                lower.contains("acc") -> "Bandar ($stockbitBandarLabel): Aliran dana broker cenderung masuk (akumulasi)."
+                lower.contains("big dist") -> "Bandar ($stockbitBandarLabel): Waspada jualan besar dari top broker, hindari kejar harga."
+                lower.contains("dist") -> "Bandar ($stockbitBandarLabel): Tekanan jual broker dominan, tunggu stabil."
+                else -> "Bandar ($stockbitBandarLabel): Aliran dana broker masih seimbang/netral."
+            }
+        }
+        detail.bandarmologi != null -> {
+            val phase = detail.bandarmologi.phase ?: "NETRAL"
+            val note = detail.bandarmologi.summaryNote?.takeIf { it.isNotBlank() }
+            if (note != null) "Aliran Dana ($phase): $note"
+            else when (phase.uppercase(Locale.US)) {
+                "AKUMULASI" -> "Aliran Dana (AKUMULASI): Volume beli lebih kuat dari tekanan jual."
+                "DISTRIBUSI" -> "Aliran Dana (DISTRIBUSI): Tekanan jual dominan, waspada lanjut turun."
+                else -> "Aliran Dana (NETRAL): Belum ada dorongan volume besar yang jelas."
+            }
+        }
+        else -> "Aliran Dana: Data bandarmologi belum tersedia untuk sesi ini."
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("beginner_plan_bandar_summary"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            color = SubtleSurface,
+            shape = MaterialTheme.shapes.medium
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LevelMetric("Area Beli", BeiPricing.formatPriceIdr(entryPrice), ElectricCyan, Modifier.weight(1f))
+                LevelMetric("Batas Rugi (SL)", BeiPricing.formatPriceIdr(slPrice), CoralBearish, Modifier.weight(1f))
+                LevelMetric("Target TP1", BeiPricing.formatPriceIdr(tp1Price), EmeraldBullish, Modifier.weight(1f))
+            }
+        }
+
+        Surface(
+            color = rrBg,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, rrFg.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val rrHint = when {
+                rrSafe >= 1.5 -> "Rasio potensi untung vs rugi sehat."
+                rrSafe >= 1.2 -> "Rasio untung vs rugi tipis — pertimbangkan tunggu pullback."
+                else -> "Rasio untung vs rugi kurang layak (< 1,2x) — risiko terlalu besar."
+            }
+            Text(
+                text = String.format(Locale.US, "Net R:R %.2fx • %s", rrSafe, rrHint),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = rrFg,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
+
+        Surface(
+            color = ElevatedNavy,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = bandarText,
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+                textAlign = TextAlign.Start,
+                color = TextSecondary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TradeLevelsGrid(detail: StockDetailResponse) {
+    val levels = detail.levels
+    val fontScale = LocalDensity.current.fontScale
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val rrVal = (levels?.netRiskRewardRatio ?: 0.0).coerceAtLeast(0.0)
+    val rrColor = when {
+        rrVal >= 1.5 -> EmeraldBullish
+        rrVal >= 1.2 -> WarmAmber
+        else -> CoralBearish
+    }
+    val allMetrics = listOf(
+        Triple("Entry MA20", BeiPricing.formatPriceIdr(levels?.entryPullbackMa20), ElectricCyan),
+        Triple("SL (1×ATR)", BeiPricing.formatPriceIdr(levels?.sl1xAtr), CoralBearish),
+        Triple("BEP (+0,4%)", BeiPricing.formatPriceIdr(levels?.bepAfterTp1), WarmAmber),
+        Triple("TP1 (1,5×ATR)", BeiPricing.formatPriceIdr(levels?.tp1), EmeraldBullish),
+        Triple("TP2 (2×ATR)", BeiPricing.formatPriceIdr(levels?.tp2), EmeraldBullish),
+        Triple("POC 60H", BeiPricing.formatPriceIdr(levels?.poc60d), VioletPoc),
+        Triple("Swing Support", BeiPricing.formatPriceIdr(levels?.swingSupport), TextSecondary),
+        Triple("Swing Resistance", BeiPricing.formatPriceIdr(levels?.swingResistance), TextSecondary),
+        Triple("Trailing Stop", BeiPricing.formatPriceIdr(levels?.trailingStopChandelier), WarmAmber),
+        Triple("Net R:R (0,4%)", String.format(Locale.US, "%.2fx", rrVal), rrColor),
+        Triple("Batas ARB BEI", BeiPricing.formatPercent(levels?.arbLimitPct, signed = false), TextSecondary),
+        Triple("vs 52W High", BeiPricing.formatPercent(detail.distFrom52wHighPct), TextSecondary)
+    )
+    val columns = if (screenWidthDp < 400 || fontScale >= 1.4f) 2 else 3
+    val rows = allMetrics.chunked(columns)
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            color = SubtleSurface,
+            shape = MaterialTheme.shapes.medium
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rows.forEachIndexed { rowIdx, rowItems ->
+                    if (rowIdx > 0) {
+                        HorizontalDivider(color = HairlineBorder.copy(alpha = 0.35f))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowItems.forEach { (label, value, color) ->
+                            LevelMetric(label, value, color, Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        levels?.entryFillOdds?.let { odds ->
+            Surface(
+                color = ElevatedNavy,
+                shape = MaterialTheme.shapes.medium
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Target Entry ${BeiPricing.formatPriceIdr(odds.targetEntry)}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${BeiPricing.formatDecimal(odds.distAtr, " ATR")} • ${odds.expiryDays ?: 5} hari bursa",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    VerdictChip(verdict = odds.probability ?: "SEDANG")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LevelMetric(
+    label: String,
+    value: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MetricValueStyle,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SignalBulletSection(
+    title: String,
+    badgeCount: Int,
+    accentColor: Color,
+    prefix: String,
+    items: List<String>,
+    expanded: Boolean
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = accentColor.copy(alpha = 0.14f),
+                shape = CircleShape
+            ) {
+                Text(
+                    text = "$title • $badgeCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+        items.forEach { item ->
+            Text(
+                text = "$prefix $item",
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+                textAlign = TextAlign.Start,
+                color = TextSecondary,
+                maxLines = if (expanded) 4 else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+
+private fun isHardVetoReason(reason: String): Boolean {
+    val l = reason.lowercase()
+    return l.contains("falling knife") || l.contains("tp1") || l.contains("likuiditas")
+}
+
+@Composable
+private fun WhyWaitingUnlockCard(
+    detail: StockDetailResponse,
+    vetos: List<String>,
+    onWatchZone: () -> Unit
+) {
+    val primaryVeto = vetos.firstOrNull() ?: "Menunggu konfirmasi setup di zona entry"
+    val isHard = vetos.any(::isHardVetoReason)
+    val accent = if (isHard) CoralBearish else WarmAmber
+    val bgTint = if (isHard) CoralSurface.copy(alpha = 0.30f) else AmberSurface.copy(alpha = 0.24f)
+
+    val price = detail.price ?: 0.0
+    val entry = detail.levels?.entryPullbackMa20 ?: 0.0
+    val distPct = if (price > 0.0 && entry > 0.0) ((price - entry) / entry) * 100.0 else null
+
+    val unlockSteps = buildList {
+        if (entry > 0.0 && price > entry * 1.01) {
+            add("Harga pullback ke ≤ ${BeiPricing.formatPriceIdr(entry)} (zona MA20)")
+        }
+        vetos.forEach { v ->
+            val l = v.lowercase()
+            when {
+                l.contains("falling knife") -> add("Tunggu penutupan harga kembali di atas SMA50")
+                l.contains("rsi") -> add("Tunggu RSI14 mereda di bawah 70")
+                l.contains("ihsg") -> add("Tunggu IHSG pulih ke atas SMA50 (mode Risk-On)")
+                l.contains("risk:reward") || l.contains("net risk") -> add("Tunggu harga mendekati support agar Net R:R ≥ 1,2x")
+                l.contains("tp1") -> add("Harga sudah melewati TP1 — tunggu koreksi atau setup baru")
+                l.contains("likuiditas") -> add("Tunggu nilai transaksi harian pulih di atas batas likuiditas minimum")
+            }
+        }
+    }.distinct().take(3)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("why_waiting_unlock_card"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(bgTint)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Mengapa Menunggu?",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+                Surface(
+                    color = accent.copy(alpha = 0.16f),
+                    shape = CircleShape
+                ) {
+                    Text(
+                        text = if (vetos.isNotEmpty()) "${vetos.size} Veto Aktif" else "Pantau",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = primaryVeto,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = TextPrimary
+            )
+
+            if (distPct != null && distPct > 0.0) {
+                val closeness = (1.0f - (distPct.toFloat() / 10.0f).coerceIn(0f, 1f))
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Jarak ke Zona Entry",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = "+%.1f%% di atas entry".format(distPct),
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = accent
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { closeness },
+                        color = accent,
+                        trackColor = ElevatedNavy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape)
+                    )
+                }
+            }
+
+            if (unlockSteps.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Syarat Buka Kunci:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextSecondary
+                    )
+                    unlockSteps.forEach { step ->
+                        Text(
+                            text = "• $step",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary
+                        )
+                    }
+                }
+            }
+
+            FilledTonalButton(
+                onClick = onWatchZone,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = ElectricCyan.copy(alpha = 0.16f),
+                    contentColor = ElectricCyan
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 42.dp)
+            ) {
+                Text(
+                    text = "Pantau Zona Ini (Pasang Alert)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}

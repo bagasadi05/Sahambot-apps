@@ -1,0 +1,1 @@
+{"name":"SahamBot","description":"Aplikasi analisis saham IDX profesional dengan mode Standalone Yahoo Finance, filter Syariah DES OJK, analisis 1W+1D, Bandarmologi Proxy, Backtest BEI, portofolio lokal, dan AI Analisator keputusan beli/jual berbasis Gemini.","requestFramePermissions":[],"majorCapabilities":["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]}

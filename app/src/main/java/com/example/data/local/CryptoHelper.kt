@@ -1,0 +1,81 @@
+package com.example.data.local
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.util.Log
+import java.nio.charset.StandardCharsets
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+object CryptoHelper {
+    private const val TAG = "CryptoHelper"
+    private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+    private const val KEY_ALIAS = "sahambot_api_key_aes"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val PREFIX_ENC = "enc_v1:"
+
+    @Synchronized
+    private fun getOrCreateKey(): SecretKey? {
+        return runCatching {
+            val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+            if (existing != null) return@runCatching existing
+
+            val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+            val spec = KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            keyGen.init(spec)
+            keyGen.generateKey()
+        }.onFailure { err ->
+            runCatching { Log.e(TAG, "Failed to access or generate AndroidKeyStore key.", err) }
+        }.getOrNull()
+    }
+
+    fun encrypt(plainText: String): String {
+        if (plainText.isEmpty()) return ""
+        val key = getOrCreateKey()
+        if (key == null) {
+            runCatching { Log.e(TAG, "Encryption aborted: AndroidKeyStore key unavailable (fail-closed).") }
+            return ""
+        }
+        return runCatching {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val cipherBytes = cipher.doFinal(plainText.toByteArray(StandardCharsets.UTF_8))
+            val combined = ByteArray(iv.size + cipherBytes.size)
+            System.arraycopy(iv, 0, combined, 0, iv.size)
+            System.arraycopy(cipherBytes, 0, combined, iv.size, cipherBytes.size)
+            PREFIX_ENC + Base64.encodeToString(combined, Base64.NO_WRAP)
+        }.onFailure { err ->
+            runCatching { Log.e(TAG, "Encryption failed; refusing to store plaintext (fail-closed).", err) }
+        }.getOrDefault("")
+    }
+
+    fun decrypt(storedValue: String): String {
+        if (storedValue.isEmpty()) return ""
+        if (!storedValue.startsWith(PREFIX_ENC)) return storedValue
+        val key = getOrCreateKey() ?: return ""
+        return runCatching {
+            val raw = Base64.decode(storedValue.removePrefix(PREFIX_ENC), Base64.NO_WRAP)
+            if (raw.size <= 12) return@runCatching ""
+            val iv = raw.copyOfRange(0, 12)
+            val cipherBytes = raw.copyOfRange(12, raw.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            String(cipher.doFinal(cipherBytes), StandardCharsets.UTF_8)
+        }.onFailure { err ->
+            runCatching { Log.e(TAG, "Decryption failed.", err) }
+        }.getOrDefault("")
+    }
+}

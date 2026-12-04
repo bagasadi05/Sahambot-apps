@@ -1,0 +1,1598 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.graphics.Path
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.SahamBotApplication
+import com.example.data.local.DataSourceMode
+import com.example.data.remote.DynamicServerClient
+import com.example.data.remote.StockDetailResponse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.example.data.local.ExperienceMode
+import com.example.data.local.TradingProfile
+import com.example.data.remote.ScreenerItemDto
+import com.example.domain.BeiPricing
+import com.example.domain.RelativeTwelveFactorRank
+import com.example.ui.components.AiScreenerBriefingCard
+import com.example.ui.components.CompactRegimePillCard
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.OfflineCacheBanner
+import com.example.ui.components.RegimeBannerSkeleton
+import com.example.ui.components.ScreenerListSkeleton
+import com.example.ui.components.ServerSetupPromptCard
+import com.example.ui.components.StockMotionKeys
+import com.example.ui.components.VerdictChip
+import com.example.ui.components.stockSharedBounds
+import com.example.ui.components.stockSharedElement
+import com.example.ui.theme.CoralBearish
+import com.example.ui.theme.CoralSurface
+import com.example.ui.theme.CyanMuted
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ElevatedNavy
+import com.example.ui.theme.EmeraldBullish
+import com.example.ui.theme.EmeraldSurface
+import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.LocalTerminalColors
+import com.example.ui.theme.MonoLabelSmallStyle
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.PriceLargeStyle
+import com.example.ui.theme.SlateSurface
+import com.example.ui.theme.SubtleSurface
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WarmAmber
+import com.example.ui.viewmodel.ScreenerSort
+import com.example.ui.viewmodel.ScreenerUiState
+import com.example.ui.viewmodel.UiLoadState
+
+private enum class ProQuickFilter(val label: String) {
+    ALL("All"),
+    KUALITAS_SEHAT("Kualitas Sehat"),
+    Q5_Q4_KUAT("Q5/Q4 Kuat"),
+    RS_POSITIF("RS Positif")
+}
+
+private val VERDICT_FILTERS = listOf(
+    "ALL" to "Semua",
+    "LAYAK" to "Layak",
+    "TUNGGU" to "Tunggu",
+    "HINDARI" to "Hindari"
+)
+
+private val Q5_Q4_QUINTILES = setOf("Q5", "Q4")
+private const val MIN_LIQUIDITY_5B_IDR = 5_000_000_000.0
+
+private data class CachedScreenerSignals(
+    val avgDailyValueIdr: Double? = null,
+    val bandarPhase: String? = null
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScreenerScreen(
+    uiState: ScreenerUiState,
+    selectedTicker: String?,
+    watchlistedTickers: Set<String>,
+    onRefreshAll: () -> Unit,
+    onToggleSyariah: (Boolean) -> Unit,
+    onSelectVerdict: (String) -> Unit,
+    onQueryChanged: (String) -> Unit,
+    onSelectSort: (ScreenerSort) -> Unit,
+    onOpenTicker: (String) -> Unit,
+    onToggleWatchlist: (ScreenerItemDto) -> Unit,
+    selectedTradingProfile: TradingProfile = TradingProfile.SWING,
+    onSelectTradingProfile: (TradingProfile) -> Unit = {},
+    onAnalyzeScreenerWithAi: () -> Unit,
+    onOpenSettings: () -> Unit,
+    relativeRanks: Map<String, RelativeTwelveFactorRank> = emptyMap(),
+    compareTickers: List<String> = emptyList(),
+    onToggleCompare: (String) -> Unit = {},
+    experienceMode: ExperienceMode = ExperienceMode.PRO,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val isProMode = experienceMode != ExperienceMode.PEMULA
+    var selectedProFilterName by rememberSaveable { mutableStateOf(ProQuickFilter.ALL.name) }
+    var liquidityFilterEnabled by rememberSaveable { mutableStateOf(false) }
+    var bandarAccumFilterEnabled by rememberSaveable { mutableStateOf(false) }
+    var nearValidOnly by rememberSaveable { mutableStateOf(false) }
+    var cachedSignalsMap by remember { mutableStateOf<Map<String, CachedScreenerSignals>>(emptyMap()) }
+
+    val activeProFilter = if (isProMode) {
+        ProQuickFilter.entries.firstOrNull { it.name == selectedProFilterName } ?: ProQuickFilter.ALL
+    } else {
+        ProQuickFilter.ALL
+    }
+    val comparedTickerSet = remember(compareTickers) {
+        compareTickers.mapTo(HashSet(compareTickers.size)) { it.uppercase() }
+    }
+
+    LaunchedEffect(
+        uiState.sortedItems,
+        selectedTradingProfile,
+        uiState.dataSourceMode,
+        liquidityFilterEnabled,
+        bandarAccumFilterEnabled
+    ) {
+        if ((!liquidityFilterEnabled && !bandarAccumFilterEnabled) || uiState.sortedItems.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val cacheDao = (context.applicationContext as? SahamBotApplication)?.database?.cacheDao()
+            ?: return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            val adapter = DynamicServerClient.moshi.adapter(StockDetailResponse::class.java)
+            val result = HashMap<String, CachedScreenerSignals>(uiState.sortedItems.size)
+            for (item in uiState.sortedItems) {
+                val tickerUpper = item.ticker.uppercase()
+                val primaryKey = if (uiState.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
+                    "standalone_${tickerUpper}_1y_1d_${selectedTradingProfile.name}"
+                } else {
+                    "${tickerUpper}_1y_1d"
+                }
+                val fallbackKey = if (uiState.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
+                    "${tickerUpper}_1y_1d"
+                } else {
+                    "standalone_${tickerUpper}_1y_1d_${selectedTradingProfile.name}"
+                }
+                val cached = cacheDao.getStockDetail(primaryKey) ?: cacheDao.getStockDetail(fallbackKey)
+                if (cached != null) {
+                    val parsed = runCatching { adapter.fromJson(cached.jsonPayload) }.getOrNull()
+                    if (parsed != null) {
+                        val recentTurnovers = parsed.candles.takeLast(20).mapNotNull { c ->
+                            val close = c.close?.takeIf { it > 0.0 } ?: return@mapNotNull null
+                            val vol = c.volume?.takeIf { it > 0L } ?: return@mapNotNull null
+                            close * vol.toDouble()
+                        }
+                        val avgDailyValue = if (recentTurnovers.isNotEmpty()) recentTurnovers.average() else null
+                        val phase = parsed.bandarmologi?.phase
+                        result[tickerUpper] = CachedScreenerSignals(
+                            avgDailyValueIdr = avgDailyValue,
+                            bandarPhase = phase
+                        )
+                    }
+                }
+            }
+            result
+        }
+        cachedSignalsMap = loaded
+    }
+
+    val displayedItems = remember(
+        uiState.sortedItems,
+        activeProFilter,
+        relativeRanks,
+        liquidityFilterEnabled,
+        bandarAccumFilterEnabled,
+        nearValidOnly,
+        cachedSignalsMap
+    ) {
+        val proFiltered = when (activeProFilter) {
+            ProQuickFilter.ALL -> uiState.sortedItems
+            ProQuickFilter.KUALITAS_SEHAT -> uiState.sortedItems.filter { item ->
+                !item.vetoCapped && item.vetoReasons.isEmpty() && (item.powerScore ?: 0) >= 60
+            }
+            ProQuickFilter.Q5_Q4_KUAT -> uiState.sortedItems.filter { item ->
+                val rank = relativeRanks[item.ticker] ?: relativeRanks[item.ticker.uppercase()]
+                rank?.quintile?.uppercase() in Q5_Q4_QUINTILES
+            }
+            ProQuickFilter.RS_POSITIF -> uiState.sortedItems.filter { item ->
+                (item.rsIhsg20d ?: Double.NEGATIVE_INFINITY) > 0.0
+            }
+        }
+        proFiltered.filter { item ->
+            val tickerUpper = item.ticker.uppercase()
+            val signals = cachedSignalsMap[tickerUpper]
+            val rank = relativeRanks[item.ticker] ?: relativeRanks[tickerUpper]
+
+            val passesLiquidity = if (!liquidityFilterEnabled) {
+                true
+            } else {
+                val avgVal = signals?.avgDailyValueIdr
+                if (avgVal != null) {
+                    avgVal >= MIN_LIQUIDITY_5B_IDR
+                } else {
+                    val hasIlliquidVeto = item.vetoReasons.any { reason ->
+                        reason.contains("likuid", ignoreCase = true) ||
+                            reason.contains("illiquid", ignoreCase = true) ||
+                            reason.contains("volume tipis", ignoreCase = true) ||
+                            reason.contains("turnover", ignoreCase = true)
+                    }
+                    val isMainBoardOrUnknown = item.board.isNullOrBlank() ||
+                        item.board.contains("main", ignoreCase = true) ||
+                        item.board.contains("utama", ignoreCase = true)
+                    val volZ = rank?.factorZScores?.get("volume") ?: 0.0
+                    !hasIlliquidVeto && isMainBoardOrUnknown && volZ >= -0.25
+                }
+            }
+
+            val passesBandarAccum = if (!bandarAccumFilterEnabled) {
+                true
+            } else {
+                val phase = signals?.bandarPhase
+                if (!phase.isNullOrBlank()) {
+                    phase.contains("ACCUMULATION", ignoreCase = true) ||
+                        phase.contains("AKUMULASI", ignoreCase = true)
+                } else {
+                    val hasDistVeto = item.vetoReasons.any { reason ->
+                        reason.contains("distribusi", ignoreCase = true) ||
+                            reason.contains("distribution", ignoreCase = true)
+                    }
+                    val patternSignalsAccum = item.candlePattern?.let { pat ->
+                        pat.contains("akumulasi", ignoreCase = true) ||
+                            pat.contains("accumulation", ignoreCase = true) ||
+                            pat.contains("breakout", ignoreCase = true) ||
+                            pat.contains("engulfing", ignoreCase = true)
+                    } == true
+                    val volAccumProxy = (rank?.factorZScores?.get("volume") ?: Double.NEGATIVE_INFINITY) > 0.35 &&
+                        (item.rsIhsg20d ?: 0.0) >= 0.0
+                    val strongSetupProxy = !item.vetoCapped &&
+                        (item.powerScore ?: 0) >= 65 &&
+                        (item.rsIhsg20d ?: 0.0) > 0.0
+                    !hasDistVeto && (patternSignalsAccum || volAccumProxy || strongSetupProxy)
+                }
+            }
+
+            val passesNearValid = if (!nearValidOnly) {
+                true
+            } else {
+                val vUp = item.verdict?.uppercase().orEmpty()
+                val isWait = vUp.contains("WAIT") || vUp.contains("TUNGGU") || vUp.contains("HOLD")
+                val isFallingKnife = item.vetoReasons.any { it.contains("falling knife", ignoreCase = true) }
+                val px = item.price ?: 0.0
+                val ent = item.entryPrice ?: 0.0
+                val distPct = if (px > 0.0 && ent > 0.0) ((px - ent) / ent) * 100.0 else 99.0
+                isWait && !isFallingKnife && distPct in -2.0..3.0
+            }
+
+            passesLiquidity && passesBandarAccum && passesNearValid
+        }
+    }
+    val pullToRefreshState = rememberPullToRefreshState()
+    var manualPullRefreshing by remember { mutableStateOf(false) }
+    val backendLoading = uiState.screenerState is UiLoadState.Loading && uiState.sortedItems.isNotEmpty()
+    val isRefreshing = manualPullRefreshing || backendLoading
+
+    LaunchedEffect(manualPullRefreshing, backendLoading) {
+        if (manualPullRefreshing) {
+            kotlinx.coroutines.delay(350L)
+            if (!backendLoading) {
+                manualPullRefreshing = false
+            }
+        }
+    }
+    LaunchedEffect(isRefreshing) {
+        if (!isRefreshing) {
+            pullToRefreshState.animateToHidden()
+        }
+    }
+
+    PullToRefreshBox(
+        state = pullToRefreshState,
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            manualPullRefreshing = true
+            onRefreshAll()
+        },
+        modifier = modifier.fillMaxSize()
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Compact IHSG Regime Pill (tap to expand full Gap MA / Vol / Reason)
+            item(key = "screener_regime_pill", contentType = "regime_pill") {
+                when (val rState = uiState.regimeState) {
+                    is UiLoadState.Loading -> RegimeBannerSkeleton()
+                    is UiLoadState.Ready -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CompactRegimePillCard(
+                                regime = rState.data,
+                                isFromCache = rState.isFromCache,
+                                onRefresh = onRefreshAll
+                            )
+                            val regimeKey = "${rState.data.status.orEmpty()} ${rState.data.label.orEmpty()}".uppercase()
+                            val isRiskOff = regimeKey.contains("BEAR") ||
+                                regimeKey.contains("RISK_OFF") ||
+                                regimeKey.contains("CRASH") ||
+                                (rState.data.exposureScale ?: 1.0) <= 0.35
+                            if (isRiskOff) {
+                                Surface(
+                                    color = CoralSurface.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, CoralBearish.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Mode Penghematan Modal — IHSG Bearish",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CoralBearish,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 8.dp)
+                                            )
+                                            Surface(
+                                                color = WarmAmber.copy(alpha = 0.18f),
+                                                shape = CircleShape
+                                            ) {
+                                                Text(
+                                                    text = "RISK OFF",
+                                                    style = MonoLabelSmallStyle,
+                                                    color = WarmAmber,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Sistem menahan sinyal BUY baru agar terhindar dari drawdown dalam. Fokus pantau daftar tunggu yang mendekati zona entry.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                        if (!nearValidOnly) {
+                                            Surface(
+                                                onClick = {
+                                                    nearValidOnly = true
+                                                    onSelectVerdict("ALL")
+                                                },
+                                                color = WarmAmber,
+                                                shape = CircleShape
+                                            ) {
+                                                Text(
+                                                    text = "Pantau Hampir Valid (≤3%)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ObsidianBg,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    is UiLoadState.StandaloneNotice -> OfflineCacheBanner(message = rState.message)
+                    is UiLoadState.NeedsConfig -> {
+                        ServerSetupPromptCard(
+                            message = rState.message,
+                            onOpenSettings = onOpenSettings
+                        )
+                    }
+                    is UiLoadState.Error -> {
+                        ErrorStateCard(
+                            message = rState.message,
+                            onRetry = onRefreshAll,
+                            onOpenSettings = onOpenSettings
+                        )
+                    }
+                    UiLoadState.Idle -> Unit
+                }
+            }
+
+            // Compact Gemini AI Briefing Strip (expands on demand)
+            item(key = "screener_ai_briefing", contentType = "ai_briefing") {
+                AiScreenerBriefingCard(
+                    briefingState = uiState.aiBriefingState,
+                    canAnalyze = uiState.sortedItems.isNotEmpty() && uiState.scanProgress == null,
+                    selectedProfile = selectedTradingProfile,
+                    onSelectProfile = onSelectTradingProfile,
+                    onAnalyzeScreener = onAnalyzeScreenerWithAi,
+                    onOpenTicker = onOpenTicker
+                )
+            }
+
+            // Progressive Scan Indicator (Standalone mode)
+            uiState.scanProgress?.let { prog ->
+                item(key = "screener_scan_progress", contentType = "scan_progress") {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                        border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Pindai IDX: ${prog.currentTicker}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ElectricCyan,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                )
+                                Text(
+                                    text = "${prog.scanned}/${prog.total}",
+                                    style = MonoLabelSmallStyle,
+                                    color = TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = {
+                                    if (prog.total > 0) prog.scanned.toFloat() / prog.total.toFloat() else 0f
+                                },
+                                color = ElectricCyan,
+                                trackColor = ElevatedNavy,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Clean Search Pill + Direct Lookup
+            item(key = "screener_search_bar", contentType = "search_bar") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = uiState.searchQuery,
+                        onValueChange = onQueryChanged,
+                        placeholder = {
+                            Text(
+                                text = "Cari emiten (BBCA, BRIS)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (uiState.searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { onQueryChanged("") },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Clear,
+                                        contentDescription = "Hapus pencarian",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            imeAction = ImeAction.Search
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                if (uiState.searchQuery.length >= 4) {
+                                    onOpenTicker(uiState.searchQuery)
+                                }
+                            }
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ElectricCyan,
+                            unfocusedBorderColor = HairlineBorder,
+                            focusedContainerColor = SlateSurface,
+                            unfocusedContainerColor = SlateSurface
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .testTag("screener_search_input")
+                    )
+
+                    if (uiState.searchQuery.length >= 4) {
+                        FilledTonalButton(
+                            onClick = { onOpenTicker(uiState.searchQuery) },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = CyanMuted,
+                                contentColor = ElectricCyan
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 50.dp)
+                                .testTag("direct_ticker_analyze_button")
+                        ) {
+                            Text(
+                                text = "Cek",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Single-Row Thumb-Friendly Scrollable Filter & Sort Pill Bar
+            item(key = "screener_filter_bar", contentType = "filter_bar") {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item(key = "filter_near_valid", contentType = "filter_chip") {
+                        FilterChip(
+                            selected = nearValidOnly,
+                            onClick = {
+                                val next = !nearValidOnly
+                                nearValidOnly = next
+                                if (next && (uiState.verdictFilter.equals("LAYAK", ignoreCase = true) ||
+                                        uiState.verdictFilter.equals("HINDARI", ignoreCase = true))
+                                ) {
+                                    onSelectVerdict("ALL")
+                                }
+                            },
+                            shape = CircleShape,
+                            label = {
+                                Text(
+                                    text = "Hampir Valid ≤3%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (nearValidOnly) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = WarmAmber,
+                                selectedLabelColor = ObsidianBg,
+                                containerColor = SlateSurface,
+                                labelColor = TextSecondary
+                            ),
+                            border = null,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("filter_near_valid")
+                        )
+                    }
+                    item(key = "filter_syariah", contentType = "filter_chip") {
+                        FilterChip(
+                            selected = uiState.syariahOnly,
+                            onClick = { onToggleSyariah(!uiState.syariahOnly) },
+                            shape = CircleShape,
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_syariah_emblem),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = "Syariah",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (uiState.syariahOnly) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = SlateSurface,
+                                labelColor = TextSecondary,
+                                iconColor = EmeraldBullish,
+                                selectedContainerColor = EmeraldBullish,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = uiState.syariahOnly,
+                                borderColor = HairlineBorder,
+                                selectedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("syariah_only_switch")
+                        )
+                    }
+
+                    items(
+                        items = VERDICT_FILTERS,
+                        key = { "verdict_${it.first}" },
+                        contentType = { "filter_chip" }
+                    ) { (key, label) ->
+                        val selected = uiState.verdictFilter == key
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectVerdict(key) },
+                            shape = CircleShape,
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = SlateSurface,
+                                labelColor = TextSecondary,
+                                selectedContainerColor = ElectricCyan,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = HairlineBorder,
+                                selectedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        )
+                    }
+
+                    item(key = "filter_liquidity_5b", contentType = "filter_chip") {
+                        FilterChip(
+                            selected = liquidityFilterEnabled,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                liquidityFilterEnabled = !liquidityFilterEnabled
+                            },
+                            shape = CircleShape,
+                            label = {
+                                Text(
+                                    text = "Likuiditas (> Rp 5M/hari)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (liquidityFilterEnabled) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = SlateSurface,
+                                labelColor = TextSecondary,
+                                selectedContainerColor = EmeraldBullish,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = liquidityFilterEnabled,
+                                borderColor = HairlineBorder,
+                                selectedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("screener_filter_liquidity_5b")
+                        )
+                    }
+
+                    item(key = "filter_bandar_accum", contentType = "filter_chip") {
+                        FilterChip(
+                            selected = bandarAccumFilterEnabled,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                bandarAccumFilterEnabled = !bandarAccumFilterEnabled
+                            },
+                            shape = CircleShape,
+                            label = {
+                                Text(
+                                    text = "Akumulasi Bandar",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (bandarAccumFilterEnabled) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = SlateSurface,
+                                labelColor = TextSecondary,
+                                selectedContainerColor = ElectricCyan,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = bandarAccumFilterEnabled,
+                                borderColor = HairlineBorder,
+                                selectedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("screener_filter_bandar_accum")
+                        )
+                    }
+
+                    item(key = "filter_divider_sort", contentType = "divider") {
+                        VerticalDivider(
+                            color = HairlineBorder.copy(alpha = 0.8f),
+                            modifier = Modifier
+                                .height(20.dp)
+                                .padding(horizontal = 2.dp)
+                        )
+                    }
+
+                    item(key = "sort_power_score", contentType = "sort_chip") {
+                        val selected = uiState.sortBy == ScreenerSort.POWER_SCORE
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectSort(ScreenerSort.POWER_SCORE) },
+                            shape = CircleShape,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapVert,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = "PowerScore",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = SlateSurface,
+                                labelColor = TextSecondary,
+                                iconColor = TextSecondary,
+                                selectedContainerColor = ElectricCyan,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = HairlineBorder,
+                                selectedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        )
+                    }
+
+                    if (isProMode) {
+                        item(key = "sort_rs_20d", contentType = "sort_chip") {
+                            val selected = uiState.sortBy == ScreenerSort.RS_IHSG_20D
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectSort(ScreenerSort.RS_IHSG_20D) },
+                                shape = CircleShape,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SwapVert,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "RS 20H",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = SlateSurface,
+                                    labelColor = TextSecondary,
+                                    iconColor = TextSecondary,
+                                    selectedContainerColor = ElectricCyan,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = HairlineBorder,
+                                    selectedBorderColor = Color.Transparent
+                                ),
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            )
+                        }
+
+                        item(key = "filter_divider_pro", contentType = "divider") {
+                            VerticalDivider(
+                                color = HairlineBorder.copy(alpha = 0.8f),
+                                modifier = Modifier
+                                    .height(20.dp)
+                                    .padding(horizontal = 2.dp)
+                            )
+                        }
+
+                        items(
+                            items = ProQuickFilter.entries,
+                            key = { "pro_filter_${it.name}" },
+                            contentType = { "pro_filter_chip" }
+                        ) { filter ->
+                        val selected = activeProFilter == filter
+                        FilterChip(
+                            selected = selected,
+                            onClick = { selectedProFilterName = filter.name },
+                            shape = CircleShape,
+                            label = {
+                                Text(
+                                    text = filter.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = SlateSurface,
+                                labelColor = TextSecondary,
+                                selectedContainerColor = CyanMuted,
+                                selectedLabelColor = ElectricCyan
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = HairlineBorder,
+                                selectedBorderColor = ElectricCyan.copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("pro_filter_${filter.name.lowercase()}")
+                        )
+                        }
+                    }
+                }
+            }
+
+            // Screener Body State
+            when (val sState = uiState.screenerState) {
+                is UiLoadState.Loading -> {
+                    item(key = "screener_loading_skeleton", contentType = "loading_skeleton") {
+                        ScreenerListSkeleton(itemCount = 6)
+                    }
+                }
+                is UiLoadState.Ready -> {
+                    if (sState.isFromCache && sState.notice != null) {
+                        item(key = "screener_cache_banner", contentType = "cache_banner") {
+                            OfflineCacheBanner(message = sState.notice)
+                        }
+                    }
+                    if (!sState.data.updatedAt.isNullOrBlank()) {
+                        item(key = "screener_updated_meta", contentType = "meta_row") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Update ${sState.data.updatedAt}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                )
+                                Text(
+                                    text = if (activeProFilter == ProQuickFilter.ALL && !liquidityFilterEnabled && !bandarAccumFilterEnabled && !nearValidOnly) {
+                                        "${displayedItems.size} emiten"
+                                    } else {
+                                        "${displayedItems.size}/${uiState.sortedItems.size} emiten"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    if (displayedItems.isEmpty()) {
+                        val hasActiveFilters = uiState.searchQuery.isNotBlank() ||
+                            uiState.verdictFilter != "ALL" ||
+                            uiState.syariahOnly ||
+                            activeProFilter != ProQuickFilter.ALL ||
+                            liquidityFilterEnabled ||
+                            bandarAccumFilterEnabled ||
+                            nearValidOnly
+                        item(key = "screener_editorial_empty", contentType = "empty_state") {
+                            ScreenerEditorialEmptyState(
+                                title = "Emiten Tidak Ditemukan",
+                                subtitle = "Ubah filter atau cari kode lain.",
+                                actionLabel = if (hasActiveFilters) "Reset Filter" else "Segarkan Data",
+                                onAction = if (hasActiveFilters) {
+                                    {
+                                        onQueryChanged("")
+                                        onSelectVerdict("ALL")
+                                        if (uiState.syariahOnly) onToggleSyariah(false)
+                                        selectedProFilterName = ProQuickFilter.ALL.name
+                                        liquidityFilterEnabled = false
+                                        bandarAccumFilterEnabled = false
+                                        nearValidOnly = false
+                                    }
+                                } else {
+                                    onRefreshAll
+                                }
+                            )
+                        }
+                    } else {
+                        items(
+                            items = displayedItems,
+                            key = { it.ticker },
+                            contentType = { "stock_card" }
+                        ) { item ->
+                            val tickerUpper = item.ticker.uppercase()
+                            val rank = relativeRanks[item.ticker] ?: relativeRanks[tickerUpper]
+                            val isCompared = comparedTickerSet.contains(tickerUpper)
+                            ScreenerStockCard(
+                                item = item,
+                                isSelected = selectedTicker.equals(item.ticker, ignoreCase = true),
+                                isWatchlisted = watchlistedTickers.contains(tickerUpper),
+                                relativeRank = rank,
+                                isCompared = isCompared,
+                                showProBadges = isProMode,
+                                onClick = { onOpenTicker(item.ticker) },
+                                onToggleWatchlist = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleWatchlist(item)
+                                },
+                                onToggleCompare = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleCompare(item.ticker)
+                                },
+                                modifier = Modifier.animateItem()
+                            )
+                        }
+                    }
+                }
+                is UiLoadState.StandaloneNotice -> {
+                    item(key = "screener_standalone_notice", contentType = "cache_banner") {
+                        OfflineCacheBanner(message = sState.message)
+                    }
+                }
+                is UiLoadState.NeedsConfig -> {
+                    item(key = "screener_needs_config", contentType = "empty_state") {
+                        EmptyStateCard(
+                            icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                            title = "Server Belum Terhubung",
+                            subtitle = "Atur URL server di Pengaturan.",
+                            actionLabel = "Pengaturan",
+                            onAction = onOpenSettings
+                        )
+                    }
+                }
+                is UiLoadState.Error -> {
+                    item(key = "screener_error_state", contentType = "error_state") {
+                        ErrorStateCard(
+                            message = sState.message,
+                            onRetry = onRefreshAll,
+                            onOpenSettings = onOpenSettings
+                        )
+                    }
+                }
+                UiLoadState.Idle -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenerEditorialEmptyState(
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(0.5.dp, HairlineBorder.copy(alpha = 0.38f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.7f)),
+                color = ElevatedNavy.copy(alpha = 0.35f)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_empty_screener),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 196.dp, height = 148.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Button(
+                onClick = onAction,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = EmeraldBullish,
+                    contentColor = if (LocalTerminalColors.current.isDark) Color(0xFF062016) else MaterialTheme.colorScheme.onPrimary
+                ),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenerStockCard(
+    item: ScreenerItemDto,
+    isSelected: Boolean,
+    isWatchlisted: Boolean,
+    relativeRank: RelativeTwelveFactorRank?,
+    isCompared: Boolean,
+    showProBadges: Boolean = true,
+    onClick: () -> Unit,
+    onToggleWatchlist: () -> Unit,
+    onToggleCompare: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val changePct = item.changePercent
+    val changeColor = when {
+        changePct == null -> TextSecondary
+        changePct > 0.0 -> EmeraldBullish
+        changePct < 0.0 -> CoralBearish
+        else -> TextSecondary
+    }
+    val verdictUpper = item.verdict?.uppercase().orEmpty()
+    val (verdictLabel, verdictColor) = when {
+        verdictUpper.contains("STRONG") && verdictUpper.contains("BUY") -> "Sangat Layak" to EmeraldBullish
+        verdictUpper.contains("BUY") || verdictUpper.contains("LAYAK") -> "Layak Beli" to EmeraldBullish
+        verdictUpper.contains("AVOID") || verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") -> "Hindari" to CoralBearish
+        else -> "Tunggu" to WarmAmber
+    }
+    val rowBg = if (isSelected) ElevatedNavy.copy(alpha = 0.65f) else Color.Transparent
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .clickable(onClick = onClick)
+            .testTag("screener_card_${item.ticker}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // LEFT: Bold Ticker + Syariah dot + Company Name + Clean Inline Metrics
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = item.ticker,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        modifier = Modifier.stockSharedElement(StockMotionKeys.ticker(item.ticker))
+                    )
+                    if (item.isSyariah) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(EmeraldBullish)
+                        )
+                    }
+                    Text(
+                        text = verdictLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = verdictColor,
+                        maxLines = 1
+                    )
+                }
+                Text(
+                    text = item.name ?: item.sector ?: "—",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val pxNow = item.price ?: 0.0
+                val entNow = item.entryPrice ?: 0.0
+                val distEntryPct = if (pxNow > 0.0 && entNow > 0.0) ((pxNow - entNow) / entNow) * 100.0 else null
+                val metaParts = buildList {
+                    if (verdictUpper.contains("WAIT") || verdictUpper.contains("TUNGGU")) {
+                        if (distEntryPct != null && distEntryPct > 0.2) {
+                            add("+%.1f%% ke entry".format(distEntryPct))
+                        } else if (distEntryPct != null && distEntryPct <= 0.2 && distEntryPct >= -2.0) {
+                            add("Di zona entry")
+                        }
+                        if (item.vetoReasons.isNotEmpty()) add("${item.vetoReasons.size} Veto")
+                        item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.2fx".format(it)) }
+                    } else {
+                        item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.2fx".format(it)) }
+                        item.powerScore?.let { add("PS $it") }
+                        if (showProBadges && relativeRank != null) add(relativeRank.quintile)
+                    }
+                }
+                if (metaParts.isNotEmpty()) {
+                    Text(
+                        text = metaParts.joinToString(" • "),
+                        style = MonoLabelSmallStyle,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // CENTER: Stockbit-Style Mini Sparkline
+            StockbitMiniSparkline(
+                ticker = item.ticker,
+                changePercent = changePct ?: 0.0,
+                rs20d = item.rsIhsg20d ?: 0.0,
+                lineColor = changeColor,
+                modifier = Modifier.size(width = 56.dp, height = 26.dp)
+            )
+
+            // RIGHT: Crisp Tabular Hero Price + Change % + Watchlist Star
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = BeiPricing.formatPriceIdr(item.price),
+                    style = PriceLargeStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    modifier = Modifier.stockSharedElement(StockMotionKeys.price(item.ticker))
+                )
+                Text(
+                    text = BeiPricing.formatPercent(changePct),
+                    style = MonoLabelSmallStyle,
+                    fontWeight = FontWeight.SemiBold,
+                    color = changeColor,
+                    maxLines = 1
+                )
+            }
+
+            WatchlistIconToggle(
+                ticker = item.ticker,
+                isWatchlisted = isWatchlisted,
+                onClick = onToggleWatchlist
+            )
+        }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = HairlineBorder.copy(alpha = 0.55f)
+        )
+    }
+}
+
+@Composable
+private fun StockbitMiniSparkline(
+    ticker: String,
+    changePercent: Double,
+    rs20d: Double,
+    lineColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val seed = ticker.fold(17) { acc, c -> acc * 31 + c.code }
+        val trend = (changePercent.coerceIn(-8.0, 8.0) / 8.0 + rs20d.coerceIn(-15.0, 15.0) / 30.0)
+            .coerceIn(-1.0, 1.0)
+            .toFloat()
+        val pts = FloatArray(7) { i ->
+            val t = i / 6f
+            val wave = kotlin.math.sin((seed % 11) + i * 1.45).toFloat() * 0.16f
+            val base = 0.5f - trend * (t - 0.5f) * 0.65f + wave * (1f - kotlin.math.abs(t - 0.5f))
+            base.coerceIn(0.12f, 0.88f)
+        }
+        val path = Path().apply {
+            moveTo(0f, pts[0] * h)
+            for (i in 1 until pts.size) {
+                val x = (i / (pts.size - 1f)) * w
+                lineTo(x, pts[i] * h)
+            }
+        }
+        drawPath(
+            path = path,
+            color = lineColor.copy(alpha = 0.90f),
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+private fun TickerIdentityBlock(
+    ticker: String,
+    companyName: String,
+    isSyariah: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = ticker,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.stockSharedElement(StockMotionKeys.ticker(ticker))
+            )
+            if (isSyariah) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_syariah_emblem),
+                    contentDescription = "Saham Syariah DES",
+                    tint = EmeraldBullish,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+        Text(
+            text = companyName,
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ChangePercentPill(
+    changePercent: Double?,
+    textColor: Color,
+    backgroundColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = backgroundColor,
+        shape = CircleShape
+    ) {
+        Text(
+            text = BeiPricing.formatPercent(changePercent),
+            style = MonoLabelSmallStyle,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun PowerScoreRingBadge(
+    powerScore: Int?,
+    modifier: Modifier = Modifier
+) {
+    val score = powerScore?.coerceIn(0, 100)
+    val accent = when {
+        score == null -> TextMuted
+        score >= 70 -> EmeraldBullish
+        score >= 50 -> ElectricCyan
+        score >= 35 -> WarmAmber
+        else -> CoralBearish
+    }
+    val trackColor = HairlineBorder.copy(alpha = 0.5f)
+    val sweepFraction = (score ?: 0) / 100f
+    val semanticLabel = if (score != null) "PowerScore $score dari 100" else "PowerScore belum tersedia"
+
+    Surface(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = semanticLabel
+        },
+        color = accent.copy(alpha = 0.12f),
+        shape = CircleShape,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 5.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(15.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokeWidth = 2.dp.toPx()
+                    drawArc(
+                        color = trackColor,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        style = Stroke(width = strokeWidth)
+                    )
+                    if (score != null && sweepFraction > 0f) {
+                        drawArc(
+                            color = accent,
+                            startAngle = -90f,
+                            sweepAngle = 360f * sweepFraction,
+                            useCenter = false,
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = if (score != null) "PS $score" else "PS —",
+                style = MonoLabelSmallStyle,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                letterSpacing = 0.1.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun TwelveFactorQuintileBadge(
+    quintile: String,
+    modifier: Modifier = Modifier
+) {
+    val normalized = quintile.trim().uppercase()
+    val accent = when (normalized) {
+        "Q5" -> EmeraldBullish
+        "Q4" -> ElectricCyan
+        "Q3" -> TextSecondary
+        "Q2" -> WarmAmber
+        "Q1" -> CoralBearish
+        else -> TextSecondary
+    }
+    Surface(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = "Kuintil 12-Faktor $normalized"
+        },
+        color = accent.copy(alpha = 0.14f),
+        shape = CircleShape,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+    ) {
+        Text(
+            text = normalized,
+            style = MonoLabelSmallStyle,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+private fun CompareToggleChip(
+    ticker: String,
+    isCompared: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (isCompared) CyanMuted else ElevatedNavy
+    val borderColor = if (isCompared) ElectricCyan.copy(alpha = 0.7f) else HairlineBorder
+    val contentColor = if (isCompared) ElectricCyan else TextSecondary
+    val label = if (isCompared) "✓ Banding" else "+ Banding"
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                contentDescription = if (isCompared) {
+                    "Hapus $ticker dari perbandingan"
+                } else {
+                    "Tambahkan $ticker ke perbandingan"
+                }
+            }
+            .testTag("compare_toggle_$ticker"),
+        color = containerColor,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (isCompared) FontWeight.Bold else FontWeight.SemiBold,
+            color = contentColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun WatchlistIconToggle(
+    ticker: String,
+    isWatchlisted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (isWatchlisted) CyanMuted else SubtleSurface
+    val borderColor = if (isWatchlisted) ElectricCyan.copy(alpha = 0.55f) else HairlineBorder.copy(alpha = 0.8f)
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = if (isWatchlisted) {
+                    "Hapus $ticker dari watchlist"
+                } else {
+                    "Simpan $ticker ke watchlist"
+                }
+            }
+            .clickable(onClick = onClick)
+            .testTag("watchlist_toggle_$ticker"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.size(34.dp),
+            color = containerColor,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, borderColor)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (isWatchlisted) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                    contentDescription = null,
+                    tint = if (isWatchlisted) ElectricCyan else TextMuted,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+    }
+}
