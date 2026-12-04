@@ -16,8 +16,8 @@ import httpx
 logger = logging.getLogger("sahambot.gemini")
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-FALLBACK_GEMINI_MODEL = "gemini-2.5-flash-lite"
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_MAX_OUTPUT_TOKENS = 2048
 UNCONFIGURED_GEMINI_MESSAGE = "GEMINI_API_KEY belum diisi di environment server"
 _FALLBACK_STATUS_CODES = (404, 429, 503)
