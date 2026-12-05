@@ -20,8 +20,8 @@ Proxy backend FastAPI untuk aplikasi Android **SahamBot** dengan kontrak JSON `c
 | `GET` | `/api/regime` | Regime pasar IHSG `^JKSE` (`RegimeResponse`) |
 | `GET` | `/api/screener` | Screener saham IDX (`syariah_only`, `signal`, `q`) |
 | `GET` | `/api/stocks/{ticker}/detail` | Analisis teknikal, bandarmologi, fundamental & candle |
-| `GET` | `/api/tracker/report` | Statistik performa sinyal (`TrackerReportResponse`) |
-| `POST` | `/api/tracker/record` | Catat sinyal baru (`TrackerRecordRequest`) |
+| `GET` | `/api/tracker/report` | Statistik performa & daftar sinyal (`records`, opsional `?limit=50&since=<ISO>&status=PENDING`) |
+| `POST` | `/api/tracker/record` | Catat sinyal baru (`TrackerRecordRequest`, termasuk `signalTime` WIB, `priceTime`, `currentPrice`, dedup idempoten) |
 | `POST` | `/api/tracker/evaluate` | Evaluasi sinyal `PENDING`/`OPEN` terhadap harga terkini |
 | `GET` | `/api/v1/corporate-actions/{ticker}` | Riwayat dividen, stock split & aksi korporasi IDX |
 | `GET` | `/api/v1/fundamentals/multi-year/{ticker}` | Fundamental multi-tahun (3–5 tahun) & ringkasan rasio |

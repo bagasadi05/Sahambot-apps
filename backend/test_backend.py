@@ -528,11 +528,88 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
                 "slRatePct",
                 "avgClosedReturnPct",
                 "byRegime",
+                "records",
             },
         )
         self.assertEqual(rep_data["totalRecords"], 1)
+        self.assertEqual(len(rep_data["records"]), 1)
+        self.assertEqual(rep_data["records"][0]["ticker"], "TLKM")
+        self.assertTrue(rep_data["records"][0]["signalTime"])
         self.assertIn("BULLISH", rep_data["byRegime"])
         self.assertEqual(set(rep_data["byRegime"]["BULLISH"].keys()), {"total", "filled", "tp1", "sl"})
+
+    def test_tracker_muse_signal_time_price_time_dedup_and_polling(self) -> None:
+        sig_payload = {
+            "ticker": "BBCA",
+            "verdict": "WAIT",
+            "powerScore": 74,
+            "currentPrice": 9450.0,
+            "entryPrice": 9300.0,
+            "stopLoss": 9020.0,
+            "takeProfit1": 9850.0,
+            "regime": "RISK_ON",
+            "signalTime": "2026-12-05T10:15:00+07:00",
+            "priceTime": "2026-12-05",
+        }
+        r1 = self.client.post("/api/tracker/record", json=sig_payload)
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.json()["updatedCount"], 1)
+
+        # Identical (ticker, verdict, priceTime) must be deduplicated cleanly
+        r_dup = self.client.post("/api/tracker/record", json=sig_payload)
+        self.assertEqual(r_dup.status_code, 200)
+        self.assertEqual(r_dup.json()["updatedCount"], 0)
+
+        # Verdict change (WAIT -> BUY) on same trading date MUST be recorded
+        r_chg = self.client.post(
+            "/api/tracker/record",
+            json={
+                **sig_payload,
+                "verdict": "BUY",
+                "signalTime": "2026-12-05T14:00:00+07:00",
+            },
+        )
+        self.assertEqual(r_chg.status_code, 200)
+        self.assertEqual(r_chg.json()["updatedCount"], 1)
+
+        # Next trading date (new priceTime) MUST be recorded even with same verdict
+        r_next = self.client.post(
+            "/api/tracker/record",
+            json={
+                **sig_payload,
+                "verdict": "BUY",
+                "signalTime": "2026-12-08T09:30:00+07:00",
+                "priceTime": "2026-12-08",
+            },
+        )
+        self.assertEqual(r_next.status_code, 200)
+        self.assertEqual(r_next.json()["updatedCount"], 1)
+
+        # Report returns newest-first records with signalTime, priceTime, currentPrice
+        rep = self.client.get("/api/tracker/report?limit=10")
+        self.assertEqual(rep.status_code, 200)
+        data = rep.json()
+        self.assertEqual(data["totalRecords"], 3)
+        self.assertEqual(len(data["records"]), 3)
+        newest = data["records"][0]
+        self.assertEqual(newest["ticker"], "BBCA")
+        self.assertEqual(newest["verdict"], "BUY")
+        self.assertEqual(newest["currentPrice"], 9450.0)
+        self.assertEqual(newest["signalTime"], "2026-12-08T09:30:00+07:00")
+        self.assertEqual(newest["priceTime"], "2026-12-08")
+
+        # Polling with ?since= filters strictly to signals at or after timestamp
+        rep_since = self.client.get(
+            "/api/tracker/report",
+            params={"since": "2026-12-05T13:00:00+07:00", "status": "PENDING"},
+        )
+        self.assertEqual(rep_since.status_code, 200)
+        since_records = rep_since.json()["records"]
+        self.assertEqual(len(since_records), 2)
+        self.assertEqual([r["signalTime"] for r in since_records], [
+            "2026-12-08T09:30:00+07:00",
+            "2026-12-05T14:00:00+07:00",
+        ])
 
     def test_v1_corporate_actions_and_multi_year_fundamentals(self) -> None:
         ca = self.client.get("/api/v1/corporate-actions/BBCA")

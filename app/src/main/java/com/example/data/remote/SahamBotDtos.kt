@@ -408,6 +408,25 @@ data class CandleDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class TrackerSignalRecordDto(
+    val id: Long = 0L,
+    val ticker: String,
+    val verdict: String? = null,
+    val powerScore: Int? = null,
+    val currentPrice: Double? = null,
+    val entryPrice: Double? = null,
+    val stopLoss: Double? = null,
+    val takeProfit1: Double? = null,
+    val regime: String? = null,
+    val status: String = "PENDING",
+    val closedReturnPct: Double? = null,
+    val signalTime: String? = null,
+    val priceTime: String? = null,
+    val createdAt: String? = null,
+    val updatedAt: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class TrackerReportResponse(
     val totalRecords: Int = 0,
     val pending: Int = 0,
@@ -421,7 +440,8 @@ data class TrackerReportResponse(
     val winRatePct: Double? = null,
     val slRatePct: Double? = null,
     val avgClosedReturnPct: Double? = null,
-    val byRegime: Map<String, RegimeBreakdownDto> = emptyMap()
+    val byRegime: Map<String, RegimeBreakdownDto> = emptyMap(),
+    val records: List<TrackerSignalRecordDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -437,10 +457,13 @@ data class TrackerRecordRequest(
     val ticker: String,
     val verdict: String? = null,
     val powerScore: Int? = null,
+    val currentPrice: Double? = null,
     val entryPrice: Double? = null,
     val stopLoss: Double? = null,
     val takeProfit1: Double? = null,
-    val regime: String? = null
+    val regime: String? = null,
+    val signalTime: String? = null,
+    val priceTime: String? = null
 )
 
 @JsonClass(generateAdapter = true)

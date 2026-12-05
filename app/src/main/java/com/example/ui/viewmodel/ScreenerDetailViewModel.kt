@@ -382,8 +382,9 @@ class ScreenerDetailViewModel(
                         }
                     }
                     is ScreenerFetchEvent.Completed -> {
+                        val completedResult = event.result
                         _screenerState.update { state ->
-                            val newState = when (val res = event.result) {
+                            val newState = when (val res = completedResult) {
                                 is RepoResult.Success -> UiLoadState.Ready(
                                     data = res.data,
                                     isFromCache = res.isFromCache,
@@ -400,6 +401,23 @@ class ScreenerDetailViewModel(
                                 screenerState = newState,
                                 sortedItems = applyLocalFilterAndSort(rawItems, state)
                             )
+                        }
+                        if (completedResult is RepoResult.Success &&
+                            !completedResult.isFromCache &&
+                            snapshot.searchQuery.isBlank() &&
+                            (snapshot.verdictFilter.isBlank() ||
+                                snapshot.verdictFilter.equals("ALL", ignoreCase = true)) &&
+                            completedResult.data.items.isNotEmpty()
+                        ) {
+                            val fallbackRegime = (_screenerState.value.regimeState as? UiLoadState.Ready)?.data?.status
+                            viewModelScope.launch {
+                                runCatching {
+                                    repository.syncScreenerSignalsToMuse(
+                                        response = completedResult.data,
+                                        fallbackRegime = fallbackRegime
+                                    )
+                                }
+                            }
                         }
                     }
                 }

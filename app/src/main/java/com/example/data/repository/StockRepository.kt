@@ -40,6 +40,7 @@ import com.example.data.local.WatchlistEntity
 import com.example.data.local.WidgetDisplayMode
 import com.example.domain.BeiPricing
 import com.example.domain.IdxMarketHours
+import com.example.domain.MuseSignalDispatcher
 import com.example.notifications.PriceAlertNotifier
 import com.example.widget.SahamBotWidgetProvider
 import com.example.workers.MarketAutomationScheduler
@@ -169,6 +170,7 @@ class StockRepository(
     private var cachedIhsgFetchedAt: Long = 0L
     private val ihsgMutex = Mutex()
     private val stockbitTokenMutex = Mutex()
+    private val museDispatchMutex = Mutex()
 
     companion object {
         private const val STOCKBIT_SERVER_REQUIRED_MSG =
@@ -1274,22 +1276,96 @@ class StockRepository(
         }
         return try {
             val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-            val response = api.recordToTracker(
-                TrackerRecordRequest(
-                    ticker = detail.ticker,
-                    verdict = detail.cek?.verdict,
-                    powerScore = detail.powerScore?.pct,
-                    entryPrice = detail.levels?.entryPullbackMa20 ?: detail.price,
-                    stopLoss = detail.levels?.sl1xAtr,
-                    takeProfit1 = detail.levels?.tp1,
-                    regime = regime
-                )
+            val nowMillis = System.currentTimeMillis()
+            val req = TrackerRecordRequest(
+                ticker = MuseSignalDispatcher.normalizeTicker(detail.ticker),
+                verdict = detail.cek?.verdict,
+                powerScore = detail.powerScore?.pct,
+                currentPrice = detail.price?.takeIf { it.isFinite() && it > 0.0 },
+                entryPrice = (detail.levels?.entryPullbackMa20 ?: detail.price)?.takeIf { it.isFinite() && it > 0.0 },
+                stopLoss = detail.levels?.sl1xAtr?.takeIf { it.isFinite() && it > 0.0 },
+                takeProfit1 = detail.levels?.tp1?.takeIf { it.isFinite() && it > 0.0 },
+                regime = regime,
+                signalTime = MuseSignalDispatcher.formatWibIso(nowMillis),
+                priceTime = detail.asOf?.trim()?.takeIf { it.isNotEmpty() }
             )
+            val response = api.recordToTracker(req)
+            museDispatchMutex.withLock {
+                val prev = MuseSignalDispatcher.parseLedgerJson(settingsDataStore.getMuseSentLedgerJson())
+                val updated = MuseSignalDispatcher.updateLedger(prev, listOf(req), nowMillis = nowMillis)
+                settingsDataStore.saveMuseSentLedgerJson(MuseSignalDispatcher.serializeLedgerJson(updated))
+            }
             Result.success(response)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             Result.failure(DynamicServerClient.toDiagnosticMessage(e))
+        }
+    }
+
+    /**
+     * Dispatch top 8 candidates by PowerScore (any verdict) plus all BUY verdicts outside top 8
+     * to backend POST /api/tracker/record (header X-API-Key) for asynchronous Muse agent polling.
+     * Deduplicated against persisted on-device ledger so identical scans are never re-sent.
+     */
+    suspend fun syncScreenerSignalsToMuse(
+        response: ScreenerResponse,
+        fallbackRegime: String? = null
+    ): Int = withContext(Dispatchers.IO) {
+        if (response.items.isEmpty()) return@withContext 0
+        val settings = settingsDataStore.settingsFlow.first()
+        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
+            return@withContext 0
+        }
+        if (!isNetworkAvailable()) return@withContext 0
+
+        museDispatchMutex.withLock {
+            val candidates = MuseSignalDispatcher.selectCandidates(
+                items = response.items,
+                topN = MuseSignalDispatcher.DEFAULT_TOP_N
+            )
+            if (candidates.isEmpty()) return@withLock 0
+
+            val prevLedger = MuseSignalDispatcher.parseLedgerJson(settingsDataStore.getMuseSentLedgerJson())
+            val fallbackPriceTime = response.updatedAt?.trim()?.takeIf { it.isNotEmpty() }
+            val toSend = MuseSignalDispatcher.filterNewOrChanged(
+                candidates = candidates,
+                ledger = prevLedger,
+                fallbackPriceTime = fallbackPriceTime
+            )
+            if (toSend.isEmpty()) return@withLock 0
+
+            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
+            val effectiveRegime = response.regime?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackRegime
+            val nowMillis = System.currentTimeMillis()
+            val succeeded = mutableListOf<TrackerRecordRequest>()
+
+            for (item in toSend) {
+                val req = MuseSignalDispatcher.buildRecordRequest(
+                    item = item,
+                    regime = effectiveRegime,
+                    fallbackPriceTime = fallbackPriceTime,
+                    nowMillis = nowMillis
+                )
+                try {
+                    api.recordToTracker(req)
+                    succeeded.add(req)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort per item: leave unsent items out of ledger so next scan retries cleanly
+                }
+            }
+
+            if (succeeded.isNotEmpty()) {
+                val nextLedger = MuseSignalDispatcher.updateLedger(
+                    previous = prevLedger,
+                    sentItems = succeeded,
+                    nowMillis = nowMillis
+                )
+                settingsDataStore.saveMuseSentLedgerJson(MuseSignalDispatcher.serializeLedgerJson(nextLedger))
+            }
+            succeeded.size
         }
     }
 

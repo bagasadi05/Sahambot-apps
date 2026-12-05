@@ -33,6 +33,7 @@ from providers import (
     IDXMarketDataService,
     normalize_ticker,
     now_wib_iso,
+    safe_float,
     syariah_universe_count,
 )
 from stockbit_provider import (
@@ -311,6 +312,24 @@ class RegimeBreakdownDto(BaseModel):
     sl: int = 0
 
 
+class TrackerSignalRecordDto(BaseModel):
+    id: int
+    ticker: str
+    verdict: Optional[str] = None
+    powerScore: Optional[int] = None
+    currentPrice: Optional[float] = None
+    entryPrice: Optional[float] = None
+    stopLoss: Optional[float] = None
+    takeProfit1: Optional[float] = None
+    regime: Optional[str] = None
+    status: str = "PENDING"
+    closedReturnPct: Optional[float] = None
+    signalTime: Optional[str] = None
+    priceTime: Optional[str] = None
+    createdAt: str
+    updatedAt: str
+
+
 class TrackerReportResponse(BaseModel):
     totalRecords: int = 0
     pending: int = 0
@@ -325,16 +344,20 @@ class TrackerReportResponse(BaseModel):
     slRatePct: Optional[float] = None
     avgClosedReturnPct: Optional[float] = None
     byRegime: Dict[str, RegimeBreakdownDto] = Field(default_factory=dict)
+    records: List[TrackerSignalRecordDto] = Field(default_factory=list)
 
 
 class TrackerRecordRequest(BaseModel):
     ticker: str
     verdict: Optional[str] = None
     powerScore: Optional[int] = None
+    currentPrice: Optional[float] = None
     entryPrice: Optional[float] = None
     stopLoss: Optional[float] = None
     takeProfit1: Optional[float] = None
     regime: Optional[str] = None
+    signalTime: Optional[str] = Field(default=None, max_length=64)
+    priceTime: Optional[str] = Field(default=None, max_length=64)
 
 
 class TrackerActionResponse(BaseModel):
@@ -1307,14 +1330,176 @@ def create_app(
                 detail=f"Gagal mengambil detail saham {norm}: {_sanitize_error_detail(exc)}",
             )
 
+    def _ensure_tracker_muse_columns(tracker: object) -> None:
+        conn = getattr(tracker, "_conn", None)
+        lock = getattr(tracker, "_lock", None)
+        if conn is None or lock is None:
+            return
+        with lock:
+            cols = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(signal_records)").fetchall()
+            }
+            changed = False
+            if "signal_time" not in cols:
+                conn.execute("ALTER TABLE signal_records ADD COLUMN signal_time TEXT")
+                changed = True
+            if "price_time" not in cols:
+                conn.execute("ALTER TABLE signal_records ADD COLUMN price_time TEXT")
+                changed = True
+            if "current_price" not in cols:
+                conn.execute("ALTER TABLE signal_records ADD COLUMN current_price REAL")
+                changed = True
+            if changed:
+                conn.commit()
+
+    def _record_tracker_signal_with_meta(
+        tracker: object,
+        payload: dict,
+    ) -> tuple[int, bool]:
+        """Record signal using frozen SignalTrackerStore plus Muse metadata & idempotent dedup.
+
+        Returns (record_id, deduped). Never modifies providers.py.
+        """
+        _ensure_tracker_muse_columns(tracker)
+        ticker = normalize_ticker(payload["ticker"])
+        raw_verdict = payload.get("verdict")
+        verdict_norm = str(raw_verdict).strip().upper() if raw_verdict is not None else ""
+        raw_sig_time = payload.get("signalTime")
+        signal_time = (
+            str(raw_sig_time).strip()
+            if isinstance(raw_sig_time, str) and raw_sig_time.strip()
+            else now_wib_iso()
+        )
+        raw_price_time = payload.get("priceTime")
+        price_time = (
+            str(raw_price_time).strip()
+            if isinstance(raw_price_time, str) and raw_price_time.strip()
+            else None
+        )
+        current_price = safe_float(payload.get("currentPrice"))
+
+        conn = getattr(tracker, "_conn", None)
+        lock = getattr(tracker, "_lock", None)
+        if conn is not None and lock is not None and price_time is not None:
+            with lock:
+                latest = conn.execute(
+                    """
+                    SELECT id, COALESCE(UPPER(TRIM(verdict)), ''), COALESCE(price_time, '')
+                    FROM signal_records
+                    WHERE ticker = ?
+                    ORDER BY id DESC
+                    LIMIT 1
+                    """,
+                    (ticker,),
+                ).fetchone()
+                if latest is not None and latest[1] == verdict_norm and latest[2] == price_time:
+                    return int(latest[0]), True
+
+        rec_id = tracker.record(payload)  # type: ignore[attr-defined]
+        if conn is not None and lock is not None:
+            with lock:
+                conn.execute(
+                    """
+                    UPDATE signal_records
+                    SET signal_time = ?, price_time = ?, current_price = ?
+                    WHERE id = ?
+                    """,
+                    (signal_time, price_time, current_price, rec_id),
+                )
+                conn.commit()
+        return int(rec_id), False
+
+    def _list_tracker_signal_records(
+        tracker: object,
+        *,
+        limit: int = 50,
+        since: Optional[str] = None,
+        status_filter: Optional[str] = None,
+    ) -> List[TrackerSignalRecordDto]:
+        _ensure_tracker_muse_columns(tracker)
+        conn = getattr(tracker, "_conn", None)
+        lock = getattr(tracker, "_lock", None)
+        if conn is None or lock is None:
+            return []
+
+        clauses: List[str] = []
+        params: List[object] = []
+        if since and since.strip():
+            clauses.append("COALESCE(signal_time, created_at) >= ?")
+            params.append(since.strip())
+        if status_filter and status_filter.strip():
+            clauses.append("UPPER(status) = ?")
+            params.append(status_filter.strip().upper())
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"""
+            SELECT
+                id,
+                ticker,
+                verdict,
+                power_score,
+                current_price,
+                entry_price,
+                stop_loss,
+                take_profit1,
+                regime,
+                status,
+                closed_return_pct,
+                COALESCE(signal_time, created_at) AS signal_time,
+                price_time,
+                created_at,
+                updated_at
+            FROM signal_records
+            {where_sql}
+            ORDER BY id DESC
+            LIMIT ?
+        """
+        params.append(limit)
+        with lock:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+
+        return [
+            TrackerSignalRecordDto(
+                id=int(r[0]),
+                ticker=str(r[1]),
+                verdict=r[2],
+                powerScore=int(r[3]) if r[3] is not None else None,
+                currentPrice=safe_float(r[4]),
+                entryPrice=safe_float(r[5]),
+                stopLoss=safe_float(r[6]),
+                takeProfit1=safe_float(r[7]),
+                regime=r[8],
+                status=str(r[9] or "PENDING"),
+                closedReturnPct=safe_float(r[10]),
+                signalTime=r[11],
+                priceTime=r[12],
+                createdAt=str(r[13]),
+                updatedAt=str(r[14]),
+            )
+            for r in rows
+        ]
+
     @app.get(
         "/api/tracker/report",
         response_model=TrackerReportResponse,
         dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
         tags=["Tracker"],
     )
-    def get_tracker_report(svc: IDXMarketDataService = Depends(get_service)) -> TrackerReportResponse:
-        return TrackerReportResponse(**svc.tracker.report())
+    def get_tracker_report(
+        limit: int = Query(default=50, ge=1, le=500),
+        since: Optional[str] = Query(default=None, max_length=64),
+        status_filter: Optional[str] = Query(default=None, alias="status", max_length=32),
+        svc: IDXMarketDataService = Depends(get_service),
+    ) -> TrackerReportResponse:
+        base_report = svc.tracker.report()
+        records = _list_tracker_signal_records(
+            svc.tracker,
+            limit=limit,
+            since=since,
+            status_filter=status_filter,
+        )
+        return TrackerReportResponse(**base_report, records=records)
 
     @app.post(
         "/api/tracker/record",
@@ -1328,10 +1513,17 @@ def create_app(
     ) -> TrackerActionResponse:
         _validate_ticker(request.ticker)
         payload = request.dict() if hasattr(request, "dict") else request.model_dump()
-        rec_id = svc.tracker.record(payload)
+        rec_id, deduped = _record_tracker_signal_with_meta(svc.tracker, payload)
+        norm_ticker = normalize_ticker(request.ticker)
+        if deduped:
+            return TrackerActionResponse(
+                status="ok",
+                message=f"Sinyal {norm_ticker} sudah tercatat (#{rec_id}, duplikat dilewati).",
+                updatedCount=0,
+            )
         return TrackerActionResponse(
             status="ok",
-            message=f"Sinyal {normalize_ticker(request.ticker)} tersimpan (#{rec_id}).",
+            message=f"Sinyal {norm_ticker} tersimpan (#{rec_id}).",
             updatedCount=1,
         )
 

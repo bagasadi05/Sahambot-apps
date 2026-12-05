@@ -13,6 +13,7 @@ import com.example.data.backup.BackupAppSettings
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "sahambot_prefs")
@@ -131,6 +132,7 @@ class SettingsDataStore(private val context: Context) {
         val WIDGET_DISPLAY_MODE = stringPreferencesKey("widget_display_mode")
         val WIDGET_PINNED_TICKERS = stringPreferencesKey("widget_pinned_tickers")
         val WIDGET_HIDE_AMOUNTS = booleanPreferencesKey("widget_hide_amounts")
+        val MUSE_SENT_LEDGER_JSON = stringPreferencesKey("muse_sent_ledger_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data
@@ -424,6 +426,21 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.WIDGET_HIDE_AMOUNTS] = backup.widgetHideAmounts
             // Intentionally preserve existing Keys.STOCKBIT_ACCESS_TOKEN_ENC, Keys.STOCKBIT_REFRESH_TOKEN_ENC,
             // and Keys.BACKUP_API_KEY_ENC on device during restore.
+        }
+    }
+
+    suspend fun getMuseSentLedgerJson(): String {
+        val prefs = context.dataStore.data
+            .catch { exception ->
+                if (exception is IOException) emit(emptyPreferences()) else throw exception
+            }
+            .first()
+        return prefs[Keys.MUSE_SENT_LEDGER_JSON] ?: ""
+    }
+
+    suspend fun saveMuseSentLedgerJson(json: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.MUSE_SENT_LEDGER_JSON] = json
         }
     }
 }
