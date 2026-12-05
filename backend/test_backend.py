@@ -528,13 +528,9 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
                 "slRatePct",
                 "avgClosedReturnPct",
                 "byRegime",
-                "records",
             },
         )
         self.assertEqual(rep_data["totalRecords"], 1)
-        self.assertEqual(len(rep_data["records"]), 1)
-        self.assertEqual(rep_data["records"][0]["ticker"], "TLKM")
-        self.assertTrue(rep_data["records"][0]["signalTime"])
         self.assertIn("BULLISH", rep_data["byRegime"])
         self.assertEqual(set(rep_data["byRegime"]["BULLISH"].keys()), {"total", "filled", "tp1", "sl"})
 
@@ -585,23 +581,47 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
         self.assertEqual(r_next.status_code, 200)
         self.assertEqual(r_next.json()["updatedCount"], 1)
 
-        # Report returns newest-first records with signalTime, priceTime, currentPrice
-        rep = self.client.get("/api/tracker/report?limit=10")
+        # Summary /api/tracker/report remains pure summary without records array
+        rep = self.client.get("/api/tracker/report")
         self.assertEqual(rep.status_code, 200)
-        data = rep.json()
-        self.assertEqual(data["totalRecords"], 3)
-        self.assertEqual(len(data["records"]), 3)
-        newest = data["records"][0]
+        rep_data = rep.json()
+        self.assertEqual(rep_data["totalRecords"], 3)
+        self.assertNotIn("records", rep_data)
+
+        # Dedicated /api/tracker/records returns newest-first records with exact 12 fields
+        recs_resp = self.client.get("/api/tracker/records", params={"limit": 10})
+        self.assertEqual(recs_resp.status_code, 200)
+        recs_data = recs_resp.json()
+        self.assertEqual(set(recs_data.keys()), {"records"})
+        self.assertEqual(len(recs_data["records"]), 3)
+        newest = recs_data["records"][0]
+        self.assertEqual(
+            set(newest.keys()),
+            {
+                "id",
+                "ticker",
+                "verdict",
+                "powerScore",
+                "currentPrice",
+                "entryPrice",
+                "stopLoss",
+                "takeProfit1",
+                "regime",
+                "status",
+                "signalTime",
+                "priceTime",
+            },
+        )
         self.assertEqual(newest["ticker"], "BBCA")
         self.assertEqual(newest["verdict"], "BUY")
         self.assertEqual(newest["currentPrice"], 9450.0)
         self.assertEqual(newest["signalTime"], "2026-12-08T09:30:00+07:00")
         self.assertEqual(newest["priceTime"], "2026-12-08")
 
-        # Polling with ?since= filters strictly to signals at or after timestamp
+        # Polling with ?since=&status=&limit= filters cleanly
         rep_since = self.client.get(
-            "/api/tracker/report",
-            params={"since": "2026-12-05T13:00:00+07:00", "status": "PENDING"},
+            "/api/tracker/records",
+            params={"since": "2026-12-05T13:00:00+07:00", "status": "PENDING", "limit": 50},
         )
         self.assertEqual(rep_since.status_code, 200)
         since_records = rep_since.json()["records"]
@@ -610,6 +630,9 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
             "2026-12-08T09:30:00+07:00",
             "2026-12-05T14:00:00+07:00",
         ])
+
+        # Limit > 500 rejected cleanly with 422
+        self.assertEqual(self.client.get("/api/tracker/records", params={"limit": 501}).status_code, 422)
 
     def test_v1_corporate_actions_and_multi_year_fundamentals(self) -> None:
         ca = self.client.get("/api/v1/corporate-actions/BBCA")

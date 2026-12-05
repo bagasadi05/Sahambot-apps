@@ -323,11 +323,12 @@ class TrackerSignalRecordDto(BaseModel):
     takeProfit1: Optional[float] = None
     regime: Optional[str] = None
     status: str = "PENDING"
-    closedReturnPct: Optional[float] = None
     signalTime: Optional[str] = None
     priceTime: Optional[str] = None
-    createdAt: str
-    updatedAt: str
+
+
+class TrackerRecordsResponse(BaseModel):
+    records: List[TrackerSignalRecordDto] = Field(default_factory=list)
 
 
 class TrackerReportResponse(BaseModel):
@@ -344,7 +345,6 @@ class TrackerReportResponse(BaseModel):
     slRatePct: Optional[float] = None
     avgClosedReturnPct: Optional[float] = None
     byRegime: Dict[str, RegimeBreakdownDto] = Field(default_factory=dict)
-    records: List[TrackerSignalRecordDto] = Field(default_factory=list)
 
 
 class TrackerRecordRequest(BaseModel):
@@ -1445,11 +1445,8 @@ def create_app(
                 take_profit1,
                 regime,
                 status,
-                closed_return_pct,
                 COALESCE(signal_time, created_at) AS signal_time,
-                price_time,
-                created_at,
-                updated_at
+                price_time
             FROM signal_records
             {where_sql}
             ORDER BY id DESC
@@ -1471,11 +1468,8 @@ def create_app(
                 takeProfit1=safe_float(r[7]),
                 regime=r[8],
                 status=str(r[9] or "PENDING"),
-                closedReturnPct=safe_float(r[10]),
-                signalTime=r[11],
-                priceTime=r[12],
-                createdAt=str(r[13]),
-                updatedAt=str(r[14]),
+                signalTime=r[10],
+                priceTime=r[11],
             )
             for r in rows
         ]
@@ -1486,20 +1480,28 @@ def create_app(
         dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
         tags=["Tracker"],
     )
-    def get_tracker_report(
+    def get_tracker_report(svc: IDXMarketDataService = Depends(get_service)) -> TrackerReportResponse:
+        return TrackerReportResponse(**svc.tracker.report())
+
+    @app.get(
+        "/api/tracker/records",
+        response_model=TrackerRecordsResponse,
+        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
+        tags=["Tracker"],
+    )
+    def get_tracker_records(
         limit: int = Query(default=50, ge=1, le=500),
         since: Optional[str] = Query(default=None, max_length=64),
         status_filter: Optional[str] = Query(default=None, alias="status", max_length=32),
         svc: IDXMarketDataService = Depends(get_service),
-    ) -> TrackerReportResponse:
-        base_report = svc.tracker.report()
+    ) -> TrackerRecordsResponse:
         records = _list_tracker_signal_records(
             svc.tracker,
             limit=limit,
             since=since,
             status_filter=status_filter,
         )
-        return TrackerReportResponse(**base_report, records=records)
+        return TrackerRecordsResponse(records=records)
 
     @app.post(
         "/api/tracker/record",
