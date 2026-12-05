@@ -487,6 +487,7 @@ class StockbitStatusResponse(BaseModel):
     retryAfterSeconds: Optional[int] = 0
     ephemeral: bool = True
     source: Optional[str] = "none"
+    message: Optional[str] = None
     refreshedTokens: Optional[StockbitRefreshedTokensDto] = None
 
 

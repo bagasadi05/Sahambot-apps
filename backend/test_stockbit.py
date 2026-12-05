@@ -16,9 +16,11 @@ from main import SERVICE_VERSION, create_app
 from stockbit_provider import (
     CIRCUIT_CLOSED,
     CIRCUIT_CLOUDFLARE_CHALLENGE,
+    CIRCUIT_PAYMENT_REQUIRED,
     CIRCUIT_RATE_LIMITED,
     CIRCUIT_TOKEN_EXPIRED,
     COOLDOWN_CLOUDFLARE_SEC,
+    COOLDOWN_PAYMENT_REQUIRED_SEC,
     COOLDOWN_RATE_LIMIT_SEC,
     TTL_BANDAR,
     TTL_KEYSTATS,
@@ -458,6 +460,72 @@ class TestProviderHardening(unittest.TestCase):
         self.mono += COOLDOWN_RATE_LIMIT_SEC + 1.0
         st = provider.get_status(header_token=self.valid_token)
         self.assertEqual(st["circuitState"], CIRCUIT_CLOSED)
+
+    def test_circuit_breaker_402_payment_required_per_token_no_refresh(self) -> None:
+        calls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(f"{request.method} {request.url.path}")
+            if request.url.path == "/login/refresh":
+                raise AssertionError("HTTP 402 must not trigger /login/refresh")
+            auth = request.headers.get("Authorization", "")
+            if self.valid_token in auth:
+                return httpx.Response(
+                    402,
+                    json={
+                        "error_type": "PAYMENT_REQUIRED",
+                        "message": f"Subscription required for token {self.valid_token}",
+                    },
+                )
+            return httpx.Response(200, json=_sample_market_detectors_payload("Acc"))
+
+        provider = self._make_provider(handler)
+        refresh_tok = _make_jwt({"exp": int(self.now) + 86400 * 7, "sub": "ref"})
+        res = provider.get_enrichment(
+            "BBTN",
+            header_token=self.valid_token,
+            refresh_token=refresh_tok,
+        )
+        self.assertFalse(res["available"])
+        self.assertEqual(res["status"]["circuitState"], CIRCUIT_PAYMENT_REQUIRED)
+        self.assertGreaterEqual(
+            res["status"]["retryAfterSeconds"],
+            int(COOLDOWN_PAYMENT_REQUIRED_SEC) - 2,
+        )
+        # Upstream message surfaced and raw token strictly redacted
+        self.assertIn("Subscription required", res["status"]["message"])
+        self.assertNotIn(self.valid_token, res["status"]["message"])
+        self.assertIn("Subscription required", res["reason"])
+        self.assertNotIn(self.valid_token, res["reason"])
+        # Only 1 live HTTP call made (orderbook & keystats short-circuited, no refresh)
+        self.assertEqual(len(calls), 1)
+
+        # Subsequent call with same token is short-circuited and does NOT refresh
+        res2 = provider.get_enrichment(
+            "BBCA",
+            header_token=self.valid_token,
+            refresh_token=refresh_tok,
+        )
+        self.assertFalse(res2["available"])
+        self.assertEqual(res2["status"]["circuitState"], CIRCUIT_PAYMENT_REQUIRED)
+        self.assertEqual(len(calls), 1)
+
+        # Status check reports PAYMENT_REQUIRED + message (does NOT falsely report healthy)
+        st_402 = provider.get_status(header_token=self.valid_token, refresh_token=refresh_tok)
+        self.assertEqual(st_402["circuitState"], CIRCUIT_PAYMENT_REQUIRED)
+        self.assertIn("Subscription required", st_402["message"])
+        self.assertEqual(len(calls), 1)
+
+        # Per-token isolation: a different user's token stays CLOSED
+        st_other = provider.get_status(header_token=self.other_valid_token)
+        self.assertEqual(st_other["circuitState"], CIRCUIT_CLOSED)
+        self.assertIsNone(st_other["message"])
+
+        # Recovers after 15m cooldown
+        self.mono += COOLDOWN_PAYMENT_REQUIRED_SEC + 1.0
+        st_recovered = provider.get_status(header_token=self.valid_token)
+        self.assertEqual(st_recovered["circuitState"], CIRCUIT_CLOSED)
+        self.assertIsNone(st_recovered["message"])
 
 
 class TestStockbitFastApiEndpoints(unittest.TestCase):

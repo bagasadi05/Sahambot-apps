@@ -2247,6 +2247,7 @@ private fun formatStockbitCircuitLabel(status: StockbitStatusDto): String {
     }
     return when {
         circuit == "TOKEN_EXPIRED" -> "Token Kadaluwarsa"
+        circuit == "PAYMENT_REQUIRED" -> "Butuh Akun Pro / RDN (402)"
         circuit == "CLOUDFLARE_CHALLENGE" || circuit.contains("CLOUDFLARE") -> "Terbatas Cloudflare"
         circuit == "SERVER_REQUIRED" -> "Butuh Server Pribadi"
         circuit == "RATE_LIMITED" -> "Batas Permintaan Tercapai"

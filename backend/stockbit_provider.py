@@ -58,11 +58,13 @@ TTL_KEYSTATS = 21600.0
 # Circuit breaker states & cooldowns (seconds)
 CIRCUIT_CLOSED = "CLOSED"
 CIRCUIT_TOKEN_EXPIRED = "TOKEN_EXPIRED"
+CIRCUIT_PAYMENT_REQUIRED = "PAYMENT_REQUIRED"
 CIRCUIT_CLOUDFLARE_CHALLENGE = "CLOUDFLARE_CHALLENGE"
 CIRCUIT_RATE_LIMITED = "RATE_LIMITED"
 
-COOLDOWN_CLOUDFLARE_SEC = 1800.0  # 30 minutes
-COOLDOWN_RATE_LIMIT_SEC = 600.0   # 10 minutes
+COOLDOWN_CLOUDFLARE_SEC = 1800.0      # 30 minutes
+COOLDOWN_PAYMENT_REQUIRED_SEC = 900.0 # 15 minutes
+COOLDOWN_RATE_LIMIT_SEC = 600.0       # 10 minutes
 
 DEFAULT_MIN_INTERVAL_SEC = 1.0
 DEFAULT_TIMEOUT_SEC = 12.0
@@ -114,6 +116,52 @@ def redact_token(text: str, token: Optional[str] = None, *extra_tokens: Optional
     out = _BEARER_RE.sub(r"\1[REDACTED]", out)
     out = _HEADER_TOKEN_RE.sub(r"\1[REDACTED]", out)
     return out
+
+
+def _extract_upstream_error_message(resp: Any, token: Optional[str] = None) -> str:
+    """Safely extract a short, token-redacted diagnostic message from a non-200 HTTP response."""
+    raw_msg = ""
+    try:
+        body = resp.json()
+        if isinstance(body, dict):
+            candidates: list[str] = []
+            err_type = body.get("error_type") or body.get("code")
+            if isinstance(err_type, str) and err_type.strip():
+                candidates.append(err_type.strip())
+            for key in ("message", "error_message", "detail", "error"):
+                val = body.get(key)
+                if isinstance(val, str) and val.strip():
+                    if val.strip() not in candidates:
+                        candidates.append(val.strip())
+                    break
+            data_node = body.get("data")
+            if not candidates and isinstance(data_node, dict):
+                for key in ("message", "error", "detail"):
+                    val = data_node.get(key)
+                    if isinstance(val, str) and val.strip():
+                        candidates.append(val.strip())
+                        break
+            raw_msg = " — ".join(candidates)
+    except Exception:
+        raw_msg = ""
+
+    if not raw_msg:
+        try:
+            text = str(getattr(resp, "text", "") or "").strip()
+        except Exception:
+            text = ""
+        if text:
+            lower = text.lower()
+            if not (lower.startswith("<!doctype") or lower.startswith("<html")):
+                raw_msg = text
+
+    if not raw_msg:
+        return ""
+    compact = " ".join(raw_msg.split())
+    safe = redact_token(compact, token)
+    if len(safe) > 220:
+        safe = safe[:217] + "..."
+    return safe
 
 
 def decode_jwt_exp(token: Optional[str], now: Optional[float] = None) -> dict[str, Any]:
@@ -1048,10 +1096,11 @@ class StockbitProvider:
         )
         self._device_sessions = _DeviceSessionStore(sqlite_path=resolved_session_db)
 
-        # 3-state circuit breaker & bounded per-token metadata
+        # Circuit breaker & bounded per-token metadata
         self._circuit_state: str = CIRCUIT_CLOSED
         self._circuit_until_mono: float = 0.0
         self._expired_token_fps: OrderedDict[str, float] = OrderedDict()
+        self._payment_required_fps: OrderedDict[str, tuple[float, str]] = OrderedDict()
         self._opaque_token_exp: OrderedDict[str, int] = OrderedDict()
 
     def close(self) -> None:
@@ -1068,11 +1117,27 @@ class StockbitProvider:
         while len(self._expired_token_fps) > 1024:
             self._expired_token_fps.popitem(last=False)
 
+    def _record_payment_required_locked(
+        self,
+        token: str,
+        cooldown_sec: float = COOLDOWN_PAYMENT_REQUIRED_SEC,
+        message: str = "",
+    ) -> None:
+        fp = _token_fingerprint(normalize_stockbit_token(token))
+        if not fp:
+            return
+        until_mono = self._mono_clock() + max(1.0, float(cooldown_sec))
+        self._payment_required_fps[fp] = (until_mono, message)
+        self._payment_required_fps.move_to_end(fp)
+        while len(self._payment_required_fps) > 1024:
+            self._payment_required_fps.popitem(last=False)
+
     def _clear_expired_token_locked(self, *tokens: Optional[str]) -> None:
         for tok in tokens:
             fp = _token_fingerprint(normalize_stockbit_token(tok))
             if fp:
                 self._expired_token_fps.pop(fp, None)
+                self._payment_required_fps.pop(fp, None)
 
     def _record_opaque_expiry_locked(self, token: Optional[str], expires_at: Optional[str]) -> None:
         norm = normalize_stockbit_token(token)
@@ -1265,12 +1330,45 @@ class StockbitProvider:
         fp = _token_fingerprint(normalize_stockbit_token(token))
         if fp and fp in self._expired_token_fps:
             return CIRCUIT_TOKEN_EXPIRED, 0
+        if fp and fp in self._payment_required_fps:
+            until_mono, _ = self._payment_required_fps[fp]
+            remaining = until_mono - now_mono
+            if remaining <= 0:
+                self._payment_required_fps.pop(fp, None)
+            else:
+                return CIRCUIT_PAYMENT_REQUIRED, max(1, int(math.ceil(remaining)))
         return CIRCUIT_CLOSED, 0
 
-    def _trip_circuit(self, state: str, cooldown_sec: float = 0.0, token: str = "") -> None:
+    def _circuit_message_locked(self, token: str) -> Optional[str]:
+        fp = _token_fingerprint(normalize_stockbit_token(token))
+        if not fp:
+            return None
+        entry = self._payment_required_fps.get(fp)
+        if entry is None:
+            return None
+        until_mono, message = entry
+        if (until_mono - self._mono_clock()) <= 0:
+            self._payment_required_fps.pop(fp, None)
+            return None
+        return message or None
+
+    def _trip_circuit(
+        self,
+        state: str,
+        cooldown_sec: float = 0.0,
+        token: str = "",
+        message: str = "",
+    ) -> None:
         with self._state_lock:
             if state == CIRCUIT_TOKEN_EXPIRED:
                 self._record_expired_token_locked(token)
+                return
+            if state == CIRCUIT_PAYMENT_REQUIRED:
+                self._record_payment_required_locked(
+                    token,
+                    cooldown_sec=cooldown_sec or COOLDOWN_PAYMENT_REQUIRED_SEC,
+                    message=message,
+                )
                 return
             self._circuit_state = state
             if cooldown_sec > 0:
@@ -1375,7 +1473,12 @@ class StockbitProvider:
                 return None, CIRCUIT_RATE_LIMITED
 
             if status_code != 200:
-                logger.warning("Stockbit unexpected HTTP %s on /login/refresh", status_code)
+                upstream_msg = _extract_upstream_error_message(resp, norm_refresh)
+                logger.warning(
+                    "Stockbit unexpected HTTP %s on /login/refresh (%s)",
+                    status_code,
+                    upstream_msg or "no body",
+                )
                 return None, f"HTTP_{status_code}"
 
             try:
@@ -1409,7 +1512,11 @@ class StockbitProvider:
         jwt_info: dict[str, Any],
         circuit_state: str,
     ) -> bool:
-        if circuit_state in {CIRCUIT_CLOUDFLARE_CHALLENGE, CIRCUIT_RATE_LIMITED}:
+        if circuit_state in {
+            CIRCUIT_CLOUDFLARE_CHALLENGE,
+            CIRCUIT_RATE_LIMITED,
+            CIRCUIT_PAYMENT_REQUIRED,
+        }:
             return False
         if not token:
             return True
@@ -1447,6 +1554,7 @@ class StockbitProvider:
         jwt_info = self._resolve_token_expiry(token, device_id=dev_id)
         with self._state_lock:
             circuit_state, retry_after = self._circuit_snapshot_locked(token)
+            circuit_message = self._circuit_message_locked(token) if circuit_state == CIRCUIT_PAYMENT_REQUIRED else None
 
         refreshed_tokens: Optional[dict[str, Any]] = None
         did_refresh = False
@@ -1484,9 +1592,19 @@ class StockbitProvider:
                 )
                 with self._state_lock:
                     circuit_state, retry_after = self._circuit_snapshot_locked(token)
+                    circuit_message = (
+                        self._circuit_message_locked(token)
+                        if circuit_state == CIRCUIT_PAYMENT_REQUIRED
+                        else None
+                    )
             else:
                 with self._state_lock:
                     circuit_state, retry_after = self._circuit_snapshot_locked(effective_refresh)
+                    circuit_message = (
+                        self._circuit_message_locked(effective_refresh)
+                        if circuit_state == CIRCUIT_PAYMENT_REQUIRED
+                        else None
+                    )
 
         configured = bool(token)
         expires_at = jwt_info["expiresAt"]
@@ -1516,6 +1634,7 @@ class StockbitProvider:
             "retryAfterSeconds": retry_after,
             "ephemeral": ephemeral,
             "source": source,
+            "message": circuit_message,
         }
         if refreshed_tokens is not None and not server_mode and caller_explicit_refresh:
             result["refreshedTokens"] = refreshed_tokens
@@ -1557,15 +1676,17 @@ class StockbitProvider:
         """
         with self._state_lock:
             c_state, _ = self._circuit_snapshot_locked(token)
+            c_msg = self._circuit_message_locked(token) if c_state == CIRCUIT_PAYMENT_REQUIRED else None
         if c_state != CIRCUIT_CLOSED:
-            return None, c_state
+            return None, (f"{c_state}: {c_msg}" if c_msg else c_state)
 
         with self._http_lock:
             # Re-check circuit after acquiring lock
             with self._state_lock:
                 c_state, _ = self._circuit_snapshot_locked(token)
+                c_msg = self._circuit_message_locked(token) if c_state == CIRCUIT_PAYMENT_REQUIRED else None
             if c_state != CIRCUIT_CLOSED:
-                return None, c_state
+                return None, (f"{c_state}: {c_msg}" if c_msg else c_state)
 
             # Enforce >= min_interval_sec between live HTTP calls
             now_mono = self._mono_clock()
@@ -1597,6 +1718,26 @@ class StockbitProvider:
             logger.warning("Stockbit 401 Unauthorized on %s -> circuit TOKEN_EXPIRED", path)
             return None, CIRCUIT_TOKEN_EXPIRED
 
+        if status_code == 402:
+            upstream_msg = _extract_upstream_error_message(resp, token)
+            display_msg = (
+                f"Stockbit 402 Payment Required: {upstream_msg}"
+                if upstream_msg
+                else "Stockbit 402 Payment Required: Akun Stockbit butuh akses Pro / RDN aktif untuk data ini."
+            )
+            self._trip_circuit(
+                CIRCUIT_PAYMENT_REQUIRED,
+                cooldown_sec=COOLDOWN_PAYMENT_REQUIRED_SEC,
+                token=token,
+                message=display_msg,
+            )
+            logger.warning(
+                "Stockbit 402 Payment Required on %s -> circuit PAYMENT_REQUIRED 15m (%s)",
+                path,
+                upstream_msg or "no body",
+            )
+            return None, f"{CIRCUIT_PAYMENT_REQUIRED}: {upstream_msg}" if upstream_msg else CIRCUIT_PAYMENT_REQUIRED
+
         if status_code == 403:
             cf_mitigated = resp.headers.get("cf-mitigated")
             if cf_mitigated:
@@ -1625,7 +1766,13 @@ class StockbitProvider:
             return None, CIRCUIT_RATE_LIMITED
 
         if status_code != 200:
-            logger.warning("Stockbit unexpected HTTP %s on %s", status_code, path)
+            upstream_msg = _extract_upstream_error_message(resp, token)
+            logger.warning(
+                "Stockbit unexpected HTTP %s on %s (%s)",
+                status_code,
+                path,
+                upstream_msg or "no body",
+            )
             return None, f"HTTP_{status_code}"
 
         try:
@@ -1657,8 +1804,11 @@ class StockbitProvider:
             return None, CIRCUIT_TOKEN_EXPIRED
         with self._state_lock:
             c_state, _ = self._circuit_snapshot_locked(token)
+            c_msg = self._circuit_message_locked(token) if c_state == CIRCUIT_PAYMENT_REQUIRED else None
         if c_state == CIRCUIT_TOKEN_EXPIRED:
             return None, CIRCUIT_TOKEN_EXPIRED
+        if c_state == CIRCUIT_PAYMENT_REQUIRED:
+            return None, (c_msg or CIRCUIT_PAYMENT_REQUIRED)
         return token, None
 
     def fetch_bandar(
@@ -1836,7 +1986,11 @@ class StockbitProvider:
         if not status_info["configured"]:
             return _early_return("TOKEN_MISSING")
         if status_info["circuitState"] != CIRCUIT_CLOSED:
-            return _early_return(status_info["circuitState"])
+            return _early_return(
+                status_info.get("message") or status_info["circuitState"]
+                if status_info["circuitState"] == CIRCUIT_PAYMENT_REQUIRED
+                else status_info["circuitState"]
+            )
         if not status_info["valid"]:
             return _early_return(CIRCUIT_TOKEN_EXPIRED)
 
@@ -1856,10 +2010,16 @@ class StockbitProvider:
                 bandar, err = self.fetch_bandar(symbol, header_token=active_token, device_id=dev_id)
 
         final_status = self.get_status(header_token=active_token, device_id=dev_id, allow_refresh=False)
+        bandar_reason: Optional[str] = None
+        if bandar is None:
+            if final_status.get("circuitState") == CIRCUIT_PAYMENT_REQUIRED:
+                bandar_reason = final_status.get("message") or CIRCUIT_PAYMENT_REQUIRED
+            else:
+                bandar_reason = err or final_status.get("circuitState") or "UNAVAILABLE"
         result: dict[str, Any] = {
             "ticker": symbol,
             "available": bandar is not None,
-            "reason": None if bandar is not None else (err or final_status.get("circuitState") or "UNAVAILABLE"),
+            "reason": bandar_reason,
             "status": final_status,
             "bandar": bandar,
             "overlayWarning": compute_overlay_warning(bandar),
@@ -1909,7 +2069,11 @@ class StockbitProvider:
         if not status_info["configured"]:
             return _early_return("TOKEN_MISSING")
         if status_info["circuitState"] != CIRCUIT_CLOSED:
-            return _early_return(status_info["circuitState"])
+            return _early_return(
+                status_info.get("message") or status_info["circuitState"]
+                if status_info["circuitState"] == CIRCUIT_PAYMENT_REQUIRED
+                else status_info["circuitState"]
+            )
         if not status_info["valid"]:
             return _early_return(CIRCUIT_TOKEN_EXPIRED)
 
@@ -1929,10 +2093,16 @@ class StockbitProvider:
                 ob, err = self.fetch_orderbook(symbol, header_token=active_token, device_id=dev_id)
 
         final_status = self.get_status(header_token=active_token, device_id=dev_id, allow_refresh=False)
+        ob_reason: Optional[str] = None
+        if ob is None:
+            if final_status.get("circuitState") == CIRCUIT_PAYMENT_REQUIRED:
+                ob_reason = final_status.get("message") or CIRCUIT_PAYMENT_REQUIRED
+            else:
+                ob_reason = err or final_status.get("circuitState") or "UNAVAILABLE"
         result: dict[str, Any] = {
             "ticker": symbol,
             "available": ob is not None,
-            "reason": None if ob is not None else (err or final_status.get("circuitState") or "UNAVAILABLE"),
+            "reason": ob_reason,
             "status": final_status,
             "orderbook": ob,
         }
@@ -1985,7 +2155,11 @@ class StockbitProvider:
             return _early_return("TOKEN_MISSING")
 
         if status_info["circuitState"] != CIRCUIT_CLOSED:
-            return _early_return(status_info["circuitState"])
+            return _early_return(
+                status_info.get("message") or status_info["circuitState"]
+                if status_info["circuitState"] == CIRCUIT_PAYMENT_REQUIRED
+                else status_info["circuitState"]
+            )
 
         if not status_info["valid"]:
             return _early_return(CIRCUIT_TOKEN_EXPIRED)
@@ -2051,7 +2225,9 @@ class StockbitProvider:
 
         reason: Optional[str] = None
         if not available:
-            if final_status["circuitState"] != CIRCUIT_CLOSED:
+            if final_status["circuitState"] == CIRCUIT_PAYMENT_REQUIRED:
+                reason = final_status.get("message") or CIRCUIT_PAYMENT_REQUIRED
+            elif final_status["circuitState"] != CIRCUIT_CLOSED:
                 reason = final_status["circuitState"]
             else:
                 reason = err_bandar or err_ob or err_ks or "UNAVAILABLE"

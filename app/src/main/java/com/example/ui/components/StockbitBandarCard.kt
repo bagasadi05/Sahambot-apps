@@ -269,6 +269,7 @@ fun StockbitBandarCard(
 
 private fun stockbitStatusLabelId(circuit: String): String = when (circuit.uppercase(Locale.US)) {
     "TOKEN_EXPIRED" -> "Token Kadaluwarsa"
+    "PAYMENT_REQUIRED" -> "Butuh Akun Pro / RDN (402)"
     "CLOUDFLARE_CHALLENGE" -> "Terbatas Cloudflare"
     "RATE_LIMITED" -> "Batas Permintaan"
     "SERVER_REQUIRED" -> "Butuh Server Pribadi"
@@ -278,36 +279,84 @@ private fun stockbitStatusLabelId(circuit: String): String = when (circuit.upper
     else -> "Tidak Tersedia"
 }
 
+private fun formatStockbitReasonText(
+    circuit: String,
+    rawReason: String?,
+    statusMessage: String?
+): String {
+    val reason = rawReason?.trim().orEmpty()
+    val msg = statusMessage?.trim().orEmpty()
+    val isPaymentRequired = circuit == "PAYMENT_REQUIRED" ||
+        reason.equals("HTTP_402", ignoreCase = true) ||
+        reason.startsWith("PAYMENT_REQUIRED", ignoreCase = true)
+    if (isPaymentRequired) {
+        val detail = msg.ifBlank {
+            reason
+                .removePrefix("PAYMENT_REQUIRED:")
+                .removePrefix("PAYMENT_REQUIRED")
+                .removePrefix("HTTP_402")
+                .trim()
+        }
+        return if (detail.isNotBlank() && !detail.equals("HTTP_402", ignoreCase = true)) {
+            if (detail.contains("402", ignoreCase = true)) {
+                "Token Stockbit valid, namun akses ditolak — $detail"
+            } else {
+                "Token Stockbit valid, namun Stockbit menolak permintaan (HTTP 402 Payment Required): $detail"
+            }
+        } else {
+            "Token Stockbit valid, namun Stockbit mengembalikan HTTP 402 Payment Required. Pastikan akun Stockbit memiliki akses Pro / RDN aktif atau paket datafeed terkait."
+        }
+    }
+    return reason.ifBlank { msg }.ifBlank {
+        "Aktifkan Mode Server Pribadi & isi token Stockbit di Pengaturan untuk melihat Broker Summary, Orderbook, dan Keystats."
+    }
+}
+
 @Composable
 private fun StockbitUnavailableBanner(
     enrichment: StockbitEnrichmentDto?,
     onOpenSettings: () -> Unit = {}
 ) {
-    val circuit = enrichment?.status?.circuitState?.uppercase(Locale.US).orEmpty()
+    val rawReason = enrichment?.reason?.trim().orEmpty()
+    val rawCircuit = enrichment?.status?.circuitState?.uppercase(Locale.US).orEmpty()
+    val circuit = if (rawCircuit.isBlank() || rawCircuit == "CLOSED") {
+        if (rawReason.equals("HTTP_402", ignoreCase = true) ||
+            rawReason.startsWith("PAYMENT_REQUIRED", ignoreCase = true)
+        ) {
+            "PAYMENT_REQUIRED"
+        } else {
+            rawCircuit
+        }
+    } else {
+        rawCircuit
+    }
     val statusLabel = stockbitStatusLabelId(circuit)
     val isAlert = circuit == "TOKEN_EXPIRED" ||
+        circuit == "PAYMENT_REQUIRED" ||
         circuit == "CLOUDFLARE_CHALLENGE" ||
         circuit == "RATE_LIMITED" ||
         circuit == "SERVER_REQUIRED"
     val bgColor = when (circuit) {
         "TOKEN_EXPIRED" -> CoralSurface.copy(alpha = 0.65f)
-        "CLOUDFLARE_CHALLENGE", "RATE_LIMITED", "SERVER_REQUIRED" -> AmberSurface.copy(alpha = 0.7f)
+        "PAYMENT_REQUIRED", "CLOUDFLARE_CHALLENGE", "RATE_LIMITED", "SERVER_REQUIRED" -> AmberSurface.copy(alpha = 0.7f)
         else -> SubtleSurface
     }
     val borderColor = when (circuit) {
         "TOKEN_EXPIRED" -> CoralBearish.copy(alpha = 0.5f)
-        "CLOUDFLARE_CHALLENGE", "RATE_LIMITED", "SERVER_REQUIRED" -> WarmAmber.copy(alpha = 0.5f)
+        "PAYMENT_REQUIRED", "CLOUDFLARE_CHALLENGE", "RATE_LIMITED", "SERVER_REQUIRED" -> WarmAmber.copy(alpha = 0.5f)
         else -> HairlineBorder.copy(alpha = 0.65f)
     }
     val accentColor = when (circuit) {
         "TOKEN_EXPIRED" -> CoralBearish
-        "CLOUDFLARE_CHALLENGE", "RATE_LIMITED", "SERVER_REQUIRED" -> WarmAmber
+        "PAYMENT_REQUIRED", "CLOUDFLARE_CHALLENGE", "RATE_LIMITED", "SERVER_REQUIRED" -> WarmAmber
         else -> TextSecondary
     }
 
-    val reasonText = enrichment?.reason?.takeIf { it.isNotBlank() }
-        ?: enrichment?.status?.message?.takeIf { it.isNotBlank() }
-        ?: "Aktifkan Mode Server Pribadi & isi token Stockbit di Pengaturan untuk melihat Broker Summary, Orderbook, dan Keystats."
+    val reasonText = formatStockbitReasonText(
+        circuit = circuit,
+        rawReason = enrichment?.reason,
+        statusMessage = enrichment?.status?.message
+    )
 
     Surface(
         color = bgColor,
