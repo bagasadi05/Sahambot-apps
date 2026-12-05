@@ -14,6 +14,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -195,9 +196,10 @@ fun PortfolioTrackerScreen(
     onAveragePosition: (PortfolioPositionEntity, Int, Double, String) -> Unit = { _, _, _, _ -> },
     onClosePosition: (PortfolioPositionEntity, Int, Double, String) -> Unit = { _, _, _, _ -> },
     onDeleteRealizedTrade: (Long) -> Unit = {},
-    onNavigateToScreener: () -> Unit = {}
+    onNavigateToScreener: () -> Unit = {},
+    riskAndJournalContent: (@Composable () -> Unit)? = null
 ) {
-    var selectedSubTab by rememberSaveable { mutableIntStateOf(1) }
+    var selectedSubTab by rememberSaveable { mutableStateOf(PortfolioSubTab.POSITIONS) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showCreateAlertDialog by remember { mutableStateOf(false) }
     var editingPosition by remember { mutableStateOf<PortfolioPositionEntity?>(null) }
@@ -205,7 +207,7 @@ fun PortfolioTrackerScreen(
     var pendingDeletePosition by remember { mutableStateOf<PortfolioPositionEntity?>(null) }
 
     LaunchedEffect(selectedSubTab) {
-        if (selectedSubTab == 3 && trackerState.reportState is UiLoadState.Idle) {
+        if (selectedSubTab == PortfolioSubTab.TRACKER && trackerState.reportState is UiLoadState.Idle) {
             onRefreshTracker()
         }
     }
@@ -320,10 +322,11 @@ fun PortfolioTrackerScreen(
 
     Column(modifier = modifier.fillMaxSize()) {
         PortfolioSegmentedBar(
-            selectedIndex = selectedSubTab,
+            selectedTab = selectedSubTab,
             watchlistCount = watchlist.size,
             portfolioCount = activePositionsCount,
             alertCount = activeAlertsCount,
+            showRiskJournalTab = riskAndJournalContent != null,
             onSelect = { selectedSubTab = it }
         )
 
@@ -331,18 +334,18 @@ fun PortfolioTrackerScreen(
             AnimatedContent(
                 targetState = selectedSubTab,
                 transitionSpec = {
-                    materialSharedAxisXTransition(forward = targetState >= initialState)
+                    materialSharedAxisXTransition(forward = targetState.ordinal >= initialState.ordinal)
                 },
                 label = "portfolio_subtab_transition"
             ) { tab ->
                 when (tab) {
-                    0 -> WatchlistTabContent(
+                    PortfolioSubTab.WATCHLIST -> WatchlistTabContent(
                         watchlist = watchlist,
                         onOpenTicker = onOpenTicker,
                         onRemove = onRemoveWatchlist,
                         onNavigateToScreener = onNavigateToScreener
                     )
-                    1 -> PortfolioTabContent(
+                    PortfolioSubTab.POSITIONS -> PortfolioTabContent(
                         summary = portfolioSummary,
                         hideBalance = hideBalance,
                         onToggleHideBalance = onToggleHideBalance,
@@ -358,7 +361,10 @@ fun PortfolioTrackerScreen(
                         onDeleteRealized = onDeleteRealizedTrade,
                         onAddPosition = { showAddDialog = true }
                     )
-                    2 -> PriceAlertsTabContent(
+                    PortfolioSubTab.RISK_JOURNAL -> {
+                        riskAndJournalContent?.invoke()
+                    }
+                    PortfolioSubTab.ALERTS -> PriceAlertsTabContent(
                         alerts = priceAlerts,
                         alertUiState = priceAlertUiState,
                         onCheckNow = onCheckAlertsNow,
@@ -367,7 +373,7 @@ fun PortfolioTrackerScreen(
                         onDeleteAlert = onDeletePriceAlert,
                         onOpenTicker = onOpenTicker
                     )
-                    3 -> AccuracyTrackerTabContent(
+                    PortfolioSubTab.TRACKER -> AccuracyTrackerTabContent(
                         trackerState = trackerState,
                         onRefresh = onRefreshTracker,
                         onEvaluate = onEvaluateTracker,
@@ -377,7 +383,7 @@ fun PortfolioTrackerScreen(
             }
 
             androidx.compose.animation.AnimatedVisibility(
-                visible = selectedSubTab == 1,
+                visible = selectedSubTab == PortfolioSubTab.POSITIONS,
                 enter = fadeIn() + scaleIn(initialScale = 0.9f),
                 exit = fadeOut() + scaleOut(targetScale = 0.9f),
                 modifier = Modifier
@@ -402,7 +408,7 @@ fun PortfolioTrackerScreen(
             }
 
             androidx.compose.animation.AnimatedVisibility(
-                visible = selectedSubTab == 2,
+                visible = selectedSubTab == PortfolioSubTab.ALERTS,
                 enter = fadeIn() + scaleIn(initialScale = 0.9f),
                 exit = fadeOut() + scaleOut(targetScale = 0.9f),
                 modifier = Modifier
@@ -429,7 +435,16 @@ fun PortfolioTrackerScreen(
     }
 }
 
+private enum class PortfolioSubTab {
+    POSITIONS,
+    WATCHLIST,
+    RISK_JOURNAL,
+    ALERTS,
+    TRACKER
+}
+
 private data class PortfolioSubTabItem(
+    val tab: PortfolioSubTab,
     val label: String,
     val badgeCount: Int,
     val testTag: String
@@ -437,19 +452,23 @@ private data class PortfolioSubTabItem(
 
 @Composable
 private fun PortfolioSegmentedBar(
-    selectedIndex: Int,
+    selectedTab: PortfolioSubTab,
     watchlistCount: Int,
     portfolioCount: Int,
     alertCount: Int,
-    onSelect: (Int) -> Unit
+    showRiskJournalTab: Boolean,
+    onSelect: (PortfolioSubTab) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    val tabs = listOf(
-        PortfolioSubTabItem("Pantau", watchlistCount, "subtab_watchlist"),
-        PortfolioSubTabItem("Posisi", portfolioCount, "subtab_portfolio"),
-        PortfolioSubTabItem("Alert", alertCount, "subtab_alerts"),
-        PortfolioSubTabItem("Rapor", 0, "subtab_tracker")
-    )
+    val tabs = buildList {
+        add(PortfolioSubTabItem(PortfolioSubTab.POSITIONS, "Posisi", portfolioCount, "subtab_portfolio"))
+        add(PortfolioSubTabItem(PortfolioSubTab.WATCHLIST, "Pantau", watchlistCount, "subtab_watchlist"))
+        if (showRiskJournalTab) {
+            add(PortfolioSubTabItem(PortfolioSubTab.RISK_JOURNAL, "Risiko & Jurnal", 0, "subtab_risk_journal"))
+        }
+        add(PortfolioSubTabItem(PortfolioSubTab.ALERTS, "Alert", alertCount, "subtab_alerts"))
+        add(PortfolioSubTabItem(PortfolioSubTab.TRACKER, "Rapor", 0, "subtab_tracker"))
+    }
 
     val isDark = LocalTerminalColors.current.isDark
     Surface(
@@ -457,87 +476,79 @@ private fun PortfolioSegmentedBar(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column {
-            Surface(
-                color = if (isDark) SubtleSurface else ElevatedNavy.copy(alpha = 0.62f),
-                shape = RoundedCornerShape(14.dp),
-                border = null,
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    tabs.forEachIndexed { index, item ->
-                        val isSelected = selectedIndex == index
-                        val pillBg by animateColorAsState(
-                            targetValue = when {
-                                !isSelected -> Color.Transparent
-                                isDark -> ElectricCyan.copy(alpha = 0.20f)
-                                else -> SlateSurface
-                            },
-                            label = "subtab_bg_$index"
-                        )
-                        val labelColor by animateColorAsState(
-                            targetValue = if (isSelected) ElectricCyan else TextSecondary,
-                            label = "subtab_fg_$index"
-                        )
+                tabs.forEach { item ->
+                    val isSelected = selectedTab == item.tab
+                    val pillBg by animateColorAsState(
+                        targetValue = when {
+                            isSelected && isDark -> ElectricCyan.copy(alpha = 0.20f)
+                            isSelected -> CyanMuted
+                            isDark -> SubtleSurface
+                            else -> ElevatedNavy.copy(alpha = 0.72f)
+                        },
+                        label = "subtab_bg_${item.tab.name}"
+                    )
+                    val labelColor by animateColorAsState(
+                        targetValue = if (isSelected) ElectricCyan else TextSecondary,
+                        label = "subtab_fg_${item.tab.name}"
+                    )
 
-                        Surface(
-                            color = pillBg,
-                            shape = RoundedCornerShape(10.dp),
-                            shadowElevation = if (isSelected && !isDark) 1.5.dp else 0.dp,
-                            border = if (isSelected) BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.42f)) else null,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .semantics {
-                                    role = Role.Tab
-                                    selected = isSelected
+                    Surface(
+                        color = pillBg,
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) ElectricCyan.copy(alpha = 0.55f) else HairlineBorder.copy(alpha = 0.6f)
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .clip(CircleShape)
+                            .semantics {
+                                role = Role.Tab
+                                selected = isSelected
+                            }
+                            .clickable {
+                                if (!isSelected) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelect(item.tab)
                                 }
-                                .clickable {
-                                    if (!isSelected) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelect(index)
-                                    }
-                                }
-                                .testTag(item.testTag)
+                            }
+                            .testTag(item.testTag)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 2.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = item.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = labelColor,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (item.badgeCount > 0) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Surface(
-                                        color = if (isSelected) ElectricCyan else ElevatedNavy,
-                                        shape = CircleShape
-                                    ) {
-                                        Text(
-                                            text = if (item.badgeCount > 99) "99+" else item.badgeCount.toString(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else TextSecondary,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                        )
-                                    }
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = labelColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (item.badgeCount > 0) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    color = if (isSelected) ElectricCyan else ElevatedNavy,
+                                    shape = CircleShape
+                                ) {
+                                    Text(
+                                        text = if (item.badgeCount > 99) "99+" else item.badgeCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else TextSecondary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
                                 }
                             }
                         }

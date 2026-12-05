@@ -203,7 +203,6 @@ fun SahamBotApp(
     }
     var previousTabBeforeAnalysis by rememberSaveable { mutableStateOf<MainTab?>(null) }
     var screenerSubTab by rememberSaveable { mutableIntStateOf(0) }
-    var portfolioSubTab by rememberSaveable { mutableIntStateOf(0) }
     var showSettingsScreen by rememberSaveable { mutableStateOf(false) }
     var showOnboardingManual by rememberSaveable { mutableStateOf(false) }
     var isSessionUnlocked by remember { mutableStateOf(false) }
@@ -665,75 +664,36 @@ fun SahamBotApp(
 
                 @Composable
                 fun renderPortfolioWithSubTabs() {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        TabRow(
-                            selectedTabIndex = portfolioSubTab,
-                            containerColor = SlateSurface,
-                            contentColor = ElectricCyan,
-                            indicator = { tabPositions ->
-                                if (portfolioSubTab < tabPositions.size) {
-                                    TabRowDefaults.SecondaryIndicator(
-                                        modifier = Modifier.tabIndicatorOffset(tabPositions[portfolioSubTab]),
-                                        height = 2.5.dp,
-                                        color = ElectricCyan
-                                    )
-                                }
-                            },
-                            divider = { HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.8f)) }
-                        ) {
-                            listOf("Posisi & Alert", "Risiko & Jurnal").forEachIndexed { idx, label ->
-                                val selected = portfolioSubTab == idx
-                                Tab(
-                                    selected = selected,
-                                    onClick = { portfolioSubTab = idx },
-                                    selectedContentColor = ElectricCyan,
-                                    unselectedContentColor = TextMuted,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    text = {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                        if (portfolioSubTab == 0) {
-                            PortfolioTrackerScreen(
-                                watchlist = watchlist,
-                                portfolioSummary = portfolioSummary,
-                                trackerState = trackerState,
-                                aiAuditState = aiAuditState,
-                                selectedTradingProfile = userSettings.tradingProfile,
-                                onSelectTradingProfile = screenerDetailViewModel::setTradingProfile,
-                                onAnalyzePortfolioWithAi = triggerPortfolioAiAudit,
-                                onOpenTicker = openTickerAndNavigate,
-                                onRemoveWatchlist = portfolioSettingsViewModel::removeFromWatchlist,
-                                onAddManualPosition = portfolioSettingsViewModel::addManualPosition,
-                                onMarkMatched = portfolioSettingsViewModel::markOrderMatched,
-                                onDeletePosition = portfolioSettingsViewModel::deletePosition,
-                                onRefreshTracker = portfolioSettingsViewModel::refreshTrackerReport,
-                                onEvaluateTracker = portfolioSettingsViewModel::evaluateTracker,
-                                onOpenSettings = navigateToSettings,
-                                priceAlerts = priceAlerts,
-                                priceAlertUiState = priceAlertUiState,
-                                onCheckAlertsNow = portfolioSettingsViewModel::checkPriceAlertsNow,
-                                onCreatePriceAlert = portfolioSettingsViewModel::createPriceAlert,
-                                onTogglePriceAlert = portfolioSettingsViewModel::togglePriceAlert,
-                                onDeletePriceAlert = portfolioSettingsViewModel::deletePriceAlert,
-                                hideBalance = settingsState.hidePortfolioBalance,
-                                onToggleHideBalance = portfolioSettingsViewModel::toggleHidePortfolioBalance,
-                                onEditPosition = portfolioSettingsViewModel::updatePosition,
-                                onAveragePosition = portfolioSettingsViewModel::averageDownPosition,
-                                onClosePosition = portfolioSettingsViewModel::closePosition,
-                                onDeleteRealizedTrade = portfolioSettingsViewModel::deleteRealizedTrade,
-                                onNavigateToScreener = { currentTab = MainTab.SCREENER }
-                            )
-                        } else {
+                    PortfolioTrackerScreen(
+                        watchlist = watchlist,
+                        portfolioSummary = portfolioSummary,
+                        trackerState = trackerState,
+                        aiAuditState = aiAuditState,
+                        selectedTradingProfile = userSettings.tradingProfile,
+                        onSelectTradingProfile = screenerDetailViewModel::setTradingProfile,
+                        onAnalyzePortfolioWithAi = triggerPortfolioAiAudit,
+                        onOpenTicker = openTickerAndNavigate,
+                        onRemoveWatchlist = portfolioSettingsViewModel::removeFromWatchlist,
+                        onAddManualPosition = portfolioSettingsViewModel::addManualPosition,
+                        onMarkMatched = portfolioSettingsViewModel::markOrderMatched,
+                        onDeletePosition = portfolioSettingsViewModel::deletePosition,
+                        onRefreshTracker = portfolioSettingsViewModel::refreshTrackerReport,
+                        onEvaluateTracker = portfolioSettingsViewModel::evaluateTracker,
+                        onOpenSettings = navigateToSettings,
+                        priceAlerts = priceAlerts,
+                        priceAlertUiState = priceAlertUiState,
+                        onCheckAlertsNow = portfolioSettingsViewModel::checkPriceAlertsNow,
+                        onCreatePriceAlert = portfolioSettingsViewModel::createPriceAlert,
+                        onTogglePriceAlert = portfolioSettingsViewModel::togglePriceAlert,
+                        onDeletePriceAlert = portfolioSettingsViewModel::deletePriceAlert,
+                        hideBalance = settingsState.hidePortfolioBalance,
+                        onToggleHideBalance = portfolioSettingsViewModel::toggleHidePortfolioBalance,
+                        onEditPosition = portfolioSettingsViewModel::updatePosition,
+                        onAveragePosition = portfolioSettingsViewModel::averageDownPosition,
+                        onClosePosition = portfolioSettingsViewModel::closePosition,
+                        onDeleteRealizedTrade = portfolioSettingsViewModel::deleteRealizedTrade,
+                        onNavigateToScreener = { currentTab = MainTab.SCREENER },
+                        riskAndJournalContent = {
                             PortfolioRiskAndJournalSubTab(
                                 positions = portfolioSummary.matchedPositions,
                                 screenerItems = screenerItems,
@@ -752,7 +712,7 @@ fun SahamBotApp(
                                 hideBalance = userSettings.hidePortfolioBalance
                             )
                         }
-                    }
+                    )
                 }
 
                 @Composable

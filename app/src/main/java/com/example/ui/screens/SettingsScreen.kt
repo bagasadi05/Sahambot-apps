@@ -80,11 +80,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -116,6 +118,7 @@ import com.example.workers.PriceAlertWorkScheduler
 import com.example.ui.theme.AmberSurface
 import com.example.ui.theme.CoralBearish
 import com.example.ui.theme.CoralSurface
+import com.example.ui.theme.CyanMuted
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ElevatedNavy
 import com.example.ui.theme.EmeraldBullish
@@ -238,6 +241,37 @@ fun SettingsScreen(
         SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
     }
 
+    var expandAppearance by rememberSaveable { mutableStateOf(true) }
+    var expandServerStockbit by rememberSaveable {
+        mutableStateOf(uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER)
+    }
+    var expandStrategy by rememberSaveable { mutableStateOf(true) }
+    var expandNotifPrivacy by rememberSaveable { mutableStateOf(false) }
+    var expandDataGuide by rememberSaveable { mutableStateOf(false) }
+
+    val appearanceSummary = buildString {
+        append(
+            when (uiState.themeMode) {
+                AppThemeMode.SYSTEM -> "Sistem"
+                AppThemeMode.DARK -> "Gelap"
+                AppThemeMode.LIGHT -> "Terang"
+            }
+        )
+        append(" • ")
+        append(if (uiState.experienceMode == ExperienceMode.PEMULA) "Pemula" else "Pro")
+    }
+    val serverSummary = if (uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+        "Server Pribadi • Stockbit"
+    } else {
+        "Standalone (HP) • Yahoo & RSS"
+    }
+    val strategySummary = "${uiState.tradingProfile.label} • Risiko ${uiState.riskPctInput.ifBlank { "1.0" }}%"
+    val notifSummary = buildString {
+        append(if (uiState.backgroundAlertsEnabled) "Alert Aktif" else "Alert Nonaktif")
+        if (uiState.appLockEnabled) append(" • Kunci Aktif")
+        if (uiState.hidePortfolioBalance) append(" • Saldo Disamarkan")
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp),
@@ -248,16 +282,24 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsSectionLabel(title = "Tampilan & Sumber Data")
+            CollapsibleSettingsGroupHeader(
+                icon = Icons.Rounded.DarkMode,
+                title = "Tampilan & Pengalaman",
+                summary = appearanceSummary,
+                expanded = expandAppearance,
+                onToggle = { expandAppearance = !expandAppearance },
+                testTag = "settings_group_appearance"
+            )
         }
 
-        // Theme Mode Card (System / Dark / Light)
-        item {
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = SlateSurface),
-                border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.45f))
-            ) {
+        if (expandAppearance) {
+            // Theme Mode Card (System / Dark / Light)
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                    border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.45f))
+                ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -627,7 +669,20 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
+        item {
+            CollapsibleSettingsGroupHeader(
+                icon = Icons.Rounded.Dns,
+                title = "Sumber Data, Server & Stockbit",
+                summary = serverSummary,
+                expanded = expandServerStockbit,
+                onToggle = { expandServerStockbit = !expandServerStockbit },
+                testTag = "settings_group_server"
+            )
+        }
+
+        if (expandServerStockbit) {
         // Data Source Mode Selector Card
         item {
             Card(
@@ -1469,11 +1524,20 @@ fun SettingsScreen(
                 }
             }
         }
-
-        item {
-            SettingsSectionLabel(title = "Strategi & Manajemen Risiko")
         }
 
+        item {
+            CollapsibleSettingsGroupHeader(
+                icon = Icons.Rounded.Tune,
+                title = "Strategi & Manajemen Risiko",
+                summary = strategySummary,
+                expanded = expandStrategy,
+                onToggle = { expandStrategy = !expandStrategy },
+                testTag = "settings_group_strategy"
+            )
+        }
+
+        if (expandStrategy) {
         // BEI Risk & Preferences Card
         item {
             Card(
@@ -1648,11 +1712,20 @@ fun SettingsScreen(
                 }
             }
         }
-
-        item {
-            SettingsSectionLabel(title = "Notifikasi & Privasi")
         }
 
+        item {
+            CollapsibleSettingsGroupHeader(
+                icon = Icons.Rounded.NotificationsActive,
+                title = "Notifikasi & Privasi",
+                summary = notifSummary,
+                expanded = expandNotifPrivacy,
+                onToggle = { expandNotifPrivacy = !expandNotifPrivacy },
+                testTag = "settings_group_notif_privacy"
+            )
+        }
+
+        if (expandNotifPrivacy) {
         // Background Price Alerts Card
         item {
             Card(
@@ -1898,11 +1971,20 @@ fun SettingsScreen(
                 }
             }
         }
-
-        item {
-            SettingsSectionLabel(title = "Data & Panduan")
         }
 
+        item {
+            CollapsibleSettingsGroupHeader(
+                icon = Icons.Rounded.School,
+                title = "Backup, Panduan & Diagnostik",
+                summary = "Ekspor/Impor JSON • Panduan • OJK",
+                expanded = expandDataGuide,
+                onToggle = { expandDataGuide = !expandDataGuide },
+                testTag = "settings_group_data_guide"
+            )
+        }
+
+        if (expandDataGuide) {
         // Local Backup & Restore (SAF JSON / CSV) Card
         item {
             Card(
@@ -2056,6 +2138,7 @@ fun SettingsScreen(
                 )
             }
         }
+        }
     }
 
     activeComplianceTab?.let { tab ->
@@ -2068,14 +2151,79 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionLabel(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-        color = ElectricCyan,
-        modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp)
-    )
+private fun CollapsibleSettingsGroupHeader(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    testTag: String
+) {
+    val haptic = LocalHapticFeedback.current
+    Surface(
+        color = if (expanded) CyanMuted.copy(alpha = 0.55f) else SlateSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (expanded) ElectricCyan.copy(alpha = 0.45f) else HairlineBorder.copy(alpha = 0.65f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggle()
+            }
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                color = if (expanded) ElectricCyan.copy(alpha = 0.16f) else ElevatedNavy,
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (expanded) ElectricCyan else TextSecondary,
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .size(18.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (expanded) ElectricCyan else TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = if (expanded) "Tutup bagian" else "Buka bagian",
+                tint = if (expanded) ElectricCyan else TextMuted,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
 }
 
 private fun formatStockbitRemainingDuration(totalMinutes: Long): String {
