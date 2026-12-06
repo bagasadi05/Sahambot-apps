@@ -76,6 +76,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -175,7 +176,8 @@ fun SettingsScreen(
     onSaveStockbitRefreshToken: ((String) -> Unit)? = null,
     onClearStockbitToken: (() -> Unit)? = null,
     onCheckStockbitStatus: (() -> Unit)? = null,
-    onRefreshStockbitSession: (() -> Unit)? = null
+    onRefreshStockbitSession: (() -> Unit)? = null,
+    initialExpandServerStockbit: Boolean = false
 ) {
     var showApiKey by remember { mutableStateOf(false) }
     var showStockbitToken by remember { mutableStateOf(false) }
@@ -243,7 +245,14 @@ fun SettingsScreen(
 
     var expandAppearance by rememberSaveable { mutableStateOf(true) }
     var expandServerStockbit by rememberSaveable {
-        mutableStateOf(uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER)
+        mutableStateOf(
+            initialExpandServerStockbit || uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER
+        )
+    }
+    LaunchedEffect(uiState.dataSourceMode, initialExpandServerStockbit) {
+        if (initialExpandServerStockbit || uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+            expandServerStockbit = true
+        }
     }
     var expandStrategy by rememberSaveable { mutableStateOf(true) }
     var expandNotifPrivacy by rememberSaveable { mutableStateOf(false) }
@@ -278,10 +287,10 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (uiState.savedBanner != null) {
-            item { OfflineCacheBanner(message = uiState.savedBanner) }
+            item(key = "settings_saved_banner") { OfflineCacheBanner(message = uiState.savedBanner) }
         }
 
-        item {
+        item(key = "settings_header_appearance") {
             CollapsibleSettingsGroupHeader(
                 icon = Icons.Rounded.DarkMode,
                 title = "Tampilan & Pengalaman",
@@ -294,7 +303,7 @@ fun SettingsScreen(
 
         if (expandAppearance) {
             // Theme Mode Card (System / Dark / Light)
-            item {
+            item(key = "settings_card_theme_mode") {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -361,7 +370,7 @@ fun SettingsScreen(
         }
 
         // Experience Mode (Pemula / Pro) & WIB Schedule Automation Card
-        item {
+        item(key = "settings_card_experience_schedule") {
             val requestNotifIfNeeded = { enabled: Boolean ->
                 if (enabled &&
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -671,7 +680,7 @@ fun SettingsScreen(
         }
         }
 
-        item {
+        item(key = "settings_header_server_stockbit") {
             CollapsibleSettingsGroupHeader(
                 icon = Icons.Rounded.Dns,
                 title = "Sumber Data, Server & Stockbit",
@@ -684,7 +693,7 @@ fun SettingsScreen(
 
         if (expandServerStockbit) {
         // Data Source Mode Selector Card
-        item {
+        item(key = "settings_card_data_source") {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -789,7 +798,7 @@ fun SettingsScreen(
 
         // Optional Server Connection Card (shown when Server mode selected)
         if (uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
-            item {
+            item(key = "settings_card_server_connection") {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -957,7 +966,7 @@ fun SettingsScreen(
         }
 
         // Stockbit Integration (Bandarmology & Orderbook) Card
-        item {
+        item(key = "settings_card_stockbit_integration") {
             val effectiveStatus = stockbitStatus ?: localStockbitStatus
             val effectiveChecking = isCheckingStockbit || localIsCheckingStockbit
             val remainingMinutes = remember(uiState.stockbitAccessToken) {
@@ -1526,7 +1535,7 @@ fun SettingsScreen(
         }
         }
 
-        item {
+        item(key = "settings_header_strategy") {
             CollapsibleSettingsGroupHeader(
                 icon = Icons.Rounded.Tune,
                 title = "Strategi & Manajemen Risiko",
@@ -1539,7 +1548,7 @@ fun SettingsScreen(
 
         if (expandStrategy) {
         // BEI Risk & Preferences Card
-        item {
+        item(key = "settings_card_bei_risk") {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -1714,7 +1723,7 @@ fun SettingsScreen(
         }
         }
 
-        item {
+        item(key = "settings_header_notif_privacy") {
             CollapsibleSettingsGroupHeader(
                 icon = Icons.Rounded.NotificationsActive,
                 title = "Notifikasi & Privasi",
@@ -1727,7 +1736,7 @@ fun SettingsScreen(
 
         if (expandNotifPrivacy) {
         // Background Price Alerts Card
-        item {
+        item(key = "settings_card_price_alerts") {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -1884,7 +1893,7 @@ fun SettingsScreen(
         }
 
         // Privacy & Security Card
-        item {
+        item(key = "settings_card_privacy_security") {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -1973,7 +1982,7 @@ fun SettingsScreen(
         }
         }
 
-        item {
+        item(key = "settings_header_data_guide") {
             CollapsibleSettingsGroupHeader(
                 icon = Icons.Rounded.School,
                 title = "Backup, Panduan & Diagnostik",
@@ -1986,7 +1995,7 @@ fun SettingsScreen(
 
         if (expandDataGuide) {
         // Local Backup & Restore (SAF JSON / CSV) Card
-        item {
+        item(key = "settings_card_backup_restore") {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -2067,7 +2076,7 @@ fun SettingsScreen(
         }
 
         // Onboarding, Legal Compliance & Release Diagnostics Card
-        item {
+        item(key = "settings_card_onboarding_compliance") {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -2132,7 +2141,7 @@ fun SettingsScreen(
 
         // Real-Device QA Diagnostics & 2-Day IDX Field-Test Checklist Card (Debug builds only)
         if (com.example.BuildConfig.DEBUG) {
-            item {
+            item(key = "settings_card_debug_qa") {
                 RealDeviceQaCard(
                     dataSourceMode = uiState.dataSourceMode
                 )

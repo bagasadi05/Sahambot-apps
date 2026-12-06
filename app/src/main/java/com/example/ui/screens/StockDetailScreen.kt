@@ -199,6 +199,7 @@ fun StockDetailScreen(
     onSelectTradingProfile: (TradingProfile) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenServerStockbitSettings: () -> Unit = onOpenSettings,
     previewHeader: StockHeaderPreview? = null,
     tickerAlerts: List<PriceAlertEntity> = emptyList(),
     onCreatePriceAlert: (ticker: String, stockName: String, condition: String, targetPrice: Double, notes: String) -> Unit = { _, _, _, _, _ -> },
@@ -402,7 +403,8 @@ fun StockDetailScreen(
                     OfflineCacheBanner(message = uiState.actionFeedback)
                 }
 
-                if (headerPreview != null) {
+                val isReadyState = uiState.detailState is UiLoadState.Ready
+                if (!isReadyState && headerPreview != null) {
                     val liveBandarPill = uiState.stockbitEnrichment
                         ?.takeIf { it.available }
                         ?.bandar
@@ -429,14 +431,6 @@ fun StockDetailScreen(
                         onShare = shareAnalysisCard,
                         onToggleWatchlist = onToggleWatchlist,
                         onOpenPriceAlert = { showPriceAlertDialog = true }
-                    )
-                }
-
-                if (tickerAlerts.isNotEmpty() && headerPreview != null) {
-                    TickerActiveAlertsStrip(
-                        alerts = tickerAlerts,
-                        onAddAlert = { showPriceAlertDialog = true },
-                        onDeleteAlert = onDeletePriceAlert
                     )
                 }
             }
@@ -571,7 +565,48 @@ fun StockDetailScreen(
                             onCopiedStockbitTicket = onCopiedStockbitTicket,
                             onRefreshStockbit = { (onRefreshStockbit ?: onRefresh)() },
                             onOpenSettings = onOpenSettings,
-                            onOpenPriceAlert = { showPriceAlertDialog = true }
+                            onOpenServerStockbitSettings = onOpenServerStockbitSettings,
+                            onOpenPriceAlert = { showPriceAlertDialog = true },
+                            heroHeaderContent = if (headerPreview != null) {
+                                {
+                                    val liveBandarPill = uiState.stockbitEnrichment
+                                        ?.takeIf { it.available }
+                                        ?.bandar
+                                        ?.brokerAccDist
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: detail.bandarmologi?.phase?.takeIf { it.isNotBlank() }
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        StockDetailHeaderCard(
+                                            header = headerPreview,
+                                            isWatchlisted = isWatchlisted,
+                                            activeAlertCount = tickerAlerts.count { it.isActive },
+                                            powerScorePct = detail.powerScore?.pct,
+                                            hasDecisionData = true,
+                                            verdict = detail.cek?.verdict,
+                                            netRiskReward = detail.levels?.netRiskRewardRatio,
+                                            bandarLabel = liveBandarPill,
+                                            canCalculateLot = true,
+                                            canShare = true,
+                                            isSearchOpen = showQuickSearch,
+                                            onToggleSearch = { showQuickSearch = !showQuickSearch },
+                                            onOpenLotCalculator = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                showLotCalculator = true
+                                            },
+                                            onShare = shareAnalysisCard,
+                                            onToggleWatchlist = onToggleWatchlist,
+                                            onOpenPriceAlert = { showPriceAlertDialog = true }
+                                        )
+                                        if (tickerAlerts.isNotEmpty()) {
+                                            TickerActiveAlertsStrip(
+                                                alerts = tickerAlerts,
+                                                onAddAlert = { showPriceAlertDialog = true },
+                                                onDeleteAlert = onDeletePriceAlert
+                                            )
+                                        }
+                                    }
+                                }
+                            } else null
                         )
                         DetailSubTab.CHART_LEVELS -> ChartAndLevelsSubTab(
                             detail = detail,
@@ -767,16 +802,23 @@ private fun SummaryAndAiSubTab(
     onCopiedStockbitTicket: (String) -> Unit = {},
     onRefreshStockbit: () -> Unit = onRefresh,
     onOpenSettings: () -> Unit = {},
-    onOpenPriceAlert: () -> Unit = {}
+    onOpenServerStockbitSettings: () -> Unit = onOpenSettings,
+    onOpenPriceAlert: () -> Unit = {},
+    heroHeaderContent: (@Composable () -> Unit)? = null
 ) {
     val clipboard = LocalClipboardManager.current
     val isBeginnerMode = userSettings.experienceMode == ExperienceMode.PEMULA
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (heroHeaderContent != null) {
+            item(key = "detail_scrollable_hero_header", contentType = "hero_header") {
+                heroHeaderContent()
+            }
+        }
         item(key = "detail_compact_status_strip", contentType = "data_source") {
             var expandedStatus by remember(detail.ticker) { mutableStateOf(false) }
             val isNonSyariahWarn = !detail.isSyariah && userSettings.syariahOnlyDefault
@@ -944,7 +986,7 @@ private fun SummaryAndAiSubTab(
                 enrichment = uiState.stockbitEnrichment,
                 isLoading = uiState.isLoadingStockbit,
                 onRefresh = onRefreshStockbit,
-                onOpenSettings = onOpenSettings,
+                onOpenSettings = onOpenServerStockbitSettings,
                 fallbackLastPrice = detail.price
             )
         }
@@ -1634,7 +1676,7 @@ private fun StockDetailHeaderCard(
                         ) {
                             Text(
                                 text = BeiPricing.formatPriceIdr(header.price),
-                                style = PriceHeadlineStyle.copy(fontSize = 34.sp, fontWeight = FontWeight.ExtraBold),
+                                style = PriceHeadlineStyle.copy(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold),
                                 color = TextPrimary,
                                 maxLines = 1,
                                 softWrap = false,
@@ -1739,7 +1781,7 @@ private fun StockDetailHeaderCard(
                         ) {
                             Text(
                                 text = BeiPricing.formatPriceIdr(header.price),
-                                style = PriceHeadlineStyle.copy(fontSize = 34.sp, fontWeight = FontWeight.ExtraBold),
+                                style = PriceHeadlineStyle.copy(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold),
                                 color = TextPrimary,
                                 maxLines = 1,
                                 softWrap = false,

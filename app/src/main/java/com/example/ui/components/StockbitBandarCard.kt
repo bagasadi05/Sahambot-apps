@@ -708,13 +708,16 @@ private fun BrokerMiniCell(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.weight(1f, fill = false)
         ) {
             Text(
                 text = row.code.ifBlank { "-" },
                 style = MonoLabelSmallStyle,
                 fontWeight = FontWeight.Bold,
-                color = codeColor
+                color = codeColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Surface(
                 color = tagColor.copy(alpha = 0.14f),
@@ -724,6 +727,8 @@ private fun BrokerMiniCell(
                     text = tagText,
                     style = MaterialTheme.typography.labelSmall,
                     color = tagColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                 )
             }
@@ -734,13 +739,15 @@ private fun BrokerMiniCell(
                 style = MonoLabelSmallStyle,
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = row.avgPrice?.takeIf { it > 0.0 }?.let { "@${formatIntPrice(it)}" } ?: "-",
+                text = row.avgPrice?.takeIf { it.isFinite() && it > 0.0 }?.let { "@${formatIntPrice(it)}" } ?: "-",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -931,6 +938,7 @@ private fun OrderbookSection(
                                         style = MonoLabelSmallStyle,
                                         color = TextSecondary,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
@@ -940,6 +948,7 @@ private fun OrderbookSection(
                                         color = EmeraldBullish,
                                         textAlign = TextAlign.End,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -977,6 +986,7 @@ private fun OrderbookSection(
                                         fontWeight = FontWeight.Bold,
                                         color = CoralBearish,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
@@ -985,6 +995,7 @@ private fun OrderbookSection(
                                         color = TextSecondary,
                                         textAlign = TextAlign.End,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -1081,13 +1092,17 @@ private fun KeystatsSection(keystats: StockbitKeystatsDto) {
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = value,
                             style = MonoLabelSmallStyle,
                             fontWeight = FontWeight.Bold,
-                            color = TextPrimary
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1107,6 +1122,7 @@ private fun accDistColors(label: String): Pair<Color, Color> {
 }
 
 private fun formatIdrCompact(value: Double, signed: Boolean = false): String {
+    if (!value.isFinite()) return "-"
     val absVal = abs(value)
     val sign = when {
         value < 0 -> "-"
@@ -1123,6 +1139,7 @@ private fun formatIdrCompact(value: Double, signed: Boolean = false): String {
 }
 
 private fun formatCompactCount(value: Double): String {
+    if (!value.isFinite()) return "-"
     val absVal = abs(value)
     return when {
         absVal >= 1_000_000.0 -> String.format(Locale.US, "%.1fM", value / 1_000_000.0)
@@ -1133,5 +1150,6 @@ private fun formatCompactCount(value: Double): String {
 }
 
 private fun formatIntPrice(price: Double): String {
+    if (!price.isFinite()) return "-"
     return String.format(Locale.US, "%,d", price.roundToLong())
 }

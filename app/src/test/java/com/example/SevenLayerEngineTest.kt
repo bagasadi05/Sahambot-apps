@@ -206,4 +206,105 @@ class SevenLayerEngineTest {
         assertEquals(5, BeginnerEducationCatalog.fiveStepBeginnerGuide.size)
         assertTrue(BeginnerEducationCatalog.glossaryEntries.size >= 20)
     }
+
+    @Test
+    fun `computePortfolioRisk aggregates multi-tranche weights deduplicates allocations and renormalizes missing returns`() {
+        val bbcaTranche1 = PortfolioPositionEntity(
+            id = 1L, ticker = "BBCA", name = "BCA", isSyariah = false, status = "MATCHED",
+            orderValidity = "GTC", lots = 10, entryPrice = 9000.0, stopLoss = 8600.0, takeProfit1 = 9800.0,
+            orderDateWib = "2026-10-01", lastPrice = 9500.0
+        )
+        val bbcaTranche2 = PortfolioPositionEntity(
+            id = 2L, ticker = "BBCA", name = "BCA", isSyariah = false, status = "MATCHED",
+            orderValidity = "GTC", lots = 10, entryPrice = 9200.0, stopLoss = 8500.0, takeProfit1 = 10000.0,
+            orderDateWib = "2026-10-05", lastPrice = 9500.0
+        )
+        val tlkm = PortfolioPositionEntity(
+            id = 3L, ticker = "TLKM", name = "Telkom", isSyariah = true, status = "MATCHED",
+            orderValidity = "GTC", lots = 20, entryPrice = 3000.0, stopLoss = 2850.0, takeProfit1 = 3300.0,
+            orderDateWib = "2026-10-05", lastPrice = 3000.0
+        )
+        val bbcaReturns = List(15) { 0.01 }
+        val ihsgReturns = List(15) { 0.005 }
+
+        // Only 2 tranches of BBCA -> targetAllocations deduplicated to size 1
+        val singleTickerRisk = SevenLayerProEngine.computePortfolioRisk(
+            positions = listOf(bbcaTranche1, bbcaTranche2),
+            returnsByTicker = mapOf("BBCA" to bbcaReturns),
+            ihsgReturns = ihsgReturns,
+            totalCapitalIdr = 100_000_000.0
+        )
+        assertEquals(1, singleTickerRisk.targetInvVolWeights.size)
+        assertEquals("BBCA", singleTickerRisk.targetInvVolWeights.first().ticker)
+        assertTrue(singleTickerRisk.missingReturnTickers.isEmpty())
+        assertEquals(100.0 * Math.pow(1.01, 15.0), singleTickerRisk.equityCurvePortfolio.last(), 1e-4)
+
+        // Multi-tranche BBCA + TLKM where TLKM has no return history -> renormalized to BBCA 100% + missingReturnTickers populated
+        val mixedRisk = SevenLayerProEngine.computePortfolioRisk(
+            positions = listOf(bbcaTranche1, bbcaTranche2, tlkm),
+            returnsByTicker = mapOf("BBCA" to bbcaReturns),
+            ihsgReturns = ihsgReturns,
+            totalCapitalIdr = 100_000_000.0
+        )
+        assertEquals(2, mixedRisk.targetInvVolWeights.size)
+        assertEquals(listOf("TLKM"), mixedRisk.missingReturnTickers)
+        assertNotNull(mixedRisk.coverageNote)
+        assertEquals(100.0 * Math.pow(1.01, 15.0), mixedRisk.equityCurvePortfolio.last(), 1e-4)
+    }
+
+    @Test
+    fun `buildBuyPackage guards zero or NaN entryPrice and never overflows to Int MAX_VALUE`() {
+        val zeroEntry = ScreenerItemDto(
+            ticker = "BBCA", price = 9500.0, entryPrice = 0.0, stopLoss = 9000.0, takeProfit1 = 10300.0,
+            powerScore = 80, verdict = "LAYAK", vetoCapped = false, sector = "Financials"
+        )
+        val nanEntry = ScreenerItemDto(
+            ticker = "TLKM", price = 3000.0, entryPrice = Double.NaN, stopLoss = 2850.0, takeProfit1 = 3300.0,
+            powerScore = 75, verdict = "LAYAK", vetoCapped = false, sector = "Infrastructure"
+        )
+        val pkg = SevenLayerProEngine.buildBuyPackage(
+            candidates = listOf(zeroEntry, nanEntry),
+            capitalIdr = 50_000_000.0,
+            regime = RegimeResponse(status = "RISK_ON", label = "Risk-On")
+        )
+        assertEquals(2, pkg.size)
+        pkg.forEach { alloc ->
+            assertTrue("entryPrice must be > 0", alloc.entryPrice > 0.0)
+            assertTrue("lots must not overflow to Int.MAX_VALUE", alloc.recommendedLots in 1 until 10_000)
+        }
+        assertEquals(9500.0, pkg.first { it.ticker == "BBCA" }.entryPrice, 0.01)
+        assertEquals(3000.0, pkg.first { it.ticker == "TLKM" }.entryPrice, 0.01)
+    }
+
+    @Test
+    fun `computeTwoLayerInverseVolWeights never breaches caps keeps cash buffer and guards NaN volatility`() {
+        val weights = SevenLayerProEngine.computeTwoLayerInverseVolWeights(
+            tickers = listOf("BBCA", "BBRI"),
+            annualizedVolByTicker = mapOf("BBCA" to Double.NaN, "BBRI" to 0.20),
+            sectorByTicker = mapOf("BBCA" to IdxIcSector.FINANCIALS, "BBRI" to IdxIcSector.FINANCIALS),
+            perPositionCap = 0.25,
+            perSectorCap = 0.40
+        )
+        weights.values.forEach { w ->
+            assertTrue("weight must be finite", w.isFinite())
+            assertTrue("weight $w must not exceed perPositionCap 0.25", w <= 0.25 + 1e-6)
+        }
+        val sectorSum = weights.values.sum()
+        assertTrue("sector sum $sectorSum must not exceed perSectorCap 0.40", sectorSum <= 0.40 + 1e-6)
+        assertEquals(0.40, sectorSum, 1e-4)
+    }
+
+    @Test
+    fun `evaluatePositionThesis ignores zero stopLoss and zero takeProfit1`() {
+        val pos = PortfolioPositionEntity(
+            id = 9L, ticker = "ASII", name = "Astra", isSyariah = true, status = "MATCHED",
+            orderValidity = "GTC", lots = 10, entryPrice = 5000.0, stopLoss = 0.0, takeProfit1 = 0.0,
+            orderDateWib = "2026-10-01", lastPrice = 5050.0
+        )
+        val thesis = SevenLayerProEngine.evaluatePositionThesis(
+            pos,
+            ScreenerItemDto("ASII", price = 5050.0, verdict = "TUNGGU", powerScore = 50)
+        )
+        assertEquals(ThesisStatus.TETAP, thesis.status)
+    }
 }

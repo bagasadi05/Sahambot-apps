@@ -669,9 +669,31 @@ class NineTypeAlertEvaluatorTest {
     @Test
     fun evaluateOhlcvSignals_returnsAllThreeOhlcvAlertTypesInOrder() {
         val signals = NineTypeAlertEvaluator.evaluateOhlcvSignals("BBCA", barsFromCloses(List(60) { 9000.0 }))
-        assertEquals(3, signals.size)
+        assertEquals(4, signals.size)
         assertEquals(NineTypeAlertType.VCP_BREAKOUT, signals[0].alertType)
         assertEquals(NineTypeAlertType.RSI_DIVERGENCE, signals[1].alertType)
         assertEquals(NineTypeAlertType.MA_CROSS, signals[2].alertType)
+        assertEquals("MA_CROSS_50_200_BBCA", signals[2].statusKey)
+        assertEquals(NineTypeAlertType.MA_CROSS, signals[3].alertType)
+        assertEquals("MA_CROSS_20_50_BBCA", signals[3].statusKey)
+    }
+
+    @Test
+    fun evaluateMaCrossPairs_resetsBothPairKeysOnNone() {
+        val flat210 = barsFromCloses(List(210) { 9000.0 })
+        val pairs = NineTypeAlertEvaluator.evaluateMaCrossPairs("bbca.jk", flat210)
+        assertEquals(2, pairs.size)
+        val major = pairs.first { it.statusKey == "MA_CROSS_50_200_BBCA" }
+        val swing = pairs.first { it.statusKey == "MA_CROSS_20_50_BBCA" }
+
+        assertEquals("NONE", major.state)
+        assertFalse(major.isActionable)
+        assertTrue(NineTypeAlertEvaluator.shouldPersistState("GOLDEN_CROSS", major))
+        assertFalse(NineTypeAlertEvaluator.shouldNotify("GOLDEN_CROSS", major))
+
+        assertEquals("NONE", swing.state)
+        assertFalse(swing.isActionable)
+        assertTrue(NineTypeAlertEvaluator.shouldPersistState("DEATH_CROSS", swing))
+        assertFalse(NineTypeAlertEvaluator.shouldNotify("DEATH_CROSS", swing))
     }
 }

@@ -38,25 +38,66 @@ def script_sha256() -> str:
     return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
-def register_frozen_eval_hash(db_path: Optional[Path | str] = None) -> dict[str, Any]:
+def _get_latest_frozen_eval_record(db_path: Optional[Path | str] = None) -> Optional[dict[str, Any]]:
+    conn = get_conn(db_path)
+    existing = conn.execute(
+        "SELECT stats FROM run_log WHERE run_type='EVAL_SCRIPT_FROZEN' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if existing and existing["stats"]:
+        return json.loads(existing["stats"])
+    return None
+
+
+def verify_frozen_eval_hash(
+    db_path: Optional[Path | str] = None,
+    *,
+    require_registered: bool = True,
+) -> Optional[str]:
+    """Verify current script_sha256() matches the latest EVAL_SCRIPT_FROZEN row in run_log."""
+    current_hash = script_sha256()
+    prev = _get_latest_frozen_eval_record(db_path)
+    if prev is None:
+        if require_registered:
+            raise RuntimeError(
+                "EVAL_SCRIPT_FROZEN hash is not registered in run_log; "
+                "call register_frozen_eval_hash() before official evaluation."
+            )
+        return None
+    recorded_hash = prev.get("sha256")
+    if recorded_hash != current_hash:
+        raise RuntimeError(
+            f"Frozen eval script hash mismatch: recorded={recorded_hash}, current={current_hash}. "
+            "Refusing to run evaluation on modified script without explicit --amend-reason."
+        )
+    return current_hash
+
+
+def register_frozen_eval_hash(
+    db_path: Optional[Path | str] = None,
+    amend_reason: Optional[str] = None,
+) -> dict[str, Any]:
     init_db(db_path)
     h = script_sha256()
     now_iso = datetime.now(WIB_TZ).isoformat(timespec="seconds")
-    payload = {
+    payload: dict[str, Any] = {
         "script": "alpha/eval_live_v1.py",
         "contract_version": "LIVE_EVAL_V1.1",
         "sha256": h,
         "locked_seed": LOCKED_SEED,
         "frozen_at_wib": now_iso,
     }
-    conn = get_conn(db_path)
-    existing = conn.execute(
-        "SELECT stats FROM run_log WHERE run_type='EVAL_SCRIPT_FROZEN' ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-    if existing and existing["stats"]:
-        prev = json.loads(existing["stats"])
+    prev = _get_latest_frozen_eval_record(db_path)
+    if prev is not None:
         if prev.get("sha256") == h:
             return prev
+        cleaned_reason = (amend_reason or "").strip()
+        if not cleaned_reason:
+            raise RuntimeError(
+                f"Frozen eval script hash mismatch: recorded={prev.get('sha256')}, current={h}. "
+                "Pass --amend-reason to explicitly record a contract amendment."
+            )
+        payload["previous_sha256"] = prev.get("sha256")
+        payload["amend_reason"] = cleaned_reason
     with tx(db_path) as cx:
         cx.execute(
             "INSERT INTO run_log (run_type, started_at, finished_at, stats) VALUES (?,?,?,?)",
@@ -71,6 +112,7 @@ def run_live_evaluation(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     init_db(db_path)
+    verify_frozen_eval_hash(db_path=db_path, require_registered=not dry_run)
     conn = get_conn(db_path)
     now_iso = datetime.now(WIB_TZ).isoformat(timespec="seconds")
 
@@ -244,6 +286,7 @@ def run_live_evaluation(
     }
 
     if not dry_run and target_1_ready:
+        verify_frozen_eval_hash(db_path=db_path, require_registered=True)
         with tx(db_path) as cx:
             cx.execute(
                 "INSERT INTO run_log (run_type, started_at, finished_at, stats) VALUES (?,?,?,?)",
@@ -252,9 +295,19 @@ def run_live_evaluation(
     return result
 
 
+def _parse_amend_reason(argv: list[str]) -> Optional[str]:
+    for idx, arg in enumerate(argv):
+        if arg == "--amend-reason" and idx + 1 < len(argv):
+            return argv[idx + 1]
+        if arg.startswith("--amend-reason="):
+            return arg.split("=", 1)[1]
+    return None
+
+
 def main() -> None:
     dry = "--dry-run" in sys.argv
-    freeze_info = register_frozen_eval_hash()
+    amend_reason = _parse_amend_reason(sys.argv[1:])
+    freeze_info = register_frozen_eval_hash(amend_reason=amend_reason)
     res = run_live_evaluation(dry_run=dry)
     print(json.dumps({"frozen_hash": freeze_info, "evaluation": res}, ensure_ascii=False, indent=2))
 

@@ -827,24 +827,46 @@ object SevenLayerProEngine {
             )
         }
 
-        val values = active.map { pos ->
-            val p = pos.lastPrice ?: pos.entryPrice
-            pos.ticker to (pos.lots * BeiPricing.SHARES_PER_LOT.toDouble() * p)
-        }
-        val totalVal = values.sumOf { it.second }.coerceAtLeast(1.0)
-        val weights = values.associate { it.first to (it.second / totalVal) }
-
         val tickers = active.map { it.ticker }.distinct()
-        val minLen = (tickers.mapNotNull { returnsByTicker[it]?.size } + listOf(ihsgReturns.size))
+        val valueByTicker = active
+            .groupingBy { it.ticker }
+            .fold(0.0) { acc, pos ->
+                val rawPrice = pos.lastPrice?.takeIf { it.isFinite() && it > 0.0 }
+                    ?: pos.entryPrice.takeIf { it.isFinite() && it > 0.0 }
+                    ?: 0.0
+                val trancheVal = pos.lots * BeiPricing.SHARES_PER_LOT.toDouble() * rawPrice
+                if (trancheVal.isFinite() && trancheVal > 0.0) acc + trancheVal else acc
+            }
+        val totalVal = valueByTicker.values.sum().coerceAtLeast(1.0)
+        val weights = tickers.associateWith { t -> (valueByTicker[t] ?: 0.0) / totalVal }
+
+        val coveredTickers = tickers.filter { t -> (returnsByTicker[t]?.size ?: 0) >= 10 }
+        val missingReturnTickers = tickers.filterNot { it in coveredTickers }
+        val coveredWeightSum = coveredTickers.sumOf { weights[it] ?: 0.0 }
+        val effectiveWeights = if (coveredWeightSum > 1e-9) {
+            coveredTickers.associateWith { t -> (weights[t] ?: 0.0) / coveredWeightSum }
+        } else {
+            emptyMap()
+        }
+        val coverageNote = if (missingReturnTickers.isNotEmpty()) {
+            "Data histori return belum tersedia untuk ${missingReturnTickers.joinToString(", ")}; " +
+                "bobot risiko dinormalisasi ulang pada ${coveredTickers.size}/${tickers.size} emiten yang tercakup."
+        } else {
+            null
+        }
+
+        val minLen = (coveredTickers.mapNotNull { returnsByTicker[it]?.size } + listOf(ihsgReturns.size))
             .filter { it > 0 }
             .minOrNull() ?: 0
 
-        val alignedPortfolioReturns = if (minLen >= 10) {
+        val alignedPortfolioReturns = if (minLen >= 10 && effectiveWeights.isNotEmpty()) {
             (0 until minLen).map { dayIdx ->
-                tickers.sumOf { t ->
+                coveredTickers.sumOf { t ->
                     val series = returnsByTicker[t] ?: emptyList()
-                    val r = if (series.size >= minLen) series[series.size - minLen + dayIdx] else 0.0
-                    (weights[t] ?: 0.0) * r
+                    val r = if (series.size >= minLen) {
+                        series[series.size - minLen + dayIdx].takeIf { it.isFinite() } ?: 0.0
+                    } else 0.0
+                    (effectiveWeights[t] ?: 0.0) * r
                 }
             }
         } else emptyList()
@@ -899,21 +921,31 @@ object SevenLayerProEngine {
             perSectorCap = perSectorCapPct / 100.0
         )
 
-        val targetAllocations = active.map { pos ->
-            val w = invWeights[pos.ticker] ?: (1.0 / active.size)
-            val allocIdr = totalCapitalIdr * w
-            val p = pos.lastPrice ?: pos.entryPrice
-            val lots = if (p > 0) floor(allocIdr / (p * BeiPricing.SHARES_PER_LOT.toDouble() * (1.0 + BeiPricing.BUY_FEE_RATE))).toInt().coerceAtLeast(0) else 0
+        val safeCapital = totalCapitalIdr.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+        val positionsByTicker = active.groupBy { it.ticker }
+        val targetAllocations = tickers.map { ticker ->
+            val group = positionsByTicker[ticker].orEmpty()
+            val primary = group.first()
+            val w = invWeights[ticker] ?: (1.0 / tickers.size)
+            val allocIdr = safeCapital * w
+            val p = group.mapNotNull { it.lastPrice?.takeIf { px -> px.isFinite() && px > 0.0 } }.lastOrNull()
+                ?: group.mapNotNull { it.entryPrice.takeIf { px -> px.isFinite() && px > 0.0 } }.average()
+                    .takeIf { it.isFinite() && it > 0.0 }
+                ?: 0.0
+            val costPerLot = p * BeiPricing.SHARES_PER_LOT.toDouble() * (1.0 + BeiPricing.BUY_FEE_RATE)
+            val lots = if (p > 0.0 && costPerLot.isFinite() && costPerLot > 0.0 && allocIdr.isFinite() && allocIdr > 0.0) {
+                floor(allocIdr / costPerLot).toInt().coerceAtLeast(0)
+            } else 0
             InverseVolAllocation(
-                ticker = pos.ticker,
-                sector = sectorMap[pos.ticker] ?: IdxIcSector.INDUSTRIALS,
-                annualizedVolPct = (volMap[pos.ticker] ?: 0.25) * 100.0,
+                ticker = ticker,
+                sector = sectorMap[ticker] ?: IdxIcSector.INDUSTRIALS,
+                annualizedVolPct = (volMap[ticker] ?: 0.25) * 100.0,
                 targetWeightPct = w * 100.0,
                 allocationIdr = allocIdr,
                 recommendedLots = lots,
                 entryPrice = p,
-                stopLoss = pos.stopLoss,
-                takeProfit1 = pos.takeProfit1
+                stopLoss = group.map { it.stopLoss }.filter { it.isFinite() && it > 0.0 }.minOrNull() ?: primary.stopLoss,
+                takeProfit1 = group.map { it.takeProfit1 }.filter { it.isFinite() && it > 0.0 }.maxOrNull() ?: primary.takeProfit1
             )
         }
 
@@ -927,7 +959,9 @@ object SevenLayerProEngine {
             correlationMatrix = corrMatrix,
             targetInvVolWeights = targetAllocations,
             equityCurvePortfolio = portCurve,
-            equityCurveIhsg = ihsgCurve
+            equityCurveIhsg = ihsgCurve,
+            missingReturnTickers = missingReturnTickers,
+            coverageNote = coverageNote
         )
     }
 
@@ -947,55 +981,64 @@ object SevenLayerProEngine {
         perPositionCap: Double = 0.25,
         perSectorCap: Double = 0.40
     ): Map<String, Double> {
-        if (tickers.isEmpty()) return emptyMap()
-        val rawInv = tickers.associateWith { t ->
-            1.0 / (annualizedVolByTicker[t] ?: 0.28).coerceAtLeast(0.08)
+        val uniqueTickers = tickers.distinct()
+        if (uniqueTickers.isEmpty()) return emptyMap()
+        val safePosCap = perPositionCap.takeIf { it.isFinite() && it > 0.0 }?.coerceAtMost(1.0) ?: 0.25
+        val safeSecCap = perSectorCap.takeIf { it.isFinite() && it > 0.0 }?.coerceAtMost(1.0) ?: 0.40
+
+        val rawInv = uniqueTickers.associateWith { t ->
+            val vol = annualizedVolByTicker[t]?.takeIf { it.isFinite() && it > 0.0 } ?: 0.28
+            1.0 / vol.coerceAtLeast(0.08)
         }
         val rawSum = rawInv.values.sum().coerceAtLeast(1e-9)
         val weights = rawInv.mapValues { it.value / rawSum }.toMutableMap()
+        val bySec = uniqueTickers.groupBy { sectorByTicker[it] ?: IdxIcSector.INDUSTRIALS }
 
-        repeat(6) {
-            var excess = 0.0
-            val uncapped = mutableListOf<String>()
-            for (t in tickers) {
+        repeat(8) {
+            for (t in uniqueTickers) {
                 val w = weights[t] ?: 0.0
-                if (w > perPositionCap) {
-                    excess += (w - perPositionCap)
-                    weights[t] = perPositionCap
-                } else if (w < perPositionCap - 1e-6) {
-                    uncapped.add(t)
+                if (w > safePosCap) {
+                    weights[t] = safePosCap
                 }
             }
-            if (excess > 1e-6 && uncapped.isNotEmpty()) {
-                val uSum = uncapped.sumOf { weights[it] ?: 0.0 }.coerceAtLeast(1e-9)
-                uncapped.forEach { t ->
-                    weights[t] = (weights[t] ?: 0.0) + excess * ((weights[t] ?: 0.0) / uSum)
-                }
-            }
-
-            val bySec = tickers.groupBy { sectorByTicker[it] ?: IdxIcSector.INDUSTRIALS }
-            var secExcess = 0.0
-            val eligibleSecTickers = mutableListOf<String>()
             for ((_, members) in bySec) {
                 val secW = members.sumOf { weights[it] ?: 0.0 }
-                if (secW > perSectorCap) {
-                    val scale = perSectorCap / secW
-                    secExcess += (secW - perSectorCap)
+                if (secW > safeSecCap + 1e-9) {
+                    val scale = safeSecCap / secW
                     members.forEach { t -> weights[t] = (weights[t] ?: 0.0) * scale }
-                } else {
-                    eligibleSecTickers.addAll(members)
                 }
             }
-            if (secExcess > 1e-6 && eligibleSecTickers.isNotEmpty()) {
-                val eSum = eligibleSecTickers.sumOf { weights[it] ?: 0.0 }.coerceAtLeast(1e-9)
-                eligibleSecTickers.forEach { t ->
-                    weights[t] = min(perPositionCap, (weights[t] ?: 0.0) + secExcess * ((weights[t] ?: 0.0) / eSum))
-                }
+            val currentSum = weights.values.sum()
+            val slack = 1.0 - currentSum
+            if (slack <= 1e-6) return@repeat
+
+            val sectorSums = bySec.mapValues { (_, members) -> members.sumOf { weights[it] ?: 0.0 } }
+            val eligible = uniqueTickers.filter { t ->
+                val sec = sectorByTicker[t] ?: IdxIcSector.INDUSTRIALS
+                val w = weights[t] ?: 0.0
+                w < safePosCap - 1e-6 && (sectorSums[sec] ?: 0.0) < safeSecCap - 1e-6
+            }
+            if (eligible.isEmpty()) return@repeat
+
+            val eSum = eligible.sumOf { weights[it] ?: 0.0 }.coerceAtLeast(1e-9)
+            for (t in eligible) {
+                val sec = sectorByTicker[t] ?: IdxIcSector.INDUSTRIALS
+                val w = weights[t] ?: 0.0
+                val add = slack * (w / eSum)
+                val posRoom = (safePosCap - w).coerceAtLeast(0.0)
+                val currentSecW = bySec[sec].orEmpty().sumOf { weights[it] ?: 0.0 }
+                val secRoom = (safeSecCap - currentSecW).coerceAtLeast(0.0)
+                weights[t] = w + min(add, min(posRoom, secRoom))
             }
         }
 
-        val finalSum = weights.values.sum().coerceAtLeast(1e-9)
-        return weights.mapValues { it.value / finalSum }
+        // Never renormalize past perPositionCap/perSectorCap; leave unallocated remainder as cash buffer.
+        val finalSum = weights.values.sum()
+        return if (finalSum > 1.0 + 1e-9) {
+            weights.mapValues { it.value / finalSum }
+        } else {
+            weights.toMap()
+        }
     }
 
     fun buildBuyPackage(
@@ -1004,17 +1047,21 @@ object SevenLayerProEngine {
         regime: RegimeResponse?,
         maxStocks: Int = 4
     ): List<InverseVolAllocation> {
+        val safeCapital = capitalIdr.takeIf { it.isFinite() && it > 0.0 } ?: return emptyList()
         val isDefensive = regime?.status?.equals("DEFENSIVE", ignoreCase = true) == true
-        val deployableCapital = capitalIdr * if (isDefensive) 0.45 else 0.90
+        val deployableCapital = safeCapital * if (isDefensive) 0.45 else 0.90
         val picked = candidates
-            .filter { (it.price ?: 0.0) >= 50.0 && !it.vetoCapped }
+            .filter {
+                val px = it.price
+                px != null && px.isFinite() && px >= 50.0 && !it.vetoCapped
+            }
             .sortedByDescending { it.powerScore ?: 0 }
             .take(maxStocks)
         if (picked.isEmpty()) return emptyList()
 
         val volMap = picked.associate { item ->
-            val p = item.price ?: 100.0
-            val sl = item.stopLoss ?: (p * 0.94)
+            val p = item.price?.takeIf { it.isFinite() && it > 0.0 } ?: 100.0
+            val sl = item.stopLoss?.takeIf { it.isFinite() && it > 0.0 } ?: (p * 0.94)
             val stopDistPct = abs(p - sl) / p
             item.ticker to (stopDistPct * 4.0).coerceIn(0.15, 0.65)
         }
@@ -1028,13 +1075,20 @@ object SevenLayerProEngine {
             perSectorCap = 0.50
         )
 
-        return picked.map { item ->
+        return picked.mapNotNull { item ->
             val w = (weights[item.ticker] ?: (1.0 / picked.size)).coerceAtMost(perPositionCap)
             val alloc = deployableCapital * w
-            val entry = BeiPricing.roundToBeiFraction(item.entryPrice ?: item.price ?: 100.0)
-            val sl = BeiPricing.roundToBeiFraction(item.stopLoss ?: (entry * 0.94))
-            val tp1 = BeiPricing.roundToBeiFraction(item.takeProfit1 ?: (entry * 1.09))
-            val lots = floor(alloc / (entry * BeiPricing.SHARES_PER_LOT.toDouble() * (1.0 + BeiPricing.BUY_FEE_RATE))).toInt().coerceAtLeast(0)
+            val rawEntry = item.entryPrice?.takeIf { it.isFinite() && it > 0.0 }
+                ?: item.price?.takeIf { it.isFinite() && it > 0.0 }
+                ?: return@mapNotNull null
+            val entry = BeiPricing.roundToBeiFraction(rawEntry)
+            if (!entry.isFinite() || entry <= 0.0) return@mapNotNull null
+            val sl = BeiPricing.roundToBeiFraction(item.stopLoss?.takeIf { it.isFinite() && it > 0.0 } ?: (entry * 0.94))
+            val tp1 = BeiPricing.roundToBeiFraction(item.takeProfit1?.takeIf { it.isFinite() && it > 0.0 } ?: (entry * 1.09))
+            val costPerLot = entry * BeiPricing.SHARES_PER_LOT.toDouble() * (1.0 + BeiPricing.BUY_FEE_RATE)
+            val lots = if (costPerLot.isFinite() && costPerLot > 0.0 && alloc.isFinite() && alloc > 0.0) {
+                floor(alloc / costPerLot).toInt().coerceAtLeast(0)
+            } else 0
             InverseVolAllocation(
                 ticker = item.ticker,
                 sector = secMap[item.ticker] ?: IdxIcSector.INDUSTRIALS,
@@ -1091,14 +1145,21 @@ object SevenLayerProEngine {
         position: PortfolioPositionEntity,
         latestScreenerItem: ScreenerItemDto?
     ): PositionThesisEvaluation {
-        val currentPrice = latestScreenerItem?.price ?: position.lastPrice ?: position.entryPrice
-        val pnlPct = if (position.entryPrice > 0) ((currentPrice - position.entryPrice) / position.entryPrice) * 100.0 else 0.0
+        val currentPrice = latestScreenerItem?.price?.takeIf { it.isFinite() && it > 0.0 }
+            ?: position.lastPrice?.takeIf { it.isFinite() && it > 0.0 }
+            ?: position.entryPrice.takeIf { it.isFinite() && it > 0.0 }
+            ?: 0.0
+        val pnlPct = if (position.entryPrice.isFinite() && position.entryPrice > 0.0 && currentPrice > 0.0) {
+            ((currentPrice - position.entryPrice) / position.entryPrice) * 100.0
+        } else 0.0
         val verdict = latestScreenerItem?.verdict?.uppercase()
         val ps = latestScreenerItem?.powerScore
         val vetoed = latestScreenerItem?.vetoCapped == true
+        val hasValidSl = position.stopLoss.isFinite() && position.stopLoss > 0.0
+        val hasValidTp1 = position.takeProfit1.isFinite() && position.takeProfit1 > 0.0
 
         val (status, reason, hint) = when {
-            currentPrice <= position.stopLoss -> Triple(
+            hasValidSl && currentPrice > 0.0 && currentPrice <= position.stopLoss -> Triple(
                 ThesisStatus.GUGUR,
                 "Harga (${BeiPricing.formatPriceIdr(currentPrice)}) sudah menyentuh/jebol Stop Loss ${BeiPricing.formatPriceIdr(position.stopLoss)}.",
                 "Eksekusi disiplin cut loss sesuai Kill Criteria."
@@ -1108,7 +1169,7 @@ object SevenLayerProEngine {
                 "Muncul Veto Keras atau verdict berubah ke HINDARI (PowerScore ${ps ?: "-"}).",
                 "Pertimbangkan kurangi/tutup posisi untuk lindungi modal."
             )
-            currentPrice >= position.takeProfit1 -> Triple(
+            hasValidTp1 && currentPrice > 0.0 && currentPrice >= position.takeProfit1 -> Triple(
                 ThesisStatus.MENGUAT,
                 "Harga sudah melampaui TP1 (${BeiPricing.formatPriceIdr(position.takeProfit1)}) dengan profit ${fmt1(pnlPct)}%.",
                 "Ambil profit parsial 50% dan naikkan SL ke BEP+0,40% / Chandelier."

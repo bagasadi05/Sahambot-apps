@@ -1259,11 +1259,12 @@ object InstitutionalQuantEngine {
         isFca: Boolean = false,
         maxAllocationPct: Double = 20.0
     ): KellySizingReport {
-        val p = (winRatePct / 100.0).coerceIn(0.0, 1.0)
+        val safeWinRate = winRatePct.takeIf { it.isFinite() } ?: 0.0
+        val p = (safeWinRate / 100.0).coerceIn(0.0, 1.0)
         val win = avgWinPct.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         val loss = abs(avgLossPct).takeIf { it.isFinite() && it > 0.0 } ?: 0.0
 
-        if (win <= 0.0 || loss <= 0.0 || capitalIdr <= 0.0) {
+        if (win <= 0.0 || loss <= 0.0 || !capitalIdr.isFinite() || capitalIdr <= 0.0) {
             return KellySizingReport(
                 winRatePct = p * 100.0,
                 avgWinPct = win,
@@ -1281,17 +1282,19 @@ object InstitutionalQuantEngine {
 
         val payoff = win / loss
         val rawKellyFraction = p - ((1.0 - p) / payoff)
-        val hasEdge = rawKellyFraction > 0.0
-        val fullKellyPct = (rawKellyFraction * 100.0).coerceIn(0.0, 100.0)
+        val hasEdge = rawKellyFraction.isFinite() && rawKellyFraction > 0.0
+        val fullKellyPct = if (hasEdge) (rawKellyFraction * 100.0).coerceIn(0.0, 100.0) else 0.0
         val halfKellyPct = fullKellyPct * 0.5
-        val cap = maxAllocationPct.coerceIn(1.0, 100.0)
+        val cap = (maxAllocationPct.takeIf { it.isFinite() } ?: 20.0).coerceIn(1.0, 100.0)
         val cappedPct = halfKellyPct.coerceIn(0.0, cap)
         val allocatedCapital = capitalIdr * (cappedPct / 100.0)
 
         val lots = if (hasEdge && entryPrice != null && entryPrice.isFinite() && entryPrice > 0.0) {
             val roundedEntry = BeiPricing.roundToBeiFraction(entryPrice)
             val costPerLot = roundedEntry * BeiPricing.SHARES_PER_LOT * (1.0 + BeiPricing.BUY_FEE_RATE)
-            val allocLots = if (costPerLot > 0.0) floor(allocatedCapital / costPerLot).toInt().coerceAtLeast(0) else 0
+            val allocLots = if (costPerLot.isFinite() && costPerLot > 0.0 && allocatedCapital.isFinite()) {
+                floor(allocatedCapital / costPerLot).toInt().coerceAtLeast(0)
+            } else 0
             if (stopLoss != null && stopLoss.isFinite() && stopLoss > 0.0 && stopLoss < roundedEntry) {
                 // Also respect ARB gap risk if FCA/tight board by capping risk at 2% of total capital
                 val riskBudgetPct = if (BeiPricing.isArbGapRisk(roundedEntry, stopLoss, isFca)) 1.0 else 2.0
@@ -1303,7 +1306,7 @@ object InstitutionalQuantEngine {
                     rawTp1 = roundedEntry * (1.0 + win / 100.0),
                     isFca = isFca
                 )
-                if (slPlan.riskBasedLots > 0) min(allocLots, slPlan.riskBasedLots) else allocLots
+                if (slPlan.riskBasedLots > 0) min(allocLots, slPlan.riskBasedLots) else 0
             } else {
                 allocLots
             }

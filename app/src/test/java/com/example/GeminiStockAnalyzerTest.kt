@@ -390,4 +390,55 @@ class GeminiStockAnalyzerTest {
         assertTrue(analyzer.shouldAttemptFallbackModel(IllegalStateException("429 RESOURCE_EXHAUSTED")))
         assertTrue(analyzer.shouldAttemptFallbackModel(IllegalStateException("400 Invalid argument: thinkingConfig")))
     }
+
+    @Test
+    fun parseStockDecisionJson_handlesFloatConfidencePctAndMarkdownFences() {
+        val fencedFloatJson = """
+            Berikut analisis terstruktur:
+            ```json
+            {
+              "verdict": "BUY",
+              "confidencePct": 78.5,
+              "horizonLabel": "Swing 5-10 Hari",
+              "executiveSummary": "Momentum kuat.",
+              "buySellActionPlan": "Cicil beli.",
+              "entryGuidance": "Rp 2.800",
+              "stopLossGuidance": "Rp 2.660",
+              "takeProfitGuidance": "Rp 3.000",
+              "bullishDrivers": ["Tren naik"],
+              "riskWarnings": ["Resisten dekat"]
+            }
+            ```
+        """.trimIndent()
+
+        val decision = analyzer.parseStockDecisionJson("BRIS", fencedFloatJson, "15:55 WIB")
+        assertEquals(AiVerdict.BUY, decision.verdict)
+        assertEquals(79, decision.confidencePct)
+
+        val fencedScreener = """
+            ```json
+            {
+              "marketTone": "Konstruktif.",
+              "regimeAdvice": "Selektif.",
+              "topBuyPicks": [{"ticker": "BRIS", "verdictTag": "BELI", "rationale": "Kuat"}]
+            }
+            ```
+        """.trimIndent()
+        val briefing = analyzer.parseScreenerBriefingJson(fencedScreener, "15:56 WIB")
+        assertEquals(1, briefing.topBuyPicks.size)
+        assertEquals("BRIS", briefing.topBuyPicks.first().ticker)
+
+        val fencedPortfolio = """
+            ```json
+            {
+              "overallHealth": "Sehat.",
+              "riskAlert": "Aman.",
+              "positionAdvices": [{"ticker": "BRIS", "action": "HOLD", "rationale": "Di atas SL"}]
+            }
+            ```
+        """.trimIndent()
+        val audit = analyzer.parsePortfolioAuditJson(fencedPortfolio, "15:57 WIB")
+        assertEquals(1, audit.positionAdvices.size)
+        assertEquals("HOLD", audit.positionAdvices.first().action)
+    }
 }

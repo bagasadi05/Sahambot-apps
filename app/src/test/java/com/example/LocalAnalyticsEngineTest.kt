@@ -382,7 +382,7 @@ class LocalAnalyticsEngineTest {
         assertNotNull(defensive.detailResponse.fiftyTwoWeekLow)
         assertNotNull(defensive.detailResponse.levels?.trailingStopChandelier)
         assertNotNull(defensive.detailResponse.levels?.netRiskRewardRatio)
-        assertEquals(25.0, defensive.detailResponse.levels?.arbLimitPct ?: 0.0, 0.01)
+        assertEquals(15.0, defensive.detailResponse.levels?.arbLimitPct ?: 0.0, 0.01)
         assertNotNull(defensive.detailResponse.backtest?.expectancyPct)
 
         val weeklyCandles = LocalAnalyticsEngine.buildWeeklyChartCandles(stockBars)
@@ -481,5 +481,30 @@ class LocalAnalyticsEngineTest {
         assertEquals(7.5, metrics.bestTradePct ?: 0.0, 0.01)
         assertEquals(-5.0, metrics.worstTradePct ?: 0.0, 0.01)
         assertEquals(7.0, metrics.avgHoldingDays, 0.01)
+    }
+
+    @Test
+    fun `computeSma recovers cleanly after NaN exits window and empty bars are guarded`() {
+        val values = listOf(10.0, 20.0, Double.NaN, 40.0, 50.0, 60.0)
+        val sma3 = LocalAnalyticsEngine.computeSma(values, 3)
+        assertEquals(null, sma3[0])
+        assertEquals(null, sma3[1])
+        assertEquals(null, sma3[2])
+        assertEquals(null, sma3[3])
+        assertEquals(null, sma3[4])
+        assertEquals(50.0, sma3[5] ?: 0.0, 1e-6)
+
+        val emptyAnalysis = LocalAnalyticsEngine.analyzeStock(
+            ticker = "BBCA",
+            name = "BCA",
+            sector = "Financials",
+            board = "Utama",
+            isSyariah = false,
+            bars = emptyList(),
+            ihsgBars = emptyList(),
+            regimeStatus = "RISK_ON"
+        )
+        assertEquals("TUNGGU", emptyAnalysis.screenerItem.verdict)
+        assertTrue(emptyAnalysis.detailResponse.candles.isEmpty())
     }
 }

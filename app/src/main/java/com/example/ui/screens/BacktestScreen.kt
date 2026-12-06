@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -127,6 +128,48 @@ fun BacktestScreen(
     var tickerInput by rememberSaveable { mutableStateOf("") }
     var tradeFilter by rememberSaveable { mutableStateOf(TradeLogFilter.ALL) }
     var showAllTrades by rememberSaveable { mutableStateOf(false) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
+
+    if (showClearHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryDialog = false },
+            containerColor = SlateSurface,
+            title = {
+                Text(
+                    text = "Hapus Semua Riwayat?",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Seluruh ${uiState.runs.size} riwayat backtest untuk strategi ${uiState.selectedStrategy.label} akan dihapus permanen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearHistoryDialog = false
+                        onClearStrategyHistory()
+                    }
+                ) {
+                    Text(
+                        text = "Hapus Semua",
+                        fontWeight = FontWeight.Bold,
+                        color = CoralBearish
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryDialog = false }) {
+                    Text(text = "Batal", color = TextSecondary)
+                }
+            }
+        )
+    }
 
     val filteredTrades = remember(uiState.trades, tradeFilter) {
         when (tradeFilter) {
@@ -480,7 +523,7 @@ fun BacktestScreen(
                         }
                     }
                     TextButton(
-                        onClick = onClearStrategyHistory,
+                        onClick = { showClearHistoryDialog = true },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("backtest_clear_strategy_button")

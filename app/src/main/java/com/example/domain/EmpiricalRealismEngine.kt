@@ -533,11 +533,11 @@ object EmpiricalRealismEngine {
         }
 
         val tickFraction = if (safePrice > 0.0) BeiPricing.fractionForPrice(safePrice) else 1
-        // Official BEI symmetric ARA/ARB limits: 10% FCA/PPK; 35% (50..200), 25% (>200..5000), 20% (>5000)
-        val arbLimitPct = if (safePrice > 0.0) BeiPricing.arbLimitPctForPrice(safePrice, isFca) else {
-            if (isFca) BeiPricing.ARB_FCA_LIMIT_PCT else BeiPricing.ARB_MID_TIER_PCT
+        // Official BEI asymmetric ARA/ARB limits (eff. 8 Apr 2025): 10% FCA/PPK; ARA 35%/25%/20%, ARB 15% flat
+        val arbLimitPct = BeiPricing.arbLimitPctForPrice(safePrice, isFca)
+        val araLimitPct = if (safePrice > 0.0) BeiPricing.araLimitPctForPrice(safePrice, isFca) else {
+            if (isFca) BeiPricing.ARB_FCA_LIMIT_PCT else BeiPricing.ARA_MID_TIER_PCT
         }
-        val araLimitPct = arbLimitPct
 
         val araPriceIdr = if (safePrice > 0.0) {
             BeiPricing.roundToBeiFraction(safePrice * (1.0 + araLimitPct / 100.0), BeiRoundingMode.FLOOR)

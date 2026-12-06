@@ -97,7 +97,7 @@ private const val CHAT_PROXY_SYSTEM_PROMPT =
 @JsonClass(generateAdapter = true)
 internal data class RawAiStockDecisionJson(
     val verdict: String? = null,
-    val confidencePct: Int? = null,
+    val confidencePct: Double? = null,
     val horizonLabel: String? = null,
     val executiveSummary: String? = null,
     val buySellActionPlan: String? = null,
@@ -535,12 +535,12 @@ class GeminiStockAnalyzer {
                 operationLabel = "stock:${detail.ticker}",
                 primaryBlock = {
                     val jsonText = collectStructuredStream(stockDecisionModel, prompt)
-                    val parsed = parseStockDecisionJson(detail.ticker, jsonText, nowWibLabel())
+                    val parsed = parseStockDecisionJson(detail.ticker, cleanJsonPayload(jsonText), nowWibLabel())
                     applyStrictGuardrails(parsed, detail, regime, userSettings, stockbit)
                 },
                 fallbackBlock = {
                     val jsonText = collectStructuredStream(stockDecisionFallbackModel, prompt)
-                    val parsed = parseStockDecisionJson(detail.ticker, jsonText, nowWibLabel())
+                    val parsed = parseStockDecisionJson(detail.ticker, cleanJsonPayload(jsonText), nowWibLabel())
                     applyStrictGuardrails(parsed, detail, regime, userSettings, stockbit)
                 }
             )
@@ -623,12 +623,12 @@ class GeminiStockAnalyzer {
                 operationLabel = "screener",
                 primaryBlock = {
                     val jsonText = collectStructuredStream(screenerBriefingModel, prompt)
-                    val parsed = parseScreenerBriefingJson(jsonText, nowWibLabel(), allowedTickers)
+                    val parsed = parseScreenerBriefingJson(cleanJsonPayload(jsonText), nowWibLabel(), allowedTickers)
                     postFilterCloudScreenerBriefing(parsed, eligibleBuyTickers, allowedTickers)
                 },
                 fallbackBlock = {
                     val jsonText = collectStructuredStream(screenerBriefingFallbackModel, prompt)
-                    val parsed = parseScreenerBriefingJson(jsonText, nowWibLabel(), allowedTickers)
+                    val parsed = parseScreenerBriefingJson(cleanJsonPayload(jsonText), nowWibLabel(), allowedTickers)
                     postFilterCloudScreenerBriefing(parsed, eligibleBuyTickers, allowedTickers)
                 }
             )
@@ -690,11 +690,11 @@ class GeminiStockAnalyzer {
                 operationLabel = "portfolio",
                 primaryBlock = {
                     val jsonText = collectStructuredStream(portfolioAuditModel, prompt)
-                    parsePortfolioAuditJson(jsonText, nowWibLabel())
+                    parsePortfolioAuditJson(cleanJsonPayload(jsonText), nowWibLabel())
                 },
                 fallbackBlock = {
                     val jsonText = collectStructuredStream(portfolioAuditFallbackModel, prompt)
-                    parsePortfolioAuditJson(jsonText, nowWibLabel())
+                    parsePortfolioAuditJson(cleanJsonPayload(jsonText), nowWibLabel())
                 }
             )
             clearAppCheckCloudDegraded()
@@ -2295,12 +2295,12 @@ class GeminiStockAnalyzer {
         jsonString: String,
         generatedAtWib: String
     ): AiStockDecision {
-        val obj = decisionAdapter.fromJson(jsonString.trim())
+        val obj = decisionAdapter.fromJson(cleanJsonPayload(jsonString))
             ?: throw IllegalStateException("Gagal mem-parsing respons keputusan Gemini.")
         return AiStockDecision(
             ticker = normalizeTicker(ticker).ifEmpty { ticker.uppercase().trim() },
             verdict = AiVerdict.fromRaw(obj.verdict),
-            confidencePct = (obj.confidencePct ?: 50).coerceIn(0, 100),
+            confidencePct = (obj.confidencePct?.takeIf { it.isFinite() }?.roundToInt() ?: 50).coerceIn(0, 100),
             horizonLabel = obj.horizonLabel?.takeIf { it.isNotBlank() } ?: "Swing Trading BEI",
             executiveSummary = obj.executiveSummary?.takeIf { it.isNotBlank() } ?: "Analisis tidak tersedia.",
             buySellActionPlan = obj.buySellActionPlan?.takeIf { it.isNotBlank() } ?: "-",
@@ -2321,7 +2321,7 @@ class GeminiStockAnalyzer {
         generatedAtWib: String,
         validTickers: Set<String> = emptySet()
     ): AiScreenerBriefing {
-        val obj = screenerAdapter.fromJson(jsonString.trim())
+        val obj = screenerAdapter.fromJson(cleanJsonPayload(jsonString))
             ?: throw IllegalStateException("Gagal mem-parsing respons kurasi screener Gemini.")
         return AiScreenerBriefing(
             marketTone = obj.marketTone?.takeIf { it.isNotBlank() } ?: "-",
@@ -2338,7 +2338,7 @@ class GeminiStockAnalyzer {
         jsonString: String,
         generatedAtWib: String
     ): AiPortfolioAudit {
-        val obj = portfolioAdapter.fromJson(jsonString.trim())
+        val obj = portfolioAdapter.fromJson(cleanJsonPayload(jsonString))
             ?: throw IllegalStateException("Gagal mem-parsing respons audit portofolio Gemini.")
         val advices = obj.positionAdvices.orEmpty().mapNotNull { item ->
             val ticker = normalizeTicker(item.ticker)

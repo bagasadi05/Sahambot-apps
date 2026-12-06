@@ -329,27 +329,39 @@ object NineTypeAlertEvaluator {
     }
 
     /**
-     * (6) MA_CROSS: GOLDEN_CROSS / DEATH_CROSS / NONE / UNKNOWN for SMA50 vs SMA200 or SMA20 vs SMA50.
-     * Uses distinct status keys (`MA_CROSS_50_200_<ticker>` vs `MA_CROSS_20_50_<ticker>`) and strict
-     * crossing inequalities to avoid touch-and-bounce false positives.
+     * (6) MA_CROSS pairs: evaluates both `MA_CROSS_50_200_<ticker>` and `MA_CROSS_20_50_<ticker>`
+     * independently so both status keys reset cleanly to `NONE` when no cross is active.
      */
-    fun evaluateMaCross(
+    fun evaluateMaCrossPairs(
         ticker: String,
         bars: List<RawBar>
-    ): EvaluatedAlertSignal {
+    ): List<EvaluatedAlertSignal> {
         val cleanTicker = normalizeTicker(ticker)
-        val defaultStatusKey = "MA_CROSS_$cleanTicker"
+        val key50_200 = "MA_CROSS_50_200_$cleanTicker"
+        val key20_50 = "MA_CROSS_20_50_$cleanTicker"
 
         if (bars.size < 51) {
-            return EvaluatedAlertSignal(
-                statusKey = defaultStatusKey,
-                alertType = NineTypeAlertType.MA_CROSS,
-                ticker = cleanTicker,
-                state = "UNKNOWN",
-                isActionable = false,
-                notifyOnInitialBaseline = true,
-                title = "MA Cross $cleanTicker",
-                body = "Histori bar $cleanTicker belum cukup (<51 hari) untuk deteksi persilangan MA."
+            return listOf(
+                EvaluatedAlertSignal(
+                    statusKey = key50_200,
+                    alertType = NineTypeAlertType.MA_CROSS,
+                    ticker = cleanTicker,
+                    state = "UNKNOWN",
+                    isActionable = false,
+                    notifyOnInitialBaseline = true,
+                    title = "MA Cross $cleanTicker (SMA50/SMA200)",
+                    body = "Histori bar $cleanTicker belum cukup (<51 hari) untuk deteksi persilangan MA."
+                ),
+                EvaluatedAlertSignal(
+                    statusKey = key20_50,
+                    alertType = NineTypeAlertType.MA_CROSS,
+                    ticker = cleanTicker,
+                    state = "UNKNOWN",
+                    isActionable = false,
+                    notifyOnInitialBaseline = true,
+                    title = "MA Cross $cleanTicker (SMA20/SMA50)",
+                    body = "Histori bar $cleanTicker belum cukup (<51 hari) untuk deteksi persilangan MA."
+                )
             )
         }
 
@@ -357,12 +369,6 @@ object NineTypeAlertEvaluator {
         val lastIdx = closes.lastIndex
         val prevIdx = lastIdx - 1
         val sma50 = LocalAnalyticsEngine.computeSma(closes, 50)
-
-        var state = "NONE"
-        var pairLabel = ""
-        var resolvedStatusKey = defaultStatusKey
-        var fastVal = 0.0
-        var slowVal = 0.0
 
         fun priorSignBeforeEquality(fast: List<Double?>, slow: List<Double?>, fromIdx: Int): Int {
             for (i in fromIdx downTo 0) {
@@ -375,86 +381,112 @@ object NineTypeAlertEvaluator {
             return 0
         }
 
-        // Priority 1: Major institutional cross (SMA50 vs SMA200)
-        if (closes.size >= 201) {
-            val sma200 = LocalAnalyticsEngine.computeSma(closes, 200)
-            val prev50 = sma50[prevIdx]
-            val curr50 = sma50[lastIdx]
-            val prev200 = sma200[prevIdx]
-            val curr200 = sma200[lastIdx]
-            if (prev50 != null && curr50 != null && prev200 != null && curr200 != null) {
-                val priorSign = priorSignBeforeEquality(sma50, sma200, prevIdx)
+        fun buildPairSignal(
+            statusKey: String,
+            pairLabel: String,
+            fast: List<Double?>,
+            slow: List<Double?>,
+            hasEnoughBars: Boolean
+        ): EvaluatedAlertSignal {
+            if (!hasEnoughBars) {
+                return EvaluatedAlertSignal(
+                    statusKey = statusKey,
+                    alertType = NineTypeAlertType.MA_CROSS,
+                    ticker = cleanTicker,
+                    state = "UNKNOWN",
+                    isActionable = false,
+                    notifyOnInitialBaseline = true,
+                    title = "MA Cross $cleanTicker ($pairLabel)",
+                    body = "Histori bar $cleanTicker belum cukup untuk deteksi persilangan $pairLabel."
+                )
+            }
+            val prevFast = fast[prevIdx]
+            val currFast = fast[lastIdx]
+            val prevSlow = slow[prevIdx]
+            val currSlow = slow[lastIdx]
+            var state = "NONE"
+            var fastVal = 0.0
+            var slowVal = 0.0
+            if (prevFast != null && currFast != null && prevSlow != null && currSlow != null &&
+                prevFast.isFinite() && currFast.isFinite() && prevSlow.isFinite() && currSlow.isFinite()
+            ) {
+                val priorSign = priorSignBeforeEquality(fast, slow, prevIdx)
                 when {
-                    prev50 <= prev200 && curr50 > curr200 && priorSign <= 0 -> {
+                    prevFast <= prevSlow && currFast > currSlow && priorSign <= 0 -> {
                         state = "GOLDEN_CROSS"
-                        pairLabel = "SMA50/SMA200"
-                        resolvedStatusKey = "MA_CROSS_50_200_$cleanTicker"
-                        fastVal = curr50
-                        slowVal = curr200
+                        fastVal = currFast
+                        slowVal = currSlow
                     }
-                    prev50 >= prev200 && curr50 < curr200 && priorSign >= 0 -> {
+                    prevFast >= prevSlow && currFast < currSlow && priorSign >= 0 -> {
                         state = "DEATH_CROSS"
-                        pairLabel = "SMA50/SMA200"
-                        resolvedStatusKey = "MA_CROSS_50_200_$cleanTicker"
-                        fastVal = curr50
-                        slowVal = curr200
+                        fastVal = currFast
+                        slowVal = currSlow
                     }
                 }
             }
-        }
-
-        // Priority 2: Swing cross (SMA20 vs SMA50)
-        if (state == "NONE") {
-            val sma20 = LocalAnalyticsEngine.computeSma(closes, 20)
-            val prev20 = sma20[prevIdx]
-            val curr20 = sma20[lastIdx]
-            val prev50 = sma50[prevIdx]
-            val curr50 = sma50[lastIdx]
-            if (prev20 != null && curr20 != null && prev50 != null && curr50 != null) {
-                val priorSign = priorSignBeforeEquality(sma20, sma50, prevIdx)
-                when {
-                    prev20 <= prev50 && curr20 > curr50 && priorSign <= 0 -> {
-                        state = "GOLDEN_CROSS"
-                        pairLabel = "SMA20/SMA50"
-                        resolvedStatusKey = "MA_CROSS_20_50_$cleanTicker"
-                        fastVal = curr20
-                        slowVal = curr50
-                    }
-                    prev20 >= prev50 && curr20 < curr50 && priorSign >= 0 -> {
-                        state = "DEATH_CROSS"
-                        pairLabel = "SMA20/SMA50"
-                        resolvedStatusKey = "MA_CROSS_20_50_$cleanTicker"
-                        fastVal = curr20
-                        slowVal = curr50
-                    }
-                }
+            val title = when (state) {
+                "GOLDEN_CROSS" -> "Golden Cross $cleanTicker ($pairLabel)"
+                "DEATH_CROSS" -> "Death Cross $cleanTicker ($pairLabel)"
+                else -> "MA Cross $cleanTicker ($pairLabel)"
             }
+            val body = when (state) {
+                "GOLDEN_CROSS" ->
+                    "$cleanTicker membentuk Golden Cross $pairLabel (${BeiPricing.formatPriceIdr(fastVal)} memotong naik ${BeiPricing.formatPriceIdr(slowVal)})."
+                "DEATH_CROSS" ->
+                    "$cleanTicker membentuk Death Cross $pairLabel (${BeiPricing.formatPriceIdr(fastVal)} memotong turun ${BeiPricing.formatPriceIdr(slowVal)})."
+                else ->
+                    "Tidak ada persilangan $pairLabel pada $cleanTicker."
+            }
+            return EvaluatedAlertSignal(
+                statusKey = statusKey,
+                alertType = NineTypeAlertType.MA_CROSS,
+                ticker = cleanTicker,
+                state = state,
+                isActionable = state != "NONE",
+                notifyOnInitialBaseline = true,
+                title = title,
+                body = body
+            )
         }
 
-        val title = when (state) {
-            "GOLDEN_CROSS" -> "Golden Cross $cleanTicker ($pairLabel)"
-            "DEATH_CROSS" -> "Death Cross $cleanTicker ($pairLabel)"
-            else -> "MA Cross $cleanTicker"
-        }
-        val body = when (state) {
-            "GOLDEN_CROSS" ->
-                "$cleanTicker membentuk Golden Cross $pairLabel (${BeiPricing.formatPriceIdr(fastVal)} memotong naik ${BeiPricing.formatPriceIdr(slowVal)})."
-            "DEATH_CROSS" ->
-                "$cleanTicker membentuk Death Cross $pairLabel (${BeiPricing.formatPriceIdr(fastVal)} memotong turun ${BeiPricing.formatPriceIdr(slowVal)})."
-            else ->
-                "Tidak ada persilangan SMA20/SMA50 maupun SMA50/SMA200 pada $cleanTicker."
-        }
+        val sma200 = if (closes.size >= 201) LocalAnalyticsEngine.computeSma(closes, 200) else emptyList()
+        val sma20 = LocalAnalyticsEngine.computeSma(closes, 20)
 
-        return EvaluatedAlertSignal(
-            statusKey = resolvedStatusKey,
-            alertType = NineTypeAlertType.MA_CROSS,
-            ticker = cleanTicker,
-            state = state,
-            isActionable = state != "NONE",
-            notifyOnInitialBaseline = true,
-            title = title,
-            body = body
+        val majorSignal = buildPairSignal(
+            statusKey = key50_200,
+            pairLabel = "SMA50/SMA200",
+            fast = sma50,
+            slow = sma200,
+            hasEnoughBars = closes.size >= 201
         )
+        val swingSignal = buildPairSignal(
+            statusKey = key20_50,
+            pairLabel = "SMA20/SMA50",
+            fast = sma20,
+            slow = sma50,
+            hasEnoughBars = true
+        )
+        return listOf(majorSignal, swingSignal)
+    }
+
+    /**
+     * (6) MA_CROSS: GOLDEN_CROSS / DEATH_CROSS / NONE / UNKNOWN for SMA50 vs SMA200 (priority 1)
+     * or SMA20 vs SMA50 (priority 2). Uses distinct status keys (`MA_CROSS_50_200_<ticker>` vs
+     * `MA_CROSS_20_50_<ticker>`) and strict crossing inequalities to avoid touch-and-bounce false positives.
+     */
+    fun evaluateMaCross(
+        ticker: String,
+        bars: List<RawBar>
+    ): EvaluatedAlertSignal {
+        val pairs = evaluateMaCrossPairs(ticker = ticker, bars = bars)
+        val major = pairs[0]
+        val swing = pairs[1]
+        return when {
+            major.isActionable -> major
+            swing.isActionable -> swing
+            bars.size >= 201 -> major
+            else -> swing
+        }
     }
 
     /**
@@ -592,6 +624,8 @@ object NineTypeAlertEvaluator {
 
     /**
      * Convenience batch evaluator for the 3 OHLCV-based alert types (VCP_BREAKOUT, RSI_DIVERGENCE, MA_CROSS).
+     * Emits both MA_CROSS pair keys (`MA_CROSS_50_200_<ticker>` and `MA_CROSS_20_50_<ticker>`) so
+     * persisted cross states reset cleanly to `NONE` when no cross is active.
      */
     fun evaluateOhlcvSignals(
         ticker: String,
@@ -599,7 +633,6 @@ object NineTypeAlertEvaluator {
         isBollingerSqueeze: Boolean = false
     ): List<EvaluatedAlertSignal> = listOf(
         evaluateVcpBreakout(ticker = ticker, bars = bars, isBollingerSqueeze = isBollingerSqueeze),
-        evaluateRsiDivergence(ticker = ticker, bars = bars),
-        evaluateMaCross(ticker = ticker, bars = bars)
-    )
+        evaluateRsiDivergence(ticker = ticker, bars = bars)
+    ) + evaluateMaCrossPairs(ticker = ticker, bars = bars)
 }

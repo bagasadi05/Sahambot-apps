@@ -31,6 +31,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Penjadwalan Otomatis Patuh Kebijakan Google Play (tanpa USE_EXACT_ALARM / foreground service):
@@ -89,7 +90,7 @@ class ScheduledMarketAutomationWorker(
             // Never reschedule when cancelled (e.g., user disabled the feature in Settings).
             throw e
         } catch (_: Exception) {
-            if (runAttemptCount < 2) {
+            if (runAttemptCount + 1 < MAX_TOTAL_ATTEMPTS) {
                 willRetry = true
             }
         }
@@ -135,6 +136,9 @@ class ScheduledMarketAutomationWorker(
     private suspend fun runMorningBriefing(app: SahamBotApplication) {
         val regime = runSuspendCatching { (app.repository.fetchRegime(forceRefresh = true) as? RepoResult.Success)?.data }.getOrNull()
         val macroNews = runSuspendCatching { app.sevenLayerCoordinator.fetchMacroNewsSummary(forceRefresh = true) }.getOrNull()
+        if (regime == null && macroNews == null) {
+            throw IllegalStateException("Gagal mengambil data rezim IHSG dan berita makro (offline/timeout).")
+        }
 
         val regimeLabel = regime?.label ?: "Netral"
         val isDefensive = regime?.status?.equals("DEFENSIVE", ignoreCase = true) == true
@@ -159,6 +163,9 @@ class ScheduledMarketAutomationWorker(
 
     private suspend fun runClosingBriefing(app: SahamBotApplication) {
         val regime = runSuspendCatching { (app.repository.fetchRegime(forceRefresh = true) as? RepoResult.Success)?.data }.getOrNull()
+        if (regime == null) {
+            throw IllegalStateException("Gagal mengambil data penutupan IHSG untuk laporan 16:15 WIB (offline/timeout).")
+        }
 
         runSuspendCatching { app.sevenLayerCoordinator.evaluateAndBuildLiveScorecard() }
 
@@ -194,73 +201,25 @@ class ScheduledMarketAutomationWorker(
         preloadedRegime: RegimeResponse? = null
     ): NineTypeSweepSummary {
         var notifiedCount = 0
-        val db = app.database
+        var activePositionCount = 0
+        withTimeoutOrNull(NINE_TYPE_SWEEP_TIMEOUT_MS) {
+            val db = app.database
 
-        val activeAlerts = runSuspendCatching { db.priceAlertDao().getActiveAlerts() }.getOrDefault(emptyList())
-        val positions = runSuspendCatching { db.portfolioDao().getAllOnce() }.getOrDefault(emptyList())
-        val activePositions = positions.filter { it.status == "MATCHED" && it.lots > 0 }
-        val watchlist = runSuspendCatching { db.watchlistDao().getAllOnce() }.getOrDefault(emptyList())
-        val dividends = runSuspendCatching { db.dividendDao().getAllOnce() }.getOrDefault(emptyList())
-        val regime = preloadedRegime
-            ?: runSuspendCatching { (app.repository.fetchRegime(forceRefresh = false) as? RepoResult.Success)?.data }.getOrNull()
+            val positions = runSuspendCatching { db.portfolioDao().getAllOnce() }.getOrDefault(emptyList())
+            val activePositions = positions.filter { it.status == "MATCHED" && it.lots > 0 }
+            activePositionCount = activePositions.size
+            val watchlist = runSuspendCatching { db.watchlistDao().getAllOnce() }.getOrDefault(emptyList())
+            val dividends = runSuspendCatching { db.dividendDao().getAllOnce() }.getOrDefault(emptyList())
+            val regime = preloadedRegime
+                ?: runSuspendCatching { (app.repository.fetchRegime(forceRefresh = false) as? RepoResult.Success)?.data }.getOrNull()
 
-        // Fetch fresh batch spark prices for active alerts + portfolio positions
-        val quoteTickers = (activeAlerts.map { it.ticker } + activePositions.map { it.ticker })
-            .map { NineTypeAlertEvaluator.normalizeTicker(it) }
-            .filter { it.isNotBlank() }
-            .distinct()
-        val sparkQuotes = if (quoteTickers.isNotEmpty()) {
-            runSuspendCatching { YahooFinanceClient.fetchBatchSparkQuotes(quoteTickers) }.getOrDefault(emptyMap())
-        } else {
-            emptyMap()
-        }
-        val watchlistPrices = watchlist
-            .mapNotNull { w -> w.lastPrice?.let { NineTypeAlertEvaluator.normalizeTicker(w.ticker) to it } }
-            .toMap()
-
-        // (1) PRICE_TARGET
-        val nowMs = System.currentTimeMillis()
-        activeAlerts.forEach { alert ->
-            val clean = NineTypeAlertEvaluator.normalizeTicker(alert.ticker)
-            val currentPrice = sparkQuotes[clean]?.lastPrice ?: watchlistPrices[clean] ?: return@forEach
-            val signal = NineTypeAlertEvaluator.evaluatePriceTarget(
-                ticker = alert.ticker,
-                currentPrice = currentPrice,
-                targetPrice = alert.targetPrice,
-                condition = alert.condition,
-                alertId = alert.id,
-                notes = alert.notes
-            )
-            if (processEvaluatedSignal(app, signal)) {
-                notifiedCount++
+            // (1) PRICE_TARGET & (2) SL_TP_BREACH: delegated to StockRepository (single source of truth)
+            val priceCheckSummary = runSuspendCatching {
+                app.repository.checkAllActivePriceAlertsNow()
+            }.getOrNull()?.getOrNull()
+            if (priceCheckSummary != null) {
+                notifiedCount += priceCheckSummary.triggeredAlerts.size
             }
-            if (signal.isActionable) {
-                runSuspendCatching {
-                    db.priceAlertDao().updateLastKnownState(alert.id, signal.state)
-                    db.priceAlertDao().markTriggered(alert.id, nowMs, currentPrice)
-                }
-            }
-        }
-
-        // (2) SL_TP_BREACH
-        activePositions.forEach { pos ->
-            val clean = NineTypeAlertEvaluator.normalizeTicker(pos.ticker)
-            val livePrice = sparkQuotes[clean]?.lastPrice
-            if (livePrice != null && livePrice.isFinite() && livePrice > 0.0) {
-                runSuspendCatching { db.portfolioDao().updateTickerPrice(pos.ticker, livePrice) }
-            }
-            val current = livePrice ?: pos.lastPrice ?: pos.entryPrice
-            val signal = NineTypeAlertEvaluator.evaluateSlTpBreach(
-                ticker = pos.ticker,
-                currentPrice = current,
-                stopLoss = pos.stopLoss,
-                takeProfit1 = pos.takeProfit1,
-                positionId = pos.id
-            )
-            if (processEvaluatedSignal(app, signal)) {
-                notifiedCount++
-            }
-        }
 
         // (3) VERDICT_CHANGE
         watchlist.forEach { item ->
@@ -370,8 +329,9 @@ class ScheduledMarketAutomationWorker(
             }
         }
 
+        }
         return NineTypeSweepSummary(
-            activePositionCount = activePositions.size,
+            activePositionCount = activePositionCount,
             notifiedCount = notifiedCount
         )
     }
@@ -452,6 +412,8 @@ class ScheduledMarketAutomationWorker(
 
         private const val MAX_OHLCV_TICKERS_PER_RUN = 15
         private const val MAX_NEWS_TICKERS_PER_RUN = 10
+        private const val MAX_TOTAL_ATTEMPTS = 3
+        private const val NINE_TYPE_SWEEP_TIMEOUT_MS = 7L * 60_000L
     }
 }
 

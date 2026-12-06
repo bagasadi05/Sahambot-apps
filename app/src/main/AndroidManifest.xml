@@ -44,6 +44,16 @@
                 android:resource="@xml/sahambot_widget_info" />
         </receiver>
 
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification_sahambot" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/notification_accent" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="sahambot_price_alerts" />
+
         <service
             android:name="com.example.notifications.SahamBotMessagingService"
             android:exported="false">

@@ -93,7 +93,8 @@ object PriceAlertNotifier {
         notificationId: Int,
         title: String,
         body: String,
-        ticker: String? = null
+        ticker: String? = null,
+        targetTab: String? = null
     ) {
         ensureChannel(context)
         if (!hasNotificationPermission(context)) return
@@ -103,7 +104,8 @@ object PriceAlertNotifier {
             notificationId = notificationId,
             title = title,
             body = body,
-            ticker = ticker
+            ticker = ticker,
+            targetTab = targetTab
         )
     }
 

@@ -23,6 +23,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.AnimatedVisibility
@@ -428,6 +429,7 @@ fun FourPanelProChart(
                                     null
                                 },
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
                                         if (selectedRangeDays != days) {
@@ -481,7 +483,9 @@ fun FourPanelProChart(
                     },
                     color = if (showAdvancedPanels) ElectricCyan else ElevatedNavy,
                     shape = CircleShape,
-                    modifier = Modifier.testTag("pro_chart_toggle_advanced")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("pro_chart_toggle_advanced")
                 ) {
                     Text(
                         text = if (showAdvancedPanels) "Pro Aktif" else "+ Indikator Pro",
@@ -1219,7 +1223,7 @@ private fun ProPricePanelCanvas(
                 val bullDim = colors.emeraldBullish.copy(alpha = 0.72f)
                 val bearFull = colors.coralBearish
                 val bearDim = colors.coralBearish.copy(alpha = 0.72f)
-                val pillTextColor = if (colors.isDark) colors.obsidianBg else colors.headerOnSurface
+                val pillTextColor = if (colors.isDark) colors.obsidianBg else Color.White
                 val pillTextStyle = TextStyle(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
@@ -1460,7 +1464,7 @@ private fun ProVolumeCmfPanelCanvas(
                 val bearActive = colors.coralBearish.copy(alpha = 0.58f)
                 val bearDim = colors.coralBearish.copy(alpha = 0.28f)
                 val crosshairColor = colors.textPrimary.copy(alpha = 0.55f)
-                val pillTextColor = if (colors.isDark) colors.obsidianBg else colors.headerOnSurface
+                val pillTextColor = if (colors.isDark) colors.obsidianBg else Color.White
                 val pillTextStyle = TextStyle(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
@@ -1631,7 +1635,7 @@ private fun ProRsiStochPanelCanvas(
                 val stochDColor = colors.violetPoc.copy(alpha = 0.85f)
                 val stochKColor = colors.electricCyan.copy(alpha = 0.9f)
                 val crosshairColor = colors.textPrimary.copy(alpha = 0.55f)
-                val pillTextColor = if (colors.isDark) colors.obsidianBg else colors.headerOnSurface
+                val pillTextColor = if (colors.isDark) colors.obsidianBg else Color.White
                 val pillTextStyle = TextStyle(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
@@ -1795,7 +1799,7 @@ private fun ProMacdPanelCanvas(
                 val bearCon = colors.coralBearish.copy(alpha = 0.42f)
                 val bearDim = colors.coralBearish.copy(alpha = 0.30f)
                 val crosshairColor = colors.textPrimary.copy(alpha = 0.55f)
-                val pillTextColor = if (colors.isDark) colors.obsidianBg else colors.headerOnSurface
+                val pillTextColor = if (colors.isDark) colors.obsidianBg else Color.White
                 val pillTextStyle = TextStyle(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,

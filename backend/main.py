@@ -8,16 +8,22 @@ FCM device registration, and scheduled cron push notifications.
 from __future__ import annotations
 
 from collections import OrderedDict, deque
+from contextlib import asynccontextmanager
 import hmac
+import inspect
+import json
 import logging
 import os
+import queue
 import re
 import threading
 import time
-from typing import Dict, List, Optional
+import uuid
+from typing import Any, Dict, List, Optional
 
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
 import pydantic
 from pydantic import BaseModel, Field
 
@@ -74,6 +80,11 @@ class HealthResponse(BaseModel):
     version: Optional[str] = None
     syariahCount: Optional[int] = None
     serverTimeWib: Optional[str] = None
+
+
+class AuthenticatedHealthResponse(HealthResponse):
+    registeredDevices: int = 0
+    prewarm: Dict[str, Any] = Field(default_factory=dict)
 
 
 class RegimeResponse(BaseModel):
@@ -969,6 +980,17 @@ class AlphaBackfillRequest(BaseModel):
     stepBars: int = Field(default=1, ge=1, le=20)
 
 
+def _safe_close_resource(obj: Any) -> None:
+    if obj is None:
+        return
+    close_fn = getattr(obj, "close", None)
+    if callable(close_fn):
+        try:
+            close_fn()
+        except Exception as exc:
+            logger.debug("Ignoring close() error on %s: %s", type(obj).__name__, exc)
+
+
 def create_app(
     service: Optional[IDXMarketDataService] = None,
     fcm_client: Optional[FcmPushClient] = None,
@@ -976,11 +998,134 @@ def create_app(
     stockbit_provider: Optional[StockbitProvider] = None,
     api_key: Optional[str] = None,
 ) -> FastAPI:
-    app = FastAPI(
-        title="SahamBot IDX Backend Proxy",
-        version=SERVICE_VERSION,
-        description="Production-ready FastAPI IDX Backend Proxy for SahamBot Android.",
-    )
+    market_service = service or IDXMarketDataService()
+    push_client = fcm_client or FcmPushClient()
+    ai_client = gemini_client or GeminiRestClient()
+    sb_provider = stockbit_provider or StockbitProvider()
+
+    prewarm_enabled = os.getenv("PREWARM_ENABLED", "false").strip().lower() == "true"
+    live_scan_enabled = os.getenv("LIVE_SCAN_ENABLED", "false").strip().lower() == "true"
+    prewarm_lock = threading.Lock()
+    stop_event = threading.Event()
+    bg_threads: List[threading.Thread] = []
+
+    @asynccontextmanager
+    async def lifespan(fastapi_app: FastAPI):
+        stop_event.clear()
+        if prewarm_enabled and service is None:
+            from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+            _WIB_TZ = _tz(_td(hours=7))
+
+            def _prewarm_loop() -> None:
+                interval = _safe_int_env("PREWARM_INTERVAL_SECONDS", 600, minimum=120)
+                first_run = True
+                while not stop_event.is_set():
+                    try:
+                        now_wib = _dt.now(_WIB_TZ)
+                        in_market_window = (
+                            now_wib.weekday() < 5
+                            and ((now_wib.hour == 8 and now_wib.minute >= 30) or (9 <= now_wib.hour <= 16))
+                        )
+                        if first_run or in_market_window:
+                            t0 = time.monotonic()
+                            market_service.get_regime()
+                            scr = market_service.get_screener(
+                                syariah_only=True, signal="ALL", query="", bypass_cache=True
+                            )
+                            with prewarm_lock:
+                                fastapi_app.state.prewarm_state.update({
+                                    "lastRunWib": now_wib_iso(),
+                                    "lastCount": len(scr.get("items") or []),
+                                    "lastDurationSec": round(time.monotonic() - t0, 2),
+                                    "lastError": None,
+                                })
+                            first_run = False
+                    except Exception as exc:
+                        with prewarm_lock:
+                            fastapi_app.state.prewarm_state["lastError"] = _sanitize_error_detail(exc)
+                    if stop_event.wait(interval):
+                        break
+
+            t_prewarm = threading.Thread(target=_prewarm_loop, name="sahambot-prewarm", daemon=True)
+            t_prewarm.start()
+            bg_threads.append(t_prewarm)
+
+        if live_scan_enabled and service is None:
+            from datetime import datetime as _dt_live, timedelta as _td_live, timezone as _tz_live
+            _WIB_LIVE = _tz_live(_td_live(hours=7))
+
+            def _live_scan_loop() -> None:
+                from alpha.daily_live_scan import get_live_scan_status, run_daily_live_scan
+                from alpha.paper_fill_job import process_pending_paper_fills
+
+                scheduler = _LiveScanSchedulerState(max_daily_retries=3, base_backoff_sec=600.0)
+
+                def _do_scan():
+                    scan_lim = _safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1, maximum=_MAX_ADMIN_TICKERS)
+                    tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:scan_lim]
+                    return run_daily_live_scan(
+                        tickers_live,
+                        market_service,
+                        engine_version="v1",
+                        refresh_first=True,
+                        stockbit_provider=sb_provider,
+                    )
+
+                while not stop_event.is_set():
+                    scheduler.step(
+                        _dt_live.now(_WIB_LIVE),
+                        time.monotonic(),
+                        run_paper_fills=process_pending_paper_fills,
+                        get_status_fn=get_live_scan_status,
+                        run_scan_fn=_do_scan,
+                    )
+                    if stop_event.wait(300):
+                        break
+
+            t_live = threading.Thread(target=_live_scan_loop, name="sahambot-live-scan", daemon=True)
+            t_live.start()
+            bg_threads.append(t_live)
+
+        try:
+            yield
+        finally:
+            stop_event.set()
+            for t in bg_threads:
+                t.join(timeout=2.0)
+            bg_threads.clear()
+
+            # Cleanly close HTTP & SQLite resources owned by app services
+            for sub_name in ("goapi", "sectors", "eodhd", "yahoo"):
+                sub = getattr(market_service, sub_name, None)
+                if sub is not None:
+                    _safe_close_resource(sub)
+                    _safe_close_resource(getattr(sub, "_client", None))
+            _safe_close_resource(getattr(market_service, "cache", None))
+            tracker = getattr(market_service, "tracker", None)
+            if tracker is not None:
+                _safe_close_resource(tracker)
+                _safe_close_resource(getattr(tracker, "_conn", None))
+            _safe_close_resource(market_service)
+            _safe_close_resource(push_client)
+            _safe_close_resource(getattr(push_client, "token_store", None))
+            _safe_close_resource(ai_client)
+            _safe_close_resource(sb_provider)
+            try:
+                from alpha.db import close_thread_conns
+                close_thread_conns()
+            except Exception as exc:
+                logger.debug("Ignoring close_thread_conns() error: %s", exc)
+
+    fastapi_kwargs: Dict[str, Any] = {
+        "title": "SahamBot IDX Backend Proxy",
+        "version": SERVICE_VERSION,
+        "description": "Production-ready FastAPI IDX Backend Proxy for SahamBot Android.",
+    }
+    if "lifespan" in inspect.signature(FastAPI.__init__).parameters:
+        fastapi_kwargs["lifespan"] = lifespan
+    app = FastAPI(**fastapi_kwargs)
+    if "lifespan" not in fastapi_kwargs:
+        app.router.lifespan_context = lifespan
 
     cors_origins = [
         o.strip() for o in os.getenv("CORS_ALLOW_ORIGINS", "").split(",") if o.strip()
@@ -993,16 +1138,11 @@ def create_app(
         allow_headers=["*"],
     )
 
-    market_service = service or IDXMarketDataService()
-    push_client = fcm_client or FcmPushClient()
-    ai_client = gemini_client or GeminiRestClient()
-    sb_provider = stockbit_provider or StockbitProvider()
     app.state.market_service = market_service
     app.state.fcm_client = push_client
     app.state.gemini_client = ai_client
     app.state.stockbit_provider = sb_provider
-    prewarm_enabled = os.getenv("PREWARM_ENABLED", "false").strip().lower() == "true"
-    prewarm_lock = threading.Lock()
+    app.state.stop_event = stop_event
     app.state.prewarm_lock = prewarm_lock
     app.state.prewarm_state = {
         "enabled": prewarm_enabled,
@@ -1011,72 +1151,6 @@ def create_app(
         "lastDurationSec": None,
         "lastError": None,
     }
-    if prewarm_enabled and service is None:
-        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
-        _WIB_TZ = _tz(_td(hours=7))
-
-        def _prewarm_loop() -> None:
-            interval = _safe_int_env("PREWARM_INTERVAL_SECONDS", 600, minimum=120)
-            first_run = True
-            while True:
-                try:
-                    now_wib = _dt.now(_WIB_TZ)
-                    in_market_window = (
-                        now_wib.weekday() < 5
-                        and ((now_wib.hour == 8 and now_wib.minute >= 30) or (9 <= now_wib.hour <= 16))
-                    )
-                    if first_run or in_market_window:
-                        t0 = time.monotonic()
-                        market_service.get_regime()
-                        scr = market_service.get_screener(syariah_only=True, signal="ALL", query="", bypass_cache=True)
-                        with prewarm_lock:
-                            app.state.prewarm_state.update({
-                                "lastRunWib": now_wib_iso(),
-                                "lastCount": len(scr.get("items") or []),
-                                "lastDurationSec": round(time.monotonic() - t0, 2),
-                                "lastError": None,
-                            })
-                        first_run = False
-                except Exception as exc:
-                    with prewarm_lock:
-                        app.state.prewarm_state["lastError"] = _sanitize_error_detail(exc)
-                time.sleep(interval)
-
-        threading.Thread(target=_prewarm_loop, name="sahambot-prewarm", daemon=True).start()
-
-    live_scan_enabled = os.getenv("LIVE_SCAN_ENABLED", "false").strip().lower() == "true"
-    if live_scan_enabled and service is None:
-        from datetime import datetime as _dt_live, timedelta as _td_live, timezone as _tz_live
-        _WIB_LIVE = _tz_live(_td_live(hours=7))
-
-        def _live_scan_loop() -> None:
-            from alpha.daily_live_scan import get_live_scan_status, run_daily_live_scan
-            from alpha.paper_fill_job import process_pending_paper_fills
-
-            scheduler = _LiveScanSchedulerState(max_daily_retries=3, base_backoff_sec=600.0)
-
-            def _do_scan():
-                scan_lim = _safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1)
-                tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:scan_lim]
-                return run_daily_live_scan(
-                    tickers_live,
-                    market_service,
-                    engine_version="v1",
-                    refresh_first=True,
-                    stockbit_provider=sb_provider,
-                )
-
-            while True:
-                scheduler.step(
-                    _dt_live.now(_WIB_LIVE),
-                    time.monotonic(),
-                    run_paper_fills=process_pending_paper_fills,
-                    get_status_fn=get_live_scan_status,
-                    run_scan_fn=_do_scan,
-                )
-                time.sleep(300)
-
-        threading.Thread(target=_live_scan_loop, name="sahambot-live-scan", daemon=True).start()
 
     def get_service() -> IDXMarketDataService:
         return app.state.market_service
@@ -1104,6 +1178,7 @@ def create_app(
         "refresh-data": threading.Lock(),
         "backfill": threading.Lock(),
         "backfill-outcomes": threading.Lock(),
+        "paper-fills": threading.Lock(),
         "live-scan": threading.Lock(),
     }
     app.state.admin_job_locks = admin_job_locks
@@ -1151,10 +1226,15 @@ def create_app(
         admin_expected = os.getenv("SAHAMBOT_ADMIN_API_KEY", "").strip()
         if admin_expected:
             provided = (x_admin_key or x_api_key or "").strip()
-            if not provided or not hmac.compare_digest(provided, admin_expected):
+            if not provided:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Invalid or missing admin API key",
+                    detail="Missing admin API key",
+                )
+            if not hmac.compare_digest(provided, admin_expected):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: valid admin API key required",
                 )
             return
         verify_api_key(x_api_key=x_api_key)
@@ -1201,10 +1281,6 @@ def create_app(
         gemini: GeminiRestClient = Depends(get_gemini),
     ) -> dict:
         """Friendly root endpoint for Render, UptimeRobot, and browser GET/HEAD checks."""
-        with prewarm_lock:
-            prewarm_snapshot = dict(getattr(app.state, "prewarm_state", {}))
-        if prewarm_snapshot.get("lastError"):
-            prewarm_snapshot["lastError"] = _sanitize_error_detail(str(prewarm_snapshot["lastError"]))
         return {
             "status": "ok",
             "service": SERVICE_NAME,
@@ -1214,10 +1290,8 @@ def create_app(
             "universeCount": len(IDX_UNIVERSE),
             "syariahCount": syariah_universe_count(),
             "fcmConfigured": fcm.is_configured(),
-            "registeredDevices": fcm.token_store.count(),
             "geminiConfigured": gemini.is_configured(),
             "geminiModel": gemini.model,
-            "prewarm": prewarm_snapshot,
         }
 
     @app.api_route("/health", methods=["GET", "HEAD"], response_model=HealthResponse, tags=["Health"])
@@ -1234,18 +1308,26 @@ def create_app(
     @app.api_route(
         "/api/health",
         methods=["GET", "HEAD"],
-        response_model=HealthResponse,
+        response_model=AuthenticatedHealthResponse,
         dependencies=[Depends(verify_api_key)],
         tags=["Health"],
     )
-    def api_health() -> HealthResponse:
-        """Authenticated health check matching SahamBotApi.getHealth()."""
-        return HealthResponse(
+    def api_health(
+        fcm: FcmPushClient = Depends(get_fcm),
+    ) -> AuthenticatedHealthResponse:
+        """Authenticated health check matching SahamBotApi.getHealth() plus internal telemetry."""
+        with prewarm_lock:
+            prewarm_snapshot = dict(getattr(app.state, "prewarm_state", {}))
+        if prewarm_snapshot.get("lastError"):
+            prewarm_snapshot["lastError"] = _sanitize_error_detail(str(prewarm_snapshot["lastError"]))
+        return AuthenticatedHealthResponse(
             status="ok",
             service=SERVICE_NAME,
             version=SERVICE_VERSION,
             syariahCount=syariah_universe_count(),
             serverTimeWib=now_wib_iso(),
+            registeredDevices=fcm.token_store.count(),
+            prewarm=prewarm_snapshot,
         )
 
     @app.get(
@@ -2141,7 +2223,7 @@ def create_app(
 
     @app.post(
         "/admin/refresh-data",
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
         tags=["Alpha Engine"],
     )
     def admin_refresh_alpha_data(
@@ -2150,13 +2232,20 @@ def create_app(
     ) -> dict:
         from alpha.market_data import refresh_universe
 
-        tickers = req.tickers or _default_syariah_core_tickers(60)
-        bg.add_task(refresh_universe, tickers, req.sleepSeconds, req.period)
-        return {"status": "refresh_started", "n_tickers": len(tickers), "period": req.period}
+        period = (req.period or "").strip()
+        if period not in _VALID_ADMIN_PERIODS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Period tidak valid: {req.period!r}. Pilih salah satu: {sorted(_VALID_ADMIN_PERIODS)}",
+            )
+        tickers = _validate_admin_tickers(req.tickers) if req.tickers else _default_syariah_core_tickers(60)
+        lock = _acquire_admin_job("refresh-data")
+        bg.add_task(_run_locked_admin_job, lock, refresh_universe, tickers, req.sleepSeconds, period)
+        return {"status": "refresh_started", "n_tickers": len(tickers), "period": period}
 
     @app.post(
         "/admin/backfill",
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
         tags=["Alpha Engine"],
     )
     def admin_run_alpha_backfill(
@@ -2167,9 +2256,10 @@ def create_app(
         from alpha.backfiller import replay_history
         from alpha.engine_adapter import SahamBotEngine
 
-        tickers = req.tickers or _default_syariah_core_tickers(60)
+        tickers = _validate_admin_tickers(req.tickers) if req.tickers else _default_syariah_core_tickers(60)
+        lock = _acquire_admin_job("backfill")
         engine = SahamBotEngine(svc)
-        bg.add_task(replay_history, tickers, engine, req.months, req.stepBars)
+        bg.add_task(_run_locked_admin_job, lock, replay_history, tickers, engine, req.months, req.stepBars)
         return {
             "status": "backfill_started",
             "n_tickers": len(tickers),
@@ -2179,13 +2269,14 @@ def create_app(
 
     @app.post(
         "/admin/backfill-outcomes",
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
         tags=["Alpha Engine"],
     )
     def admin_run_alpha_outcomes(bg: BackgroundTasks) -> dict:
         from alpha.backfiller import backfill_outcomes
 
-        bg.add_task(backfill_outcomes)
+        lock = _acquire_admin_job("backfill-outcomes")
+        bg.add_task(_run_locked_admin_job, lock, backfill_outcomes)
         return {"status": "outcomes_started"}
 
     @app.post(
@@ -2196,12 +2287,16 @@ def create_app(
     def admin_run_alpha_paper_fills() -> dict:
         from alpha.paper_fill_job import process_pending_paper_fills
 
-        res = process_pending_paper_fills()
-        return {"status": "ok", "result": res}
+        lock = _acquire_admin_job("paper-fills")
+        try:
+            res = process_pending_paper_fills()
+            return {"status": "ok", "result": res}
+        finally:
+            lock.release()
 
     @app.post(
         "/admin/live-scan",
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
         tags=["Alpha Engine"],
     )
     def admin_run_alpha_live_scan(
@@ -2210,29 +2305,123 @@ def create_app(
         sync: bool = Query(default=False),
         svc: IDXMarketDataService = Depends(get_service),
         sb: StockbitProvider = Depends(get_stockbit),
-    ) -> dict:
+    ):
         from alpha.daily_live_scan import run_daily_live_scan
 
-        scan_lim = max(1, int(os.getenv("LIVE_SCAN_LIMIT", "120")))
-        tickers = req.tickers or _default_syariah_core_tickers(scan_lim)
-        if sync:
-            res = run_daily_live_scan(
-                tickers,
-                svc,
-                stockbit_provider=sb or StockbitProvider(),
+        period = (req.period or "").strip()
+        if period not in _VALID_ADMIN_PERIODS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Period tidak valid: {req.period!r}. Pilih salah satu: {sorted(_VALID_ADMIN_PERIODS)}",
             )
-            return {"status": "live_scan_completed", "n_tickers": len(tickers), "result": res}
+        scan_lim = _safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1, maximum=_MAX_ADMIN_TICKERS)
+        tickers = _validate_admin_tickers(req.tickers) if req.tickers else _default_syariah_core_tickers(scan_lim)
+        lock = _acquire_admin_job("live-scan")
+        job_id = f"live-scan-{uuid.uuid4().hex[:12]}"
+        effective_sb = sb or StockbitProvider()
+
+        if sync:
+            ev_q: queue.Queue[Optional[dict[str, Any]]] = queue.Queue()
+            heartbeat_sec = float(_safe_int_env("LIVE_SCAN_HEARTBEAT_SECONDS", 15, minimum=1, maximum=45))
+            supports_cb = False
+            try:
+                sig = inspect.signature(run_daily_live_scan)
+                supports_cb = "progress_callback" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                )
+            except (TypeError, ValueError):
+                supports_cb = False
+
+            def _sync_worker() -> None:
+                try:
+                    kwargs: Dict[str, Any] = {"stockbit_provider": effective_sb}
+                    if supports_cb:
+                        kwargs["progress_callback"] = lambda ev: ev_q.put(ev)
+                    res = run_daily_live_scan(tickers, svc, **kwargs)
+                    ev_q.put(
+                        {
+                            "event": "completed",
+                            "status": "live_scan_completed",
+                            "job_id": job_id,
+                            "n_tickers": len(tickers),
+                            "result": res,
+                        }
+                    )
+                except Exception as exc:
+                    ev_q.put(
+                        {
+                            "event": "error",
+                            "status": "live_scan_error",
+                            "job_id": job_id,
+                            "detail": _sanitize_error_detail(exc),
+                        }
+                    )
+                finally:
+                    ev_q.put(None)
+
+            worker_thread = threading.Thread(
+                target=_sync_worker, name=f"sahambot-{job_id}", daemon=True
+            )
+            worker_thread.start()
+
+            def _ndjson_stream():
+                try:
+                    yield json.dumps(
+                        {
+                            "event": "accepted",
+                            "job_id": job_id,
+                            "n_tickers": len(tickers),
+                            "ts": now_wib_iso(),
+                        },
+                        ensure_ascii=False,
+                    ) + "\n"
+                    while True:
+                        try:
+                            item = ev_q.get(timeout=heartbeat_sec)
+                        except queue.Empty:
+                            yield json.dumps(
+                                {
+                                    "event": "heartbeat",
+                                    "job_id": job_id,
+                                    "ts": now_wib_iso(),
+                                },
+                                ensure_ascii=False,
+                            ) + "\n"
+                            continue
+                        if item is None:
+                            break
+                        yield json.dumps(item, ensure_ascii=False) + "\n"
+                finally:
+                    worker_thread.join(timeout=5.0)
+                    lock.release()
+
+            return StreamingResponse(
+                _ndjson_stream(),
+                media_type="application/x-ndjson",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+
         bg.add_task(
+            _run_locked_admin_job,
+            lock,
             run_daily_live_scan,
             tickers,
             svc,
-            stockbit_provider=sb or StockbitProvider(),
+            stockbit_provider=effective_sb,
         )
-        return {"status": "live_scan_started", "n_tickers": len(tickers)}
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "status": "live_scan_started",
+                "job_id": job_id,
+                "n_tickers": len(tickers),
+                "status_url": "/admin/live-scan-status",
+            },
+        )
 
     @app.get(
         "/admin/live-scan-status",
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
         tags=["Alpha Engine"],
     )
     def admin_live_scan_status() -> dict:

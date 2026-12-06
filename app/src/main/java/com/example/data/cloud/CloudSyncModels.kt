@@ -100,6 +100,14 @@ data class CloudRealizedTradeItem(
     val sellDateWib: String = "",
     val notes: String = "",
     val closedAt: Long = 0L,
+    val signalPrice: Double? = null,
+    val slippagePct: Double? = null,
+    val maePct: Double? = null,
+    val mfePct: Double? = null,
+    val rMultiple: Double? = null,
+    val alphaVsIhsgPct: Double? = null,
+    val initialStopLoss: Double? = null,
+    val thesisSummary: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -117,7 +125,15 @@ data class CloudRealizedTradeItem(
         buyDateWib = buyDateWib.trim().takeIf { it.length >= 8 } ?: "2026-01-01",
         sellDateWib = sellDateWib.trim().takeIf { it.length >= 8 } ?: "2026-01-01",
         notes = notes,
-        closedAt = if (closedAt > 0L) closedAt else System.currentTimeMillis()
+        closedAt = if (closedAt > 0L) closedAt else System.currentTimeMillis(),
+        signalPrice = signalPrice?.takeIf { it.isFinite() && it >= 0.0 },
+        slippagePct = slippagePct?.takeIf { it.isFinite() },
+        maePct = maePct?.takeIf { it.isFinite() },
+        mfePct = mfePct?.takeIf { it.isFinite() },
+        rMultiple = rMultiple?.takeIf { it.isFinite() },
+        alphaVsIhsgPct = alphaVsIhsgPct?.takeIf { it.isFinite() },
+        initialStopLoss = initialStopLoss?.takeIf { it.isFinite() && it >= 0.0 },
+        thesisSummary = thesisSummary
     )
 }
 
@@ -165,6 +181,8 @@ data class CloudPriceAlertItem(
     val active: Boolean = true,
     val triggeredAt: Long? = null,
     val triggeredPrice: Double? = null,
+    val alertType: String = "PRICE_TARGET",
+    val lastKnownState: String = "",
     val notes: String = "",
     val localCreatedAt: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -179,7 +197,9 @@ data class CloudPriceAlertItem(
         triggeredAt = triggeredAt,
         triggeredPrice = triggeredPrice,
         notes = notes,
-        createdAt = if (localCreatedAt > 0L) localCreatedAt else System.currentTimeMillis()
+        createdAt = if (localCreatedAt > 0L) localCreatedAt else System.currentTimeMillis(),
+        alertType = alertType.trim().ifBlank { "PRICE_TARGET" },
+        lastKnownState = lastKnownState
     )
 }
 
@@ -241,7 +261,7 @@ internal object CloudPayloadBuilder {
             "lastPrice" to finiteOrNull(item.lastPrice)?.takeIf { it >= 0.0 },
             "changePercent" to finiteOrNull(item.changePercent)?.coerceIn(-100.0, 1000.0),
             "verdict" to item.verdict?.take(40),
-            "powerScore" to item.powerScore?.coerceIn(0, 100),
+            "powerScore" to item.powerScore?.coerceIn(-100, 100),
             "asOf" to item.asOf?.take(40),
             "addedAt" to item.addedAt.coerceAtLeast(0L),
             "createdAt" to FieldValue.serverTimestamp(),
@@ -259,7 +279,7 @@ internal object CloudPayloadBuilder {
             "lastPrice" to finiteOrNull(item.lastPrice)?.takeIf { it >= 0.0 },
             "changePercent" to finiteOrNull(item.changePercent)?.coerceIn(-100.0, 1000.0),
             "verdict" to item.verdict?.take(40),
-            "powerScore" to item.powerScore?.coerceIn(0, 100),
+            "powerScore" to item.powerScore?.coerceIn(-100, 100),
             "asOf" to item.asOf?.take(40),
             "addedAt" to item.addedAt.coerceAtLeast(0L),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -314,7 +334,7 @@ internal object CloudPayloadBuilder {
 
     fun realizedTradeCreateMap(uid: String, item: RealizedTradeEntity): Map<String, Any> {
         val safeTicker = sanitizeTicker(item.ticker)
-        return mapOf(
+        val raw = mutableMapOf<String, Any?>(
             "userId" to uid,
             "ticker" to safeTicker,
             "name" to item.name.trim().ifBlank { safeTicker }.take(140),
@@ -330,13 +350,31 @@ internal object CloudPayloadBuilder {
             "sellDateWib" to sanitizeDateWib(item.sellDateWib),
             "notes" to item.notes.take(400),
             "closedAt" to item.closedAt.coerceAtLeast(0L),
+            "signalPrice" to finiteOrNull(item.signalPrice)?.takeIf { it >= 0.0 },
+            "slippagePct" to finiteOrNull(item.slippagePct),
+            "maePct" to finiteOrNull(item.maePct),
+            "mfePct" to finiteOrNull(item.mfePct),
+            "rMultiple" to finiteOrNull(item.rMultiple),
+            "alphaVsIhsgPct" to finiteOrNull(item.alphaVsIhsgPct),
+            "initialStopLoss" to finiteOrNull(item.initialStopLoss)?.takeIf { it >= 0.0 },
+            "thesisSummary" to item.thesisSummary.take(600),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
     }
 
     fun realizedTradeUpdateMap(item: RealizedTradeEntity): Map<String, Any> = mapOf(
         "notes" to item.notes.take(400),
+        "signalPrice" to (finiteOrNull(item.signalPrice)?.takeIf { it >= 0.0 } ?: FieldValue.delete()),
+        "slippagePct" to (finiteOrNull(item.slippagePct) ?: FieldValue.delete()),
+        "maePct" to (finiteOrNull(item.maePct) ?: FieldValue.delete()),
+        "mfePct" to (finiteOrNull(item.mfePct) ?: FieldValue.delete()),
+        "rMultiple" to (finiteOrNull(item.rMultiple) ?: FieldValue.delete()),
+        "alphaVsIhsgPct" to (finiteOrNull(item.alphaVsIhsgPct) ?: FieldValue.delete()),
+        "initialStopLoss" to (finiteOrNull(item.initialStopLoss)?.takeIf { it >= 0.0 } ?: FieldValue.delete()),
+        "thesisSummary" to item.thesisSummary.take(600),
         "updatedAt" to FieldValue.serverTimestamp()
     )
 
@@ -381,6 +419,8 @@ internal object CloudPayloadBuilder {
             "active" to item.isActive,
             "triggeredAt" to item.triggeredAt?.takeIf { it >= 0L },
             "triggeredPrice" to finiteOrNull(item.triggeredPrice)?.takeIf { it >= 0.0 },
+            "alertType" to item.alertType.trim().ifBlank { "PRICE_TARGET" }.take(40),
+            "lastKnownState" to item.lastKnownState.take(200),
             "notes" to item.notes.take(400),
             "localCreatedAt" to item.createdAt.coerceAtLeast(0L),
             "createdAt" to FieldValue.serverTimestamp(),
@@ -401,6 +441,8 @@ internal object CloudPayloadBuilder {
             "active" to item.isActive,
             "triggeredAt" to triggeredAtVal,
             "triggeredPrice" to triggeredPriceVal,
+            "alertType" to item.alertType.trim().ifBlank { "PRICE_TARGET" }.take(40),
+            "lastKnownState" to item.lastKnownState.take(200),
             "notes" to item.notes.take(400),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -424,4 +466,41 @@ internal object CloudPayloadBuilder {
         "localUpdatedAt" to item.updatedAt.coerceAtLeast(0L),
         "updatedAt" to FieldValue.serverTimestamp()
     )
+
+    /**
+     * Compares an existing Firestore document's data against a candidate update map.
+     * Ignores server-managed timestamp keys (updatedAt/createdAt) and handles Firestore numeric
+     * widening (Long vs Int, Double vs Long) plus FieldValue.delete() sentinels so unchanged
+     * documents skip no-op writes.
+     */
+    fun hasRemoteDiff(remoteData: Map<String, Any?>?, updateMap: Map<String, Any>): Boolean {
+        if (remoteData == null) return true
+        for ((key, localVal) in updateMap) {
+            if (key == "updatedAt" || key == "createdAt" || key == "userId") continue
+            val remoteVal = remoteData[key]
+            if (localVal is FieldValue) {
+                // Non-timestamp FieldValue in updateMap is FieldValue.delete():
+                // only a diff if the remote document currently holds a non-null value.
+                if (remoteVal != null) return true
+                continue
+            }
+            if (!valuesEqual(remoteVal, localVal)) return true
+        }
+        return false
+    }
+
+    private fun valuesEqual(remoteVal: Any?, localVal: Any?): Boolean {
+        if (remoteVal == null && localVal == null) return true
+        if (remoteVal == null || localVal == null) return false
+        if (remoteVal is Number && localVal is Number) {
+            val bothIntegral = (remoteVal is Long || remoteVal is Int || remoteVal is Short || remoteVal is Byte) &&
+                (localVal is Long || localVal is Int || localVal is Short || localVal is Byte)
+            return if (bothIntegral) {
+                remoteVal.toLong() == localVal.toLong()
+            } else {
+                kotlin.math.abs(remoteVal.toDouble() - localVal.toDouble()) <= 1e-9
+            }
+        }
+        return remoteVal == localVal
+    }
 }

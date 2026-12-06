@@ -20,12 +20,12 @@ import androidx.work.workDataOf
 import com.example.SahamBotApplication
 import com.example.domain.IdxMarketHours
 import com.example.security.ProductionDiagnostics
-import com.example.widget.SahamBotWidgetProvider
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
 data class WorkerHealthSnapshot(
@@ -40,11 +40,20 @@ class PriceAlertBackgroundWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
 
+    private inline fun <T> runSuspendCatching(block: () -> T): kotlin.Result<T> =
+        try {
+            kotlin.Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            kotlin.Result.failure(t)
+        }
+
     override suspend fun doWork(): Result {
         val app = applicationContext as? SahamBotApplication ?: return Result.success()
         val forceCheck = inputData.getBoolean(KEY_FORCE_CHECK, false)
 
-        val settings = runCatching { app.settingsDataStore.settingsFlow.first() }.getOrNull()
+        val settings = runSuspendCatching { app.settingsDataStore.settingsFlow.first() }.getOrNull()
         if (!forceCheck && settings?.backgroundAlertsEnabled == false) {
             PriceAlertWorkScheduler.recordRun(applicationContext, "Nonaktif")
             return Result.success()
@@ -57,15 +66,15 @@ class PriceAlertBackgroundWorker(
             return Result.success()
         }
 
-        val checkResult = runCatching { app.repository.checkAllActivePriceAlertsNow() }
+        val checkResult = runSuspendCatching { app.repository.checkAllActivePriceAlertsNow() }
             .getOrElse { err -> kotlin.Result.failure(err) }
-        runCatching { SahamBotWidgetProvider.requestUpdate(applicationContext) }
 
         return if (checkResult.isSuccess) {
             PriceAlertWorkScheduler.recordRun(applicationContext, "Aktif & Normal")
             Result.success()
         } else {
             val err = checkResult.exceptionOrNull()
+            if (err is CancellationException) throw err
             if (err != null) {
                 ProductionDiagnostics.recordNonFatal("PriceAlertWorker", err.message ?: "Error jaringan saat cek alert", err)
             }

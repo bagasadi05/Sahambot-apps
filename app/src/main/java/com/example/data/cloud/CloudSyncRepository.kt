@@ -11,9 +11,11 @@ import com.example.data.local.WatchlistEntity
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 
@@ -52,6 +54,30 @@ class CloudSyncRepository(
         return uid
     }
 
+    /**
+     * Atomically creates or merge-updates a Firestore document inside a transaction,
+     * eliminating get() -> set()/update() TOCTOU races and skipping no-op writes
+     * whenever the remote document already matches the local payload.
+     */
+    private suspend fun upsertIfChanged(
+        ref: DocumentReference,
+        createMap: Map<String, Any>,
+        updateMap: Map<String, Any>
+    ): Boolean {
+        return db.runTransaction { tx ->
+            val snap = tx.get(ref)
+            if (!snap.exists()) {
+                tx.set(ref, createMap)
+                true
+            } else if (CloudPayloadBuilder.hasRemoteDiff(snap.data, updateMap)) {
+                tx.set(ref, updateMap, SetOptions.merge())
+                true
+            } else {
+                false
+            }
+        }.await()
+    }
+
     suspend fun ensureUserProfile(): Result<Unit> {
         var path = "users/unauthenticated"
         return try {
@@ -60,31 +86,28 @@ class CloudSyncRepository(
             val uid = user.uid
             val ref = db.collection("users").document(uid)
             path = ref.path
-            val existing = ref.get().await()
             val displayName = user.displayName?.take(120)?.takeIf { it.isNotBlank() }
             val email = user.email?.take(180)?.takeIf { it.isNotBlank() }
 
-            if (!existing.exists()) {
-                val createMap = mutableMapOf<String, Any?>(
-                    "userId" to uid,
-                    "displayName" to displayName,
-                    "email" to email,
-                    "syncVersion" to 2,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                @Suppress("UNCHECKED_CAST")
-                ref.set(createMap.filterValues { it != null } as Map<String, Any>).await()
-            } else {
-                val updateMap = mutableMapOf<String, Any?>(
-                    "displayName" to displayName,
-                    "email" to email,
-                    "syncVersion" to 2,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                @Suppress("UNCHECKED_CAST")
-                ref.update(updateMap.filterValues { it != null } as Map<String, Any>).await()
-            }
+            @Suppress("UNCHECKED_CAST")
+            val createMap = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "displayName" to displayName,
+                "email" to email,
+                "syncVersion" to 2,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+
+            @Suppress("UNCHECKED_CAST")
+            val updateMap = mutableMapOf<String, Any?>(
+                "displayName" to displayName,
+                "email" to email,
+                "syncVersion" to 2,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+
+            upsertIfChanged(ref, createMap, updateMap)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -182,42 +205,40 @@ class CloudSyncRepository(
                 val docId = CloudPayloadBuilder.sanitizeDocId(item.ticker)
                 val ref = userDoc.collection("watchlist").document(docId)
                 currentPath = ref.path
-                val snap = ref.get().await()
-                if (snap.exists()) {
-                    ref.update(CloudPayloadBuilder.watchlistUpdateMap(item)).await()
-                } else {
-                    ref.set(CloudPayloadBuilder.watchlistCreateMap(uid, item)).await()
+                if (upsertIfChanged(
+                        ref = ref,
+                        createMap = CloudPayloadBuilder.watchlistCreateMap(uid, item),
+                        updateMap = CloudPayloadBuilder.watchlistUpdateMap(item)
+                    )
+                ) {
+                    count++
                 }
-                count++
             }
 
             for (item in local.positions) {
                 val docId = CloudPayloadBuilder.sanitizeDocId("pos_${item.ticker}_${item.createdAt}")
                 val ref = userDoc.collection("positions").document(docId)
                 currentPath = ref.path
-                val snap = ref.get().await()
-                if (snap.exists()) {
-                    ref.update(CloudPayloadBuilder.positionUpdateMap(item)).await()
-                } else {
-                    ref.set(CloudPayloadBuilder.positionCreateMap(uid, item)).await()
+                if (upsertIfChanged(
+                        ref = ref,
+                        createMap = CloudPayloadBuilder.positionCreateMap(uid, item),
+                        updateMap = CloudPayloadBuilder.positionUpdateMap(item)
+                    )
+                ) {
+                    count++
                 }
-                count++
             }
 
             for (item in local.realizedTrades) {
                 val docId = CloudPayloadBuilder.sanitizeDocId("tr_${item.ticker}_${item.closedAt}")
                 val ref = userDoc.collection("realized_trades").document(docId)
                 currentPath = ref.path
-                val snap = ref.get().await()
-                if (snap.exists()) {
-                    val remoteNotes = snap.getString("notes").orEmpty()
-                    val localNotes = item.notes.take(400)
-                    if (remoteNotes != localNotes) {
-                        ref.update(CloudPayloadBuilder.realizedTradeUpdateMap(item)).await()
-                        count++
-                    }
-                } else {
-                    ref.set(CloudPayloadBuilder.realizedTradeCreateMap(uid, item)).await()
+                if (upsertIfChanged(
+                        ref = ref,
+                        createMap = CloudPayloadBuilder.realizedTradeCreateMap(uid, item),
+                        updateMap = CloudPayloadBuilder.realizedTradeUpdateMap(item)
+                    )
+                ) {
                     count++
                 }
             }
@@ -226,22 +247,12 @@ class CloudSyncRepository(
                 val docId = CloudPayloadBuilder.sanitizeDocId("div_${item.ticker}_${item.recordedAt}")
                 val ref = userDoc.collection("dividends").document(docId)
                 currentPath = ref.path
-                val snap = ref.get().await()
-                if (snap.exists()) {
-                    val updateMap = CloudPayloadBuilder.dividendUpdateMap(item)
-                    val changed = (snap.getLong("lots")?.toInt() != (updateMap["lots"] as Int)) ||
-                        (snap.getDouble("dividendPerShare") != (updateMap["dividendPerShare"] as Double)) ||
-                        (snap.getDouble("grossAmountIdr") != (updateMap["grossAmountIdr"] as Double)) ||
-                        (snap.getDouble("taxPct") != (updateMap["taxPct"] as Double)) ||
-                        (snap.getDouble("netAmountIdr") != (updateMap["netAmountIdr"] as Double)) ||
-                        (snap.getString("payDateWib") != (updateMap["payDateWib"] as String)) ||
-                        (snap.getString("notes").orEmpty() != (updateMap["notes"] as String))
-                    if (changed) {
-                        ref.update(updateMap).await()
-                        count++
-                    }
-                } else {
-                    ref.set(CloudPayloadBuilder.dividendCreateMap(uid, item)).await()
+                if (upsertIfChanged(
+                        ref = ref,
+                        createMap = CloudPayloadBuilder.dividendCreateMap(uid, item),
+                        updateMap = CloudPayloadBuilder.dividendUpdateMap(item)
+                    )
+                ) {
                     count++
                 }
             }
@@ -250,26 +261,28 @@ class CloudSyncRepository(
                 val docId = CloudPayloadBuilder.sanitizeDocId("al_${item.ticker}_${item.createdAt}")
                 val ref = userDoc.collection("price_alerts").document(docId)
                 currentPath = ref.path
-                val snap = ref.get().await()
-                if (snap.exists()) {
-                    ref.update(CloudPayloadBuilder.priceAlertUpdateMap(item)).await()
-                } else {
-                    ref.set(CloudPayloadBuilder.priceAlertCreateMap(uid, item)).await()
+                if (upsertIfChanged(
+                        ref = ref,
+                        createMap = CloudPayloadBuilder.priceAlertCreateMap(uid, item),
+                        updateMap = CloudPayloadBuilder.priceAlertUpdateMap(item)
+                    )
+                ) {
+                    count++
                 }
-                count++
             }
 
             for (item in local.syariahOverrides) {
                 val docId = CloudPayloadBuilder.sanitizeDocId(item.ticker)
                 val ref = userDoc.collection("syariah_overrides").document(docId)
                 currentPath = ref.path
-                val snap = ref.get().await()
-                if (snap.exists()) {
-                    ref.update(CloudPayloadBuilder.syariahOverrideUpdateMap(item)).await()
-                } else {
-                    ref.set(CloudPayloadBuilder.syariahOverrideCreateMap(uid, item)).await()
+                if (upsertIfChanged(
+                        ref = ref,
+                        createMap = CloudPayloadBuilder.syariahOverrideCreateMap(uid, item),
+                        updateMap = CloudPayloadBuilder.syariahOverrideUpdateMap(item)
+                    )
+                ) {
+                    count++
                 }
-                count++
             }
 
             Result.success(count)

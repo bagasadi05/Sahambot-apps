@@ -18,12 +18,34 @@ object CryptoHelper {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val PREFIX_ENC = "enc_v1:"
 
+    @Volatile
+    private var cachedKeyStore: KeyStore? = null
+
+    @Volatile
+    private var cachedSecretKey: SecretKey? = null
+
+    @Synchronized
+    private fun getOrLoadKeyStore(): KeyStore? {
+        cachedKeyStore?.let { return it }
+        return runCatching {
+            KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        }.onSuccess { loaded ->
+            cachedKeyStore = loaded
+        }.onFailure { err ->
+            runCatching { Log.e(TAG, "Failed to load AndroidKeyStore instance.", err) }
+        }.getOrNull()
+    }
+
     @Synchronized
     private fun getOrCreateKey(): SecretKey? {
+        cachedSecretKey?.let { return it }
         return runCatching {
-            val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            val keyStore = getOrLoadKeyStore() ?: return@runCatching null
             val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-            if (existing != null) return@runCatching existing
+            if (existing != null) {
+                cachedSecretKey = existing
+                return@runCatching existing
+            }
 
             val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
             val spec = KeyGenParameterSpec.Builder(
@@ -35,7 +57,9 @@ object CryptoHelper {
                 .setKeySize(256)
                 .build()
             keyGen.init(spec)
-            keyGen.generateKey()
+            keyGen.generateKey().also { created ->
+                cachedSecretKey = created
+            }
         }.onFailure { err ->
             runCatching { Log.e(TAG, "Failed to access or generate AndroidKeyStore key.", err) }
         }.getOrNull()
@@ -58,6 +82,7 @@ object CryptoHelper {
             System.arraycopy(cipherBytes, 0, combined, iv.size, cipherBytes.size)
             PREFIX_ENC + Base64.encodeToString(combined, Base64.NO_WRAP)
         } catch (err: Throwable) {
+            cachedSecretKey = null
             runCatching { Log.e(TAG, "Encryption failed; refusing to store plaintext (fail-closed).", err) }
             throw IllegalStateException("Enkripsi kredensial gagal (AndroidKeyStore).", err)
         }
@@ -85,6 +110,7 @@ object CryptoHelper {
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
             String(cipher.doFinal(cipherBytes), StandardCharsets.UTF_8)
         }.onFailure { err ->
+            cachedSecretKey = null
             runCatching { Log.e(TAG, "Decryption failed.", err) }
         }.getOrDefault("")
     }

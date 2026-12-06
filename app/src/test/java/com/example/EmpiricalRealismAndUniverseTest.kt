@@ -323,12 +323,12 @@ class EmpiricalRealismAndUniverseTest {
         )
         assertFalse(tier35.isFcaBoard)
         assertEquals(35.0, tier35.araLimitPct, 1e-6)
-        assertEquals(35.0, tier35.arbLimitPct, 1e-6)
+        assertEquals(15.0, tier35.arbLimitPct, 1e-6)
         assertEquals(1, tier35.tickFractionIdr)
         assertEquals(135.0, tier35.araPriceIdr, 1e-6)
-        assertEquals(65.0, tier35.arbPriceIdr, 1e-6)
+        assertEquals(85.0, tier35.arbPriceIdr, 1e-6)
 
-        // Tier 2: >Rp200..Rp5000 -> 25%
+        // Tier 2: >Rp200..Rp5000 -> ARA 25%, ARB 15% flat
         val tier25 = EmpiricalRealismEngine.computeBeiExecutionRealism(
             price = 1_000.0,
             bars = dummyBars,
@@ -338,12 +338,12 @@ class EmpiricalRealismAndUniverseTest {
         )
         assertFalse(tier25.isFcaBoard)
         assertEquals(25.0, tier25.araLimitPct, 1e-6)
-        assertEquals(25.0, tier25.arbLimitPct, 1e-6)
+        assertEquals(15.0, tier25.arbLimitPct, 1e-6)
         assertEquals(5, tier25.tickFractionIdr)
         assertEquals(1_250.0, tier25.araPriceIdr, 1e-6)
-        assertEquals(750.0, tier25.arbPriceIdr, 1e-6)
+        assertEquals(850.0, tier25.arbPriceIdr, 1e-6)
 
-        // Tier 3: >Rp5000 -> 20%
+        // Tier 3: >Rp5000 -> ARA 20%, ARB 15% flat
         val tier20 = EmpiricalRealismEngine.computeBeiExecutionRealism(
             price = 8_000.0,
             bars = dummyBars,
@@ -353,10 +353,10 @@ class EmpiricalRealismAndUniverseTest {
         )
         assertFalse(tier20.isFcaBoard)
         assertEquals(20.0, tier20.araLimitPct, 1e-6)
-        assertEquals(20.0, tier20.arbLimitPct, 1e-6)
+        assertEquals(15.0, tier20.arbLimitPct, 1e-6)
         assertEquals(25, tier20.tickFractionIdr)
         assertEquals(9_600.0, tier20.araPriceIdr, 1e-6)
-        assertEquals(6_400.0, tier20.arbPriceIdr, 1e-6)
+        assertEquals(6_800.0, tier20.arbPriceIdr, 1e-6)
 
         // FCA / PPK Board -> 10% regardless of price tier
         val fcaReport = EmpiricalRealismEngine.computeBeiExecutionRealism(

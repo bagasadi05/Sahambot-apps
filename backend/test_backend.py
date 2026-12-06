@@ -284,17 +284,35 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
         json.dumps(payload, allow_nan=False)
 
     def test_health_endpoints_and_dto_schema(self) -> None:
-        for path in ("/health", "/api/health"):
-            res = self.client.get(path)
-            self.assertEqual(res.status_code, 200)
-            data = res.json()
-            self._assert_no_nan(data)
-            self.assertEqual(
-                set(data.keys()),
-                {"status", "service", "version", "syariahCount", "serverTimeWib"},
-            )
-            self.assertEqual(data["status"], "ok")
-            self.assertGreater(data["syariahCount"], 0)
+        res_public = self.client.get("/health")
+        self.assertEqual(res_public.status_code, 200)
+        data_public = res_public.json()
+        self._assert_no_nan(data_public)
+        self.assertEqual(
+            set(data_public.keys()),
+            {"status", "service", "version", "syariahCount", "serverTimeWib"},
+        )
+        self.assertEqual(data_public["status"], "ok")
+        self.assertGreater(data_public["syariahCount"], 0)
+
+        res_auth = self.client.get("/api/health")
+        self.assertEqual(res_auth.status_code, 200)
+        data_auth = res_auth.json()
+        self._assert_no_nan(data_auth)
+        self.assertEqual(
+            set(data_auth.keys()),
+            {
+                "status",
+                "service",
+                "version",
+                "syariahCount",
+                "serverTimeWib",
+                "registeredDevices",
+                "prewarm",
+            },
+        )
+        self.assertEqual(data_auth["status"], "ok")
+        self.assertGreater(data_auth["syariahCount"], 0)
 
     def test_api_key_authentication(self) -> None:
         os.environ["SAHAMBOT_API_KEY"] = "secret-sahambot-key"
@@ -713,12 +731,12 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
                 "universeCount",
                 "syariahCount",
                 "fcmConfigured",
-                "registeredDevices",
                 "geminiConfigured",
                 "geminiModel",
-                "prewarm",
             },
         )
+        self.assertNotIn("registeredDevices", data)
+        self.assertNotIn("prewarm", data)
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["service"], SERVICE_NAME)
         self.assertEqual(data["version"], "2.0.0")
@@ -728,7 +746,6 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
         self.assertEqual(data["universeCount"], 290)
         self.assertEqual(data["syariahCount"], 242)
         self.assertFalse(data["fcmConfigured"])
-        self.assertEqual(data["registeredDevices"], 0)
         self.assertFalse(data["geminiConfigured"])
         self.assertEqual(data["geminiModel"], DEFAULT_GEMINI_MODEL)
 
@@ -942,10 +959,12 @@ class TestFcmPushAndCronEndpoints(unittest.TestCase):
         self.assertEqual(r2.status_code, 200)
         self.assertEqual(r2.json()["registeredDevices"], 1)
 
-        # Root endpoint reflects registeredDevices
+        # Public root hides registeredDevices; authenticated /api/health reflects it
         root = client.get("/").json()
-        self.assertEqual(root["registeredDevices"], 1)
+        self.assertNotIn("registeredDevices", root)
         self.assertFalse(root["fcmConfigured"])
+        health_auth = client.get("/api/health").json()
+        self.assertEqual(health_auth["registeredDevices"], 1)
 
         # API key protection
         os.environ["SAHAMBOT_API_KEY"] = "cron-secret-key"
@@ -1064,10 +1083,12 @@ class TestFcmPushAndCronEndpoints(unittest.TestCase):
         )
         client = TestClient(create_app(service=self.service, fcm_client=fcm, api_key=""))
 
-        # Root reports fcmConfigured=True and 3 devices
+        # Root reports fcmConfigured=True without leaking device count; /api/health reports 3 devices
         root = client.get("/").json()
         self.assertTrue(root["fcmConfigured"])
-        self.assertEqual(root["registeredDevices"], 3)
+        self.assertNotIn("registeredDevices", root)
+        health_auth = client.get("/api/health").json()
+        self.assertEqual(health_auth["registeredDevices"], 3)
 
         # Trigger test-push -> 1 sent, 2 failed & auto-removed
         res = client.post("/api/cron/test-push")
@@ -2386,6 +2407,273 @@ class TestV18AuditHardening(unittest.TestCase):
             self.assertIn("Pertanyaan 4", contents[2]["parts"][0]["text"])
         finally:
             gemini.close()
+
+
+
+from stockbit_provider import StockbitProvider
+
+
+def _build_mock_service() -> IDXMarketDataService:
+    cache = TTLCache(default_ttl=300.0)
+    return IDXMarketDataService(
+        cache=cache,
+        goapi=GoApiProvider("", cache),
+        sectors=SectorsProvider("", cache),
+        eodhd=EodhdProvider("", cache),
+        yahoo=_StubYahooProvider(cache),
+    )
+
+
+class TestV21BackendHardening(unittest.TestCase):
+    """Regression tests for SahamBot Pro v21.0 backend hardening (P0-1, P0-2, P1-Backend)."""
+
+    def setUp(self) -> None:
+        self._orig_env = {
+            k: os.environ.get(k)
+            for k in (
+                "SAHAMBOT_API_KEY",
+                "SAHAMBOT_ADMIN_API_KEY",
+                "ALLOW_UNAUTHENTICATED",
+                "LIVE_SCAN_LIMIT",
+                "LIVE_SCAN_ENABLED",
+                "PREWARM_ENABLED",
+            )
+        }
+        for k in self._orig_env:
+            os.environ.pop(k, None)
+        self.service = _build_mock_service()
+        self.app = create_app(
+            service=self.service,
+            fcm_client=FcmPushClient(token_store=DeviceTokenStore(backend="memory")),
+            gemini_client=GeminiRestClient(api_key=""),
+            stockbit_provider=StockbitProvider(cache=TTLCache(default_ttl=300.0), min_interval_sec=0.0),
+        )
+        self.client = TestClient(self.app)
+
+    def tearDown(self) -> None:
+        for k, v in self._orig_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_admin_endpoints_require_admin_key_and_reject_regular_api_key_with_403(self) -> None:
+        from unittest.mock import patch
+
+        os.environ["SAHAMBOT_API_KEY"] = "regular-user-key"
+        os.environ["SAHAMBOT_ADMIN_API_KEY"] = "super-secret-admin-key"
+
+        endpoints = [
+            ("POST", "/admin/refresh-data", {"tickers": ["BBCA"], "period": "1y"}),
+            ("POST", "/admin/backfill", {"tickers": ["BBCA"], "months": 3, "stepBars": 5}),
+            ("POST", "/admin/backfill-outcomes", None),
+            ("POST", "/admin/paper-fills", None),
+            ("POST", "/admin/live-scan", {"tickers": ["BBCA"], "period": "3y"}),
+            ("GET", "/admin/live-scan-status", None),
+        ]
+
+        for method, path, payload in endpoints:
+            # Missing headers -> 401
+            r_missing = self.client.request(method, path, json=payload)
+            self.assertEqual(r_missing.status_code, 401, f"{method} {path} should 401 without key")
+
+            # Regular X-API-Key -> 403 Forbidden
+            r_regular = self.client.request(
+                method, path, json=payload, headers={"X-API-Key": "regular-user-key"}
+            )
+            self.assertEqual(
+                r_regular.status_code,
+                403,
+                f"{method} {path} should 403 with regular API key when SAHAMBOT_ADMIN_API_KEY is set",
+            )
+
+        # Valid X-Admin-Key -> succeeds on all 6 endpoints
+        with (
+            patch("alpha.market_data.refresh_universe", return_value={"ok": 1}),
+            patch("alpha.backfiller.replay_history", return_value={"inserted": 0}),
+            patch("alpha.backfiller.backfill_outcomes", return_value={"updated": 0}),
+            patch("alpha.paper_fill_job.process_pending_paper_fills", return_value={"filled": 0}),
+            patch("alpha.daily_live_scan.run_daily_live_scan", return_value={"status": "OK", "scanned": 1}),
+            patch("alpha.daily_live_scan.get_live_scan_status", return_value={"status": "OK"}),
+        ):
+            hdr = {"X-Admin-Key": "super-secret-admin-key"}
+            self.assertEqual(
+                self.client.post("/admin/refresh-data", json={"tickers": ["BBCA"], "period": "1y"}, headers=hdr).status_code,
+                200,
+            )
+            self.assertEqual(
+                self.client.post("/admin/backfill", json={"tickers": ["BBCA"], "months": 3, "stepBars": 5}, headers=hdr).status_code,
+                200,
+            )
+            self.assertEqual(self.client.post("/admin/backfill-outcomes", headers=hdr).status_code, 200)
+            self.assertEqual(self.client.post("/admin/paper-fills", headers=hdr).status_code, 200)
+            self.assertEqual(
+                self.client.post("/admin/live-scan", json={"tickers": ["BBCA"]}, headers=hdr).status_code,
+                202,
+            )
+            self.assertEqual(self.client.get("/admin/live-scan-status", headers=hdr).status_code, 200)
+
+    def test_admin_endpoints_return_409_on_concurrent_job(self) -> None:
+        os.environ["SAHAMBOT_ADMIN_API_KEY"] = "admin-lock-key"
+        hdr = {"X-Admin-Key": "admin-lock-key"}
+
+        cases = [
+            ("refresh-data", "/admin/refresh-data", {"tickers": ["BBCA"], "period": "1y"}),
+            ("backfill", "/admin/backfill", {"tickers": ["BBCA"], "months": 3, "stepBars": 5}),
+            ("backfill-outcomes", "/admin/backfill-outcomes", None),
+            ("paper-fills", "/admin/paper-fills", None),
+            ("live-scan", "/admin/live-scan", {"tickers": ["BBCA"]}),
+        ]
+        for lock_name, path, payload in cases:
+            lock = self.app.state.admin_job_locks[lock_name]
+            self.assertTrue(lock.acquire(blocking=False))
+            try:
+                res = self.client.post(path, json=payload, headers=hdr)
+                self.assertEqual(res.status_code, 409, f"{path} should return 409 when {lock_name} lock is held")
+            finally:
+                lock.release()
+
+    def test_admin_validation_period_tickers_and_safe_int_env(self) -> None:
+        from unittest.mock import patch
+
+        os.environ["SAHAMBOT_ADMIN_API_KEY"] = "admin-val-key"
+        hdr = {"X-Admin-Key": "admin-val-key"}
+
+        # Invalid period -> 422
+        r_bad_period = self.client.post(
+            "/admin/refresh-data",
+            json={"tickers": ["BBCA"], "period": "99y"},
+            headers=hdr,
+        )
+        self.assertEqual(r_bad_period.status_code, 422)
+
+        # Invalid ticker format -> 422
+        r_bad_ticker = self.client.post(
+            "/admin/backfill",
+            json={"tickers": ["BAD!TICKER"], "months": 3, "stepBars": 5},
+            headers=hdr,
+        )
+        self.assertEqual(r_bad_ticker.status_code, 422)
+
+        # Excessive ticker count (> 200) -> 422
+        too_many = [f"T{i:03d}" for i in range(205)]
+        r_too_many = self.client.post(
+            "/admin/live-scan",
+            json={"tickers": too_many},
+            headers=hdr,
+        )
+        self.assertEqual(r_too_many.status_code, 422)
+
+        # Invalid LIVE_SCAN_LIMIT env falls back safely via _safe_int_env
+        os.environ["LIVE_SCAN_LIMIT"] = "not-an-integer"
+        with patch("alpha.daily_live_scan.run_daily_live_scan", return_value={"status": "OK"}):
+            r_scan = self.client.post("/admin/live-scan", json={}, headers=hdr)
+            self.assertEqual(r_scan.status_code, 202)
+            self.assertEqual(r_scan.json()["n_tickers"], 120)
+
+    def test_admin_live_scan_async_202_and_sync_ndjson_streaming(self) -> None:
+        from unittest.mock import patch
+
+        os.environ["SAHAMBOT_ADMIN_API_KEY"] = "admin-stream-key"
+        hdr = {"X-Admin-Key": "admin-stream-key"}
+
+        def _fake_scan(tickers, svc, stockbit_provider=None, progress_callback=None):
+            if progress_callback is not None:
+                progress_callback({"event": "progress", "processed": len(tickers), "total": len(tickers), "scanned": len(tickers)})
+            return {"status": "OK", "scanned": len(tickers), "inserted": len(tickers)}
+
+        with patch("alpha.daily_live_scan.run_daily_live_scan", side_effect=_fake_scan):
+            # 1) Default async returns 202 Accepted + job_id
+            r_async = self.client.post("/admin/live-scan", json={"tickers": ["BBCA", "TLKM"]}, headers=hdr)
+            self.assertEqual(r_async.status_code, 202)
+            body = r_async.json()
+            self.assertEqual(body["status"], "live_scan_started")
+            self.assertTrue(body["job_id"].startswith("live-scan-"))
+            self.assertEqual(body["n_tickers"], 2)
+            self.assertEqual(body["status_url"], "/admin/live-scan-status")
+            self.assertFalse(self.app.state.admin_job_locks["live-scan"].locked())
+
+            # 2) sync=true streams NDJSON progress + completed event and releases lock
+            r_sync = self.client.post(
+                "/admin/live-scan?sync=true",
+                json={"tickers": ["BBCA", "TLKM"]},
+                headers=hdr,
+            )
+            self.assertEqual(r_sync.status_code, 200)
+            self.assertIn("application/x-ndjson", r_sync.headers.get("content-type", ""))
+            lines = [json.loads(ln) for ln in r_sync.text.strip().splitlines() if ln.strip()]
+            events = [item["event"] for item in lines]
+            self.assertIn("accepted", events)
+            self.assertIn("progress", events)
+            self.assertEqual(events[-1], "completed")
+            self.assertEqual(lines[-1]["status"], "live_scan_completed")
+            self.assertEqual(lines[-1]["result"]["scanned"], 2)
+            self.assertFalse(self.app.state.admin_job_locks["live-scan"].locked())
+
+    def test_fastapi_lifespan_closes_clients_and_sets_stop_event(self) -> None:
+        closed_names: list[str] = []
+
+        class _Closable:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            def close(self) -> None:
+                closed_names.append(self.name)
+
+        class _SpyFcm(FcmPushClient):
+            def close(self) -> None:
+                closed_names.append("fcm")
+                super().close()
+
+        class _SpyGemini(GeminiRestClient):
+            def close(self) -> None:
+                closed_names.append("gemini")
+                super().close()
+
+        class _SpyStockbit(StockbitProvider):
+            def close(self) -> None:
+                closed_names.append("stockbit")
+                super().close()
+
+        svc = _build_mock_service()
+        svc.cache = _Closable("cache")
+        app = create_app(
+            service=svc,
+            fcm_client=_SpyFcm(token_store=DeviceTokenStore(backend="memory")),
+            gemini_client=_SpyGemini(api_key=""),
+            stockbit_provider=_SpyStockbit(cache=TTLCache(default_ttl=300.0), min_interval_sec=0.0),
+            api_key="",
+        )
+        with TestClient(app) as client:
+            self.assertFalse(app.state.stop_event.is_set())
+            self.assertEqual(client.get("/health").status_code, 200)
+
+        self.assertTrue(app.state.stop_event.is_set())
+        for expected in ("cache", "fcm", "gemini", "stockbit"):
+            self.assertIn(expected, closed_names)
+
+    def test_device_token_store_caps_max_devices_with_lru_eviction(self) -> None:
+        # Default cap is 500
+        default_store = DeviceTokenStore(backend="memory")
+        self.assertEqual(default_store.max_devices, 500)
+
+        # Memory mode LRU eviction
+        mem_store = DeviceTokenStore(backend="memory", max_devices=5)
+        for i in range(8):
+            mem_store.register(f"tok-{i}")
+        self.assertEqual(mem_store.count(), 5)
+        self.assertEqual(set(mem_store.list_tokens()), {f"tok-{i}" for i in range(3, 8)})
+
+        # SQLite mode LRU eviction
+        sql_store = DeviceTokenStore(backend="sqlite", sqlite_path=":memory:", max_devices=5)
+        try:
+            for i in range(8):
+                sql_store.register(f"sql-tok-{i}")
+            self.assertEqual(sql_store.count(), 5)
+            self.assertEqual(set(sql_store.list_tokens()), {f"sql-tok-{i}" for i in range(3, 8)})
+        finally:
+            sql_store.close()
+
 
 if __name__ == "__main__":
     unittest.main()

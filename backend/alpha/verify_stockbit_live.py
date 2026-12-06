@@ -26,11 +26,11 @@ def main() -> None:
         json.dumps(
             {
                 "available": enr.get("available"),
-                "circuitState": enr.get("circuitState"),
+                "circuitState": (enr.get("status") or {}).get("circuitState"),
                 "brokerAccDist": bandar.get("brokerAccDist"),
                 "top1AccDist": bandar.get("top1AccDist"),
                 "lastPrice": ob.get("lastPrice"),
-                "foreignNet": ob.get("foreignNet"),
+                "netForeign": ob.get("netForeign"),
             },
             ensure_ascii=False,
             indent=2,

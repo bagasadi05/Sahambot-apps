@@ -107,10 +107,32 @@ object LocalAnalyticsEngine {
         val result = MutableList<Double?>(values.size) { null }
         if (values.size < period) return result
         var sum = 0.0
+        var nonFiniteCount = 0
         for (i in values.indices) {
-            sum += values[i]
-            if (i >= period) sum -= values[i - period]
-            if (i >= period - 1) result[i] = sum / period
+            val v = values[i]
+            if (v.isFinite()) {
+                sum += v
+            } else {
+                nonFiniteCount++
+            }
+            if (i >= period) {
+                val exiting = values[i - period]
+                if (exiting.isFinite()) {
+                    sum -= exiting
+                } else {
+                    nonFiniteCount--
+                    if (nonFiniteCount == 0) {
+                        var recomputed = 0.0
+                        for (j in (i - period + 1)..i) {
+                            recomputed += values[j]
+                        }
+                        sum = recomputed
+                    }
+                }
+            }
+            if (i >= period - 1 && nonFiniteCount == 0 && sum.isFinite()) {
+                result[i] = sum / period
+            }
         }
         return result
     }
@@ -681,6 +703,18 @@ object LocalAnalyticsEngine {
         dailySma50: List<Double?>,
         dailyRsi14: List<Double?>
     ): MultiTimeframeDto {
+        if (dailyBars.isEmpty()) {
+            return MultiTimeframeDto(
+                weeklyTrend = "SIDEWAYS",
+                weeklyRsi14 = null,
+                weeklyMacdHist = null,
+                dailyTrend = "SIDEWAYS",
+                alignment = "SIDEWAYS_MIXED",
+                alignmentLabel = "Data histori belum tersedia",
+                divergence = "NONE",
+                divergenceNote = null
+            )
+        }
         val weeklyBars = resampleWeeklyBars(dailyBars)
         val wCloses = weeklyBars.map { it.close }
         val wSma10 = computeSma(wCloses, 10)
@@ -743,6 +777,19 @@ object LocalAnalyticsEngine {
         cmf20: List<Double?>,
         obv: List<Double>
     ): BandarmologiProxyDto {
+        if (bars.isEmpty()) {
+            return BandarmologiProxyDto(
+                phase = "NETRAL",
+                vwap20 = null,
+                vwap60 = null,
+                priceVsVwapPct = null,
+                cmf20 = null,
+                volumeSpikeRatio = 0.0,
+                upDownVolRatio = 1.0,
+                obvTrend = "DATAR",
+                summaryNote = "Data histori volume belum tersedia"
+            )
+        }
         val lastBar = bars.last()
         val lastVwap20 = vwap20.lastOrNull()
         val lastVwap60 = vwap60.lastOrNull()
@@ -1159,6 +1206,39 @@ object LocalAnalyticsEngine {
         syariahOnly: Boolean = true
     ): AnalyzedStockResult {
         val cleanTicker = ticker.uppercase().trim().removeSuffix(".JK")
+        if (bars.isEmpty()) {
+            val emptyScreener = ScreenerItemDto(
+                ticker = cleanTicker,
+                name = name,
+                sector = sector,
+                board = board,
+                isSyariah = isSyariah,
+                price = null,
+                changePercent = 0.0,
+                verdict = "TUNGGU",
+                powerScore = 0,
+                vetoCapped = false,
+                vetoReasons = emptyList()
+            )
+            val emptyDetail = StockDetailResponse(
+                ticker = cleanTicker,
+                name = name,
+                sector = sector,
+                board = board,
+                isSyariah = isSyariah,
+                price = null,
+                changePercent = 0.0,
+                powerScore = PowerScoreDto(pct = 0, rating = "NETRAL"),
+                cek = CekDto(
+                    verdict = "TUNGGU",
+                    points = 0,
+                    warnings = listOf("Data histori OHLCV belum tersedia.")
+                ),
+                fundamental = fundamental,
+                candles = emptyList()
+            )
+            return AnalyzedStockResult(emptyScreener, emptyDetail)
+        }
         val closes = bars.map { it.close }
         val sma20 = computeSma(closes, 20)
         val sma50 = computeSma(closes, 50)
@@ -1778,15 +1858,46 @@ object LocalAnalyticsEngine {
         return AnalyzedStockResult(screenerItem, detailResponse)
     }
 
-    private fun computeRsVsIhsg20d(stockBars: List<RawBar>, ihsgBars: List<RawBar>): Double? {
+    internal fun computeRsVsIhsg20d(stockBars: List<RawBar>, ihsgBars: List<RawBar>): Double? {
         if (stockBars.size < 21 || ihsgBars.size < 21) return null
-        val stockNow = stockBars.last().close
-        val stock20Ago = stockBars[stockBars.size - 21].close
-        val ihsgNow = ihsgBars.last().close
-        val ihsg20Ago = ihsgBars[ihsgBars.size - 21].close
+        val ihsgByDate = HashMap<String, Double>(ihsgBars.size * 2)
+        ihsgBars.forEach { bar ->
+            val dateKey = bar.timestamp.take(10)
+            if (dateKey.isNotBlank() && bar.close.isFinite() && bar.close > 0.0) {
+                ihsgByDate[dateKey] = bar.close
+            }
+        }
+        val aligned = stockBars.mapNotNull { sb ->
+            val dateKey = sb.timestamp.take(10)
+            val ihsgClose = ihsgByDate[dateKey]
+            if (ihsgClose != null && sb.close.isFinite() && sb.close > 0.0) {
+                sb.close to ihsgClose
+            } else {
+                null
+            }
+        }
+        val stockNow: Double
+        val stock20Ago: Double
+        val ihsgNow: Double
+        val ihsg20Ago: Double
+        if (aligned.size >= 21) {
+            val nowPair = aligned.last()
+            val agoPair = aligned[aligned.size - 21]
+            stockNow = nowPair.first
+            ihsgNow = nowPair.second
+            stock20Ago = agoPair.first
+            ihsg20Ago = agoPair.second
+        } else {
+            stockNow = stockBars.last().close
+            stock20Ago = stockBars[stockBars.size - 21].close
+            ihsgNow = ihsgBars.last().close
+            ihsg20Ago = ihsgBars[ihsgBars.size - 21].close
+        }
+        if (!stockNow.isFinite() || !stock20Ago.isFinite() || !ihsgNow.isFinite() || !ihsg20Ago.isFinite()) return null
         if (stock20Ago <= 0.0 || ihsg20Ago <= 0.0) return null
         val stockRet = ((stockNow - stock20Ago) / stock20Ago) * 100.0
         val ihsgRet = ((ihsgNow - ihsg20Ago) / ihsg20Ago) * 100.0
-        return stockRet - ihsgRet
+        val diff = stockRet - ihsgRet
+        return if (diff.isFinite()) diff else null
     }
 }

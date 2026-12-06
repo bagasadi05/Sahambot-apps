@@ -11,9 +11,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.backup.BackupAppSettings
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "sahambot_prefs")
@@ -193,6 +195,7 @@ class SettingsDataStore(private val context: Context) {
                 freeBalanceIdr = prefs[Keys.FREE_BALANCE_IDR] ?: 0.0
             )
         }
+        .flowOn(Dispatchers.IO)
 
     suspend fun saveDataSourceMode(mode: DataSourceMode) {
         context.dataStore.edit { prefs ->

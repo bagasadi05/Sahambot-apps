@@ -34,12 +34,24 @@ class DeviceTokenStore:
     `CACHE_BACKEND=sqlite`, or an in-memory dict/set when `CACHE_BACKEND=memory`.
     """
 
+    DEFAULT_MAX_DEVICES = 500
+
     def __init__(
         self,
         backend: Optional[str] = None,
         sqlite_path: Optional[str] = None,
+        max_devices: Optional[int] = None,
     ) -> None:
         self.backend = (backend or os.getenv("CACHE_BACKEND", "memory")).strip().lower()
+        if max_devices is None:
+            raw_max = os.getenv("FCM_MAX_DEVICES", str(self.DEFAULT_MAX_DEVICES)).strip()
+            try:
+                parsed_max = int(raw_max)
+            except ValueError:
+                parsed_max = self.DEFAULT_MAX_DEVICES
+            self.max_devices = max(1, parsed_max)
+        else:
+            self.max_devices = max(1, int(max_devices))
         self._lock = threading.RLock()
         self._memory_tokens: dict[str, dict[str, Any]] = {}
         self._conn: Optional[sqlite3.Connection] = None
@@ -106,6 +118,17 @@ class DeviceTokenStore:
                     """,
                     (cleaned, plat, ver, now, now),
                 )
+                self._conn.execute(
+                    """
+                    DELETE FROM fcm_devices
+                    WHERE token IN (
+                        SELECT token FROM fcm_devices
+                        ORDER BY updated_at DESC, created_at DESC, rowid DESC
+                        LIMIT -1 OFFSET ?
+                    )
+                    """,
+                    (self.max_devices,),
+                )
                 self._conn.commit()
             else:
                 existing = self._memory_tokens.get(cleaned)
@@ -116,6 +139,14 @@ class DeviceTokenStore:
                     "created_at": created_at,
                     "updated_at": now,
                 }
+                if len(self._memory_tokens) > self.max_devices:
+                    overflow = len(self._memory_tokens) - self.max_devices
+                    oldest = sorted(
+                        self._memory_tokens.items(),
+                        key=lambda kv: (kv[1]["updated_at"], kv[1]["created_at"]),
+                    )[:overflow]
+                    for old_tok, _ in oldest:
+                        self._memory_tokens.pop(old_tok, None)
         return True
 
     def unregister(self, token: str) -> bool:
@@ -418,3 +449,7 @@ class FcmPushClient:
                 f"({failed} gagal, {removed_invalid} token tidak valid dihapus)."
             ),
         }
+
+    def close(self) -> None:
+        self.token_store.close()
+

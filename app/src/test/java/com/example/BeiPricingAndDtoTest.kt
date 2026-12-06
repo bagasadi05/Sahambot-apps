@@ -72,22 +72,35 @@ class BeiPricingAndDtoTest {
     }
 
     @Test
-    fun `modern BEI symmetric ARB tiers FCA board and net risk reward compute accurately`() {
-        assertEquals(35.0, BeiPricing.arbLimitPctForPrice(150.0, isFca = false), 0.01)
-        assertEquals(25.0, BeiPricing.arbLimitPctForPrice(1200.0, isFca = false), 0.01)
-        assertEquals(20.0, BeiPricing.arbLimitPctForPrice(7950.0, isFca = false), 0.01)
+    fun `modern BEI asymmetric ARB 15pct flat tiered ARA FCA PPK board and net risk reward compute accurately`() {
+        // Asymmetric BEI ARB (eff. 8 Apr 2025): regular board 15% flat, FCA/PPK 10%
+        assertEquals(15.0, BeiPricing.arbLimitPctForPrice(150.0, isFca = false), 0.01)
+        assertEquals(15.0, BeiPricing.arbLimitPctForPrice(1200.0, isFca = false), 0.01)
+        assertEquals(15.0, BeiPricing.arbLimitPctForPrice(7950.0, isFca = false), 0.01)
         assertEquals(10.0, BeiPricing.arbLimitPctForPrice(1200.0, isFca = true), 0.01)
 
+        // ARA remains tiered: 35% / 25% / 20% regular, 10% FCA
+        assertEquals(35.0, BeiPricing.araLimitPctForPrice(150.0, isFca = false), 0.01)
+        assertEquals(25.0, BeiPricing.araLimitPctForPrice(1200.0, isFca = false), 0.01)
+        assertEquals(20.0, BeiPricing.araLimitPctForPrice(7950.0, isFca = false), 0.01)
+        assertEquals(10.0, BeiPricing.araLimitPctForPrice(1200.0, isFca = true), 0.01)
+
         assertTrue(BeiPricing.isFcaBoard("Pemantauan Khusus (FCA)"))
+        assertTrue(BeiPricing.isFcaBoard("PPK"))
+        assertTrue(BeiPricing.isFcaBoard("Papan PPK"))
         assertFalse(BeiPricing.isFcaBoard("Utama"))
 
-        // >Rp5.000 board (ARB 20%, threshold 15%): 16% SL triggers ARB gap risk
+        // Regular board (ARB 15%, 75% threshold = 11.25%): 16% SL triggers ARB gap risk, 10% does not
         assertTrue(BeiPricing.isArbGapRisk(entryPrice = 8000.0, stopLoss = 6720.0, isFca = false))
         assertFalse(BeiPricing.isArbGapRisk(entryPrice = 8000.0, stopLoss = 7200.0, isFca = false))
 
         // Net R:R accounts for 0.15% buy + 0.25% sell fee (lower than gross 2.0x)
         val netRr = BeiPricing.calculateNetRiskReward(entryPrice = 1000.0, stopLoss = 950.0, tp1 = 1100.0)
         assertTrue(netRr in 1.75..1.95)
+
+        // Non-finite inputs to calculateMatchedNetPnl return safe 0.0 to 0.0
+        assertEquals(0.0 to 0.0, BeiPricing.calculateMatchedNetPnl(10, Double.NaN, 1000.0))
+        assertEquals(0.0 to 0.0, BeiPricing.calculateMatchedNetPnl(10, 1000.0, Double.POSITIVE_INFINITY))
     }
 
     @Test

@@ -35,6 +35,16 @@ service cloud.firestore {
       return t is string && t.size() >= 2 && t.size() <= 12 && t.matches('^[A-Z0-9\\-\\.]+$');
     }
 
+    function preservesCreatedAt() {
+      return ('createdAt' in existing() && incoming().createdAt == existing().createdAt) ||
+        (!('createdAt' in existing()) && isValidTimestamp(incoming().createdAt));
+    }
+
+    function allowedUpdateKeys(allowed) {
+      return incoming().diff(existing()).affectedKeys().hasOnly(allowed) ||
+        (!('createdAt' in existing()) && incoming().diff(existing()).affectedKeys().removeAll(['createdAt']).hasOnly(allowed));
+    }
+
     function isValidUserProfile(data, userId) {
       return data.userId is string && data.userId == userId &&
         data.syncVersion is int && data.syncVersion >= 1 && data.syncVersion <= 100 &&
@@ -52,7 +62,7 @@ service cloud.firestore {
         (!('lastPrice' in data) || (data.lastPrice is number && data.lastPrice >= 0)) &&
         (!('changePercent' in data) || (data.changePercent is number && data.changePercent >= -100 && data.changePercent <= 1000)) &&
         (!('verdict' in data) || (data.verdict is string && data.verdict.size() <= 40)) &&
-        (!('powerScore' in data) || (data.powerScore is int && data.powerScore >= 0 && data.powerScore <= 100)) &&
+        (!('powerScore' in data) || (data.powerScore is int && data.powerScore >= -100 && data.powerScore <= 100)) &&
         (!('asOf' in data) || (data.asOf is string && data.asOf.size() <= 40)) &&
         data.addedAt is int && data.addedAt >= 0 &&
         isValidTimestamp(data.createdAt) &&
@@ -94,6 +104,14 @@ service cloud.firestore {
         data.sellDateWib is string && data.sellDateWib.size() >= 8 && data.sellDateWib.size() <= 24 &&
         data.notes is string && data.notes.size() <= 400 &&
         data.closedAt is int && data.closedAt >= 0 &&
+        (!('signalPrice' in data) || (data.signalPrice is number && data.signalPrice >= 0)) &&
+        (!('slippagePct' in data) || (data.slippagePct is number)) &&
+        (!('maePct' in data) || (data.maePct is number)) &&
+        (!('mfePct' in data) || (data.mfePct is number)) &&
+        (!('rMultiple' in data) || (data.rMultiple is number)) &&
+        (!('alphaVsIhsgPct' in data) || (data.alphaVsIhsgPct is number)) &&
+        (!('initialStopLoss' in data) || (data.initialStopLoss is number && data.initialStopLoss >= 0)) &&
+        (!('thesisSummary' in data) || (data.thesisSummary is string && data.thesisSummary.size() <= 600)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -123,6 +141,8 @@ service cloud.firestore {
         data.active is bool &&
         (!('triggeredAt' in data) || (data.triggeredAt is int && data.triggeredAt >= 0)) &&
         (!('triggeredPrice' in data) || (data.triggeredPrice is number && data.triggeredPrice >= 0)) &&
+        (!('alertType' in data) || (data.alertType is string && data.alertType.size() >= 1 && data.alertType.size() <= 40)) &&
+        (!('lastKnownState' in data) || (data.lastKnownState is string && data.lastKnownState.size() <= 200)) &&
         data.notes is string && data.notes.size() <= 400 &&
         data.localCreatedAt is int && data.localCreatedAt >= 0 &&
         isValidTimestamp(data.createdAt) &&
@@ -154,8 +174,8 @@ service cloud.firestore {
         isValidId(userId) &&
         isValidUserProfile(incoming(), userId) &&
         incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'syncVersion', 'updatedAt']);
+        preservesCreatedAt() &&
+        allowedUpdateKeys(['displayName', 'email', 'syncVersion', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -174,8 +194,8 @@ service cloud.firestore {
           isValidWatchlistItem(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().ticker == existing().ticker &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'syariah', 'lastPrice', 'changePercent', 'verdict', 'powerScore', 'asOf', 'addedAt', 'updatedAt']);
+          preservesCreatedAt() &&
+          allowedUpdateKeys(['name', 'syariah', 'lastPrice', 'changePercent', 'verdict', 'powerScore', 'asOf', 'addedAt', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(ticker);
       }
@@ -196,8 +216,8 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().ticker == existing().ticker &&
           incoming().localCreatedAt == existing().localCreatedAt &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'syariah', 'status', 'orderValidity', 'lots', 'entryPrice', 'stopLoss', 'takeProfit1', 'orderDateWib', 'lastPrice', 'notes', 'updatedAt']);
+          preservesCreatedAt() &&
+          allowedUpdateKeys(['name', 'syariah', 'status', 'orderValidity', 'lots', 'entryPrice', 'stopLoss', 'takeProfit1', 'orderDateWib', 'lastPrice', 'notes', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(posId);
       }
@@ -209,7 +229,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
           isValidId(tradeId) &&
           incoming().keys().hasAll(['userId', 'ticker', 'name', 'syariah', 'lots', 'entryPrice', 'exitPrice', 'buyCostIdr', 'sellProceedsNetIdr', 'realizedPnlIdr', 'realizedPnlPct', 'buyDateWib', 'sellDateWib', 'notes', 'closedAt', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'ticker', 'name', 'syariah', 'lots', 'entryPrice', 'exitPrice', 'buyCostIdr', 'sellProceedsNetIdr', 'realizedPnlIdr', 'realizedPnlPct', 'buyDateWib', 'sellDateWib', 'notes', 'closedAt', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'ticker', 'name', 'syariah', 'lots', 'entryPrice', 'exitPrice', 'buyCostIdr', 'sellProceedsNetIdr', 'realizedPnlIdr', 'realizedPnlPct', 'buyDateWib', 'sellDateWib', 'notes', 'closedAt', 'signalPrice', 'slippagePct', 'maePct', 'mfePct', 'rMultiple', 'alphaVsIhsgPct', 'initialStopLoss', 'thesisSummary', 'createdAt', 'updatedAt']) &&
           isValidRealizedTradeItem(incoming(), userId);
 
         allow update: if isOwner(userId) &&
@@ -218,8 +238,8 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().ticker == existing().ticker &&
           incoming().closedAt == existing().closedAt &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']);
+          preservesCreatedAt() &&
+          allowedUpdateKeys(['notes', 'signalPrice', 'slippagePct', 'maePct', 'mfePct', 'rMultiple', 'alphaVsIhsgPct', 'initialStopLoss', 'thesisSummary', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(tradeId);
       }
@@ -240,8 +260,8 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().ticker == existing().ticker &&
           incoming().recordedAt == existing().recordedAt &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['lots', 'dividendPerShare', 'grossAmountIdr', 'taxPct', 'netAmountIdr', 'payDateWib', 'notes', 'updatedAt']);
+          preservesCreatedAt() &&
+          allowedUpdateKeys(['lots', 'dividendPerShare', 'grossAmountIdr', 'taxPct', 'netAmountIdr', 'payDateWib', 'notes', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(divId);
       }
@@ -253,7 +273,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
           isValidId(alertId) &&
           incoming().keys().hasAll(['userId', 'ticker', 'stockName', 'condition', 'targetPrice', 'active', 'notes', 'localCreatedAt', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['userId', 'ticker', 'stockName', 'condition', 'targetPrice', 'active', 'triggeredAt', 'triggeredPrice', 'notes', 'localCreatedAt', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'ticker', 'stockName', 'condition', 'targetPrice', 'active', 'triggeredAt', 'triggeredPrice', 'alertType', 'lastKnownState', 'notes', 'localCreatedAt', 'createdAt', 'updatedAt']) &&
           isValidPriceAlertItem(incoming(), userId);
 
         allow update: if isOwner(userId) &&
@@ -262,8 +282,8 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().ticker == existing().ticker &&
           incoming().localCreatedAt == existing().localCreatedAt &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['stockName', 'condition', 'targetPrice', 'active', 'triggeredAt', 'triggeredPrice', 'notes', 'updatedAt']);
+          preservesCreatedAt() &&
+          allowedUpdateKeys(['stockName', 'condition', 'targetPrice', 'active', 'triggeredAt', 'triggeredPrice', 'alertType', 'lastKnownState', 'notes', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(alertId);
       }
@@ -283,8 +303,8 @@ service cloud.firestore {
           isValidSyariahOverrideItem(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().ticker == existing().ticker &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['syariah', 'desPeriod', 'notes', 'localUpdatedAt', 'updatedAt']);
+          preservesCreatedAt() &&
+          allowedUpdateKeys(['syariah', 'desPeriod', 'notes', 'localUpdatedAt', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(ticker);
       }

@@ -9,7 +9,7 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from alpha.backfiller import backfill_outcomes, get_signal_id, insert_signal_row
 from alpha.db import get_conn, init_db, tx
 from alpha.engine_adapter import SahamBotEngine, SignalContext
@@ -62,14 +62,40 @@ def run_daily_live_scan(
     refresh_first: bool = True,
     stockbit_provider: Any = None,
     db_path: Optional[Path | str] = None,
+    progress_callback: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> dict[str, Any]:
     """Run post-close LIVE scan with full fundamentals and insert into signal_log (source='LIVE')."""
     init_db(db_path)
     started_at = datetime.now(WIB_TZ).isoformat(timespec="seconds")
 
+    def _emit_progress(payload: dict[str, Any]) -> None:
+        if progress_callback is None:
+            return
+        try:
+            progress_callback(payload)
+        except Exception:
+            pass
+
+    _emit_progress(
+        {
+            "event": "started",
+            "total": len(tickers),
+            "phase": "refresh" if refresh_first else "scan",
+            "ts": started_at,
+        }
+    )
+
     refresh_stats = None
     if refresh_first:
         refresh_stats = refresh_universe(tickers, sleep_s=0.15, period="3y", db_path=db_path)
+        _emit_progress(
+            {
+                "event": "refresh_done",
+                "total": len(tickers),
+                "refresh_ok": refresh_stats.get("ok") if isinstance(refresh_stats, dict) else None,
+                "ts": datetime.now(WIB_TZ).isoformat(timespec="seconds"),
+            }
+        )
 
     engine = SahamBotEngine(market_service)
     ihsg_bars = get_ohlcv(IHSG_TICKER, max_age_days=1, db_path=db_path)
@@ -109,7 +135,8 @@ def run_daily_live_scan(
     sb_access_tok = os.getenv("STOCKBIT_ACCESS_TOKEN", "").strip() or None
     sb_refresh_tok = os.getenv("STOCKBIT_REFRESH_TOKEN", "").strip() or None
     sb_device_id = os.getenv("STOCKBIT_DEVICE_ID", "").strip() or None
-    for raw_t in tickers:
+    total_tickers = len(tickers)
+    for idx, raw_t in enumerate(tickers, start=1):
         ticker = normalize_symbol(raw_t)
         bars = get_ohlcv(ticker, max_age_days=1, db_path=db_path)
         if not bars or len(bars) < 200:
@@ -202,6 +229,17 @@ def run_daily_live_scan(
         except Exception as exc:
             if len(stats["errors"]) < 30:
                 stats["errors"].append(f"{ticker}: {exc}")
+        if idx % 10 == 0 or idx == total_tickers:
+            _emit_progress(
+                {
+                    "event": "progress",
+                    "processed": idx,
+                    "total": total_tickers,
+                    "scanned": stats["scanned"],
+                    "inserted": stats["inserted"],
+                    "ts": datetime.now(WIB_TZ).isoformat(timespec="seconds"),
+                }
+            )
 
     # Also update mature outcomes for older LIVE/BACKFILL signals
     try:

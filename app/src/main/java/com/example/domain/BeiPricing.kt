@@ -48,9 +48,13 @@ object BeiPricing {
     const val SELL_FEE_RATE = 0.0025 // 0.25%
     const val BEP_BUFFER_RATE = 0.0040 // +0.40%
     const val ARB_FCA_LIMIT_PCT = 10.0
-    const val ARB_LOW_TIER_PCT = 35.0   // Rp50 - Rp200
-    const val ARB_MID_TIER_PCT = 25.0   // >Rp200 - Rp5.000
-    const val ARB_HIGH_TIER_PCT = 20.0  // >Rp5.000
+    const val ARB_REGULAR_LIMIT_PCT = 15.0  // ARB asimetris BEI flat 15% (berlaku 8 Apr 2025)
+    const val ARA_LOW_TIER_PCT = 35.0       // Rp50 - Rp200
+    const val ARA_MID_TIER_PCT = 25.0       // >Rp200 - Rp5.000
+    const val ARA_HIGH_TIER_PCT = 20.0      // >Rp5.000
+    const val ARB_LOW_TIER_PCT = ARB_REGULAR_LIMIT_PCT
+    const val ARB_MID_TIER_PCT = ARB_REGULAR_LIMIT_PCT
+    const val ARB_HIGH_TIER_PCT = ARB_REGULAR_LIMIT_PCT
 
     /**
      * Peraturan II-A BEI price tick fractions:
@@ -93,23 +97,33 @@ object BeiPricing {
 
     fun isFcaBoard(board: String?): Boolean {
         val norm = board?.trim()?.lowercase().orEmpty()
-        return norm.contains("fca") || norm.contains("khusus") || norm.contains("pemantauan")
+        return norm.contains("fca") || norm.contains("ppk") || norm.contains("khusus") || norm.contains("pemantauan")
     }
 
     /**
-     * Aturan ARB Simetris BEI & Papan Pemantauan Khusus (FCA 10%):
-     * - FCA (Pemantauan Khusus): 10%
+     * Aturan ARA BEI & Papan Pemantauan Khusus (FCA/PPK 10%):
+     * - FCA/PPK (Pemantauan Khusus): 10%
      * - Harga <= Rp200: 35%
      * - Harga > Rp200 .. Rp5.000: 25%
      * - Harga > Rp5.000: 20%
      */
-    fun arbLimitPctForPrice(price: Double, isFca: Boolean = false): Double {
+    fun araLimitPctForPrice(price: Double, isFca: Boolean = false): Double {
         if (isFca) return ARB_FCA_LIMIT_PCT
+        if (!price.isFinite() || price <= 0.0) return ARA_MID_TIER_PCT
         return when {
-            price <= 200.0 -> ARB_LOW_TIER_PCT
-            price <= 5000.0 -> ARB_MID_TIER_PCT
-            else -> ARB_HIGH_TIER_PCT
+            price <= 200.0 -> ARA_LOW_TIER_PCT
+            price <= 5000.0 -> ARA_MID_TIER_PCT
+            else -> ARA_HIGH_TIER_PCT
         }
+    }
+
+    /**
+     * Aturan ARB Asimetris BEI (berlaku 8 April 2025) & Papan Pemantauan Khusus (FCA/PPK 10%):
+     * - FCA/PPK (Pemantauan Khusus): 10%
+     * - Papan Reguler (seluruh fraksi harga): 15% flat
+     */
+    fun arbLimitPctForPrice(price: Double, isFca: Boolean = false): Double {
+        return if (isFca) ARB_FCA_LIMIT_PCT else ARB_REGULAR_LIMIT_PCT
     }
 
     /**
@@ -293,13 +307,15 @@ object BeiPricing {
     }
 
     fun calculateMatchedNetPnl(lots: Int, entryPrice: Double, currentPrice: Double): Pair<Double, Double> {
-        if (lots <= 0 || entryPrice <= 0.0 || currentPrice <= 0.0) return 0.0 to 0.0
-        val shares = lots * SHARES_PER_LOT
+        if (lots <= 0 || !entryPrice.isFinite() || !currentPrice.isFinite() || entryPrice <= 0.0 || currentPrice <= 0.0) {
+            return 0.0 to 0.0
+        }
+        val shares = lots.toDouble() * SHARES_PER_LOT
         val totalCost = shares * entryPrice * (1.0 + BUY_FEE_RATE)
         val netValue = shares * currentPrice * (1.0 - SELL_FEE_RATE)
         val pnlIdr = netValue - totalCost
         val pnlPct = if (totalCost > 0.0) (pnlIdr / totalCost) * 100.0 else 0.0
-        return pnlIdr to pnlPct
+        return if (pnlIdr.isFinite() && pnlPct.isFinite()) pnlIdr to pnlPct else 0.0 to 0.0
     }
 
     fun currentWibDateIso(): String {

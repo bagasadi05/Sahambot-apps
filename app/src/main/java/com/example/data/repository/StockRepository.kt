@@ -11,6 +11,7 @@ import com.example.data.backup.LocalBackupManager
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.CloudSyncResult
 import com.example.data.cloud.CloudSyncSnapshot
+import com.example.data.local.AlertStatusLogEntity
 import com.example.data.local.AppThemeMode
 import com.example.data.local.BacktestDao
 import com.example.data.local.BacktestRunEntity
@@ -41,6 +42,7 @@ import com.example.data.local.WidgetDisplayMode
 import com.example.domain.BeiPricing
 import com.example.domain.IdxMarketHours
 import com.example.domain.MuseSignalDispatcher
+import com.example.domain.NineTypeAlertEvaluator
 import com.example.notifications.PriceAlertNotifier
 import com.example.widget.SahamBotWidgetProvider
 import com.example.workers.MarketAutomationScheduler
@@ -171,6 +173,7 @@ class StockRepository(
     private val ihsgMutex = Mutex()
     private val stockbitTokenMutex = Mutex()
     private val museDispatchMutex = Mutex()
+    private val cloudSyncMutex = Mutex()
 
     companion object {
         private const val STOCKBIT_SERVER_REQUIRED_MSG =
@@ -1753,14 +1756,14 @@ class StockRepository(
      * Two-way idempotent Cloud Sync between local Room database and Firebase Firestore.
      * Requires an active Google Sign-In session (enforced by CloudSyncRepository).
      */
-    suspend fun syncWithCloud(): Result<CloudSyncResult> {
+    suspend fun syncWithCloud(): Result<CloudSyncResult> = cloudSyncMutex.withLock {
         val cloud = cloudSyncRepository
-            ?: return Result.failure(IllegalStateException("Layanan sinkronisasi cloud belum aktif."))
+            ?: return@withLock Result.failure(IllegalStateException("Layanan sinkronisasi cloud belum aktif."))
         if (!isNetworkAvailable()) {
-            return Result.failure(IllegalStateException("Perangkat offline — tidak dapat menyinkronkan ke cloud."))
+            return@withLock Result.failure(IllegalStateException("Perangkat offline — tidak dapat menyinkronkan ke cloud."))
         }
-        return try {
-            val remoteSnapshot = cloud.pullAll().getOrElse { return Result.failure(it) }
+        try {
+            val remoteSnapshot = cloud.pullAll().getOrElse { return@withLock Result.failure(it) }
             val lastSyncAtMs = getLastCloudSyncAtMillis()
             var pulledCount = 0
 
@@ -1813,27 +1816,55 @@ class StockRepository(
                     }
                 }
 
-                // 3. Merge remote Realized Trades -> Local Room
-                val existingRealizedKeys = realizedTradeDao.getAllOnce()
-                    .map { "${it.ticker}_${it.closedAt}" }
-                    .toHashSet()
-                remoteSnapshot.realizedTrades.forEach { t ->
-                    val key = "${t.ticker}_${t.closedAt}"
-                    if (existingRealizedKeys.add(key)) {
-                        realizedTradeDao.insert(t)
+                // 3. Merge remote Realized Trades -> Local Room (insert new + pull remote updates)
+                val localRealizedByKey = realizedTradeDao.getAllOnce()
+                    .associateBy { "${it.ticker}_${it.closedAt}" }
+                    .toMutableMap()
+                remoteSnapshot.realizedTrades.forEach { remote ->
+                    val key = "${remote.ticker}_${remote.closedAt}"
+                    val local = localRealizedByKey[key]
+                    if (local == null) {
+                        val insertedId = realizedTradeDao.insert(remote)
+                        localRealizedByKey[key] = remote.copy(id = insertedId)
                         pulledCount++
+                    } else {
+                        val merged = remote.copy(
+                            id = local.id,
+                            signalPrice = remote.signalPrice ?: local.signalPrice,
+                            slippagePct = remote.slippagePct ?: local.slippagePct,
+                            maePct = remote.maePct ?: local.maePct,
+                            mfePct = remote.mfePct ?: local.mfePct,
+                            rMultiple = remote.rMultiple ?: local.rMultiple,
+                            alphaVsIhsgPct = remote.alphaVsIhsgPct ?: local.alphaVsIhsgPct,
+                            initialStopLoss = remote.initialStopLoss ?: local.initialStopLoss,
+                            thesisSummary = remote.thesisSummary.ifBlank { local.thesisSummary }
+                        )
+                        if (merged != local) {
+                            realizedTradeDao.insert(merged)
+                            localRealizedByKey[key] = merged
+                            pulledCount++
+                        }
                     }
                 }
 
-                // 4. Merge remote Dividends -> Local Room
-                val existingDivKeys = dividendDao.getAllOnce()
-                    .map { "${it.ticker}_${it.recordedAt}" }
-                    .toHashSet()
-                remoteSnapshot.dividends.forEach { d ->
-                    val key = "${d.ticker}_${d.recordedAt}"
-                    if (existingDivKeys.add(key)) {
-                        dividendDao.insert(d)
+                // 4. Merge remote Dividends -> Local Room (insert new + pull remote updates)
+                val localDividendsByKey = dividendDao.getAllOnce()
+                    .associateBy { "${it.ticker}_${it.recordedAt}" }
+                    .toMutableMap()
+                remoteSnapshot.dividends.forEach { remote ->
+                    val key = "${remote.ticker}_${remote.recordedAt}"
+                    val local = localDividendsByKey[key]
+                    if (local == null) {
+                        val insertedId = dividendDao.insert(remote)
+                        localDividendsByKey[key] = remote.copy(id = insertedId)
                         pulledCount++
+                    } else {
+                        val updated = remote.copy(id = local.id)
+                        if (updated != local) {
+                            dividendDao.insert(updated)
+                            localDividendsByKey[key] = updated
+                            pulledCount++
+                        }
                     }
                 }
 
@@ -1897,7 +1928,7 @@ class StockRepository(
                 priceAlerts = priceAlertDao.getAllOnce(),
                 syariahOverrides = syariahOverrideDao.getAllOnce()
             )
-            val pushedCount = cloud.pushAll(mergedLocal).getOrElse { return Result.failure(it) }
+            val pushedCount = cloud.pushAll(mergedLocal).getOrElse { return@withLock Result.failure(it) }
             val syncedAtMillis = System.currentTimeMillis()
             setLastCloudSyncAtMillis(syncedAtMillis)
             SahamBotWidgetProvider.requestUpdate(context)
@@ -1999,7 +2030,7 @@ class StockRepository(
                             lastPrice = w.lastPrice?.takeIf { it.isFinite() && it >= 0.0 },
                             changePercent = w.changePercent?.takeIf { it.isFinite() }?.coerceIn(-100.0, 1000.0),
                             verdict = w.verdict?.take(40),
-                            powerScore = w.powerScore?.coerceIn(0, 100),
+                            powerScore = w.powerScore?.coerceIn(-100, 100),
                             asOf = w.asOf?.take(40),
                             addedAt = w.addedAt.coerceAtLeast(0L)
                         )
@@ -2506,7 +2537,10 @@ class StockRepository(
         val matchedPositions = runSuspendCatching {
             portfolioDao.getAllOnce().filter { it.status.equals("MATCHED", ignoreCase = true) }
         }.getOrDefault(emptyList())
-        if (activeAlerts.isEmpty() && matchedPositions.isEmpty()) {
+        val watchlistItems = runSuspendCatching {
+            watchlistDao.getAllOnce()
+        }.getOrDefault(emptyList())
+        if (activeAlerts.isEmpty() && matchedPositions.isEmpty() && watchlistItems.isEmpty()) {
             return@withContext Result.success(
                 PriceAlertCheckSummary(
                     checkedTickers = 0,
@@ -2520,8 +2554,11 @@ class StockRepository(
             )
         }
 
-        val distinctTickers = (activeAlerts.map { it.ticker.uppercase().trim() } +
-            matchedPositions.map { it.ticker.uppercase().trim() }).distinct()
+        val distinctTickers = (
+            activeAlerts.map { it.ticker.uppercase().trim().removeSuffix(".JK") } +
+                matchedPositions.map { it.ticker.uppercase().trim().removeSuffix(".JK") } +
+                watchlistItems.map { it.ticker.uppercase().trim().removeSuffix(".JK") }
+            ).filter { it.isNotBlank() }.distinct()
         try {
             val priceMap = mutableMapOf<String, Double>()
             // Fast batch spark quote call first, then fallback to per-ticker real-time quote for any missing ticker
@@ -2565,11 +2602,12 @@ class StockRepository(
                     IllegalStateException("Gagal mengambil seluruh harga live dari Yahoo Finance untuk ${distinctTickers.size} emiten.")
                 )
             }
-            if (priceMap.isNotEmpty()) {
-                SahamBotWidgetProvider.requestUpdate(context)
-            }
             val triggered = evaluatePriceAlertsWithSnapshots(priceMap)
+            runSuspendCatching { evaluatePortfolioSlTpAlerts(matchedPositions, priceMap) }
             runSuspendCatching { evaluatePortfolioExitBindingAlerts(matchedPositions, priceMap) }
+            if (priceMap.isNotEmpty()) {
+                SahamBotWidgetProvider.updateAllWidgetsSuspending(context)
+            }
             Result.success(
                 PriceAlertCheckSummary(
                     checkedTickers = priceMap.size,
@@ -2582,6 +2620,49 @@ class StockRepository(
             Result.failure(
                 IllegalStateException(e.message ?: "Gagal memeriksa alert harga dari Yahoo Finance.", e)
             )
+        }
+    }
+
+    private suspend fun evaluatePortfolioSlTpAlerts(
+        matchedPositions: List<PortfolioPositionEntity>,
+        priceMap: Map<String, Double>
+    ) {
+        val activePositions = matchedPositions.filter { it.lots > 0 }
+        if (activePositions.isEmpty()) return
+        val statusLogDao = database.alertStatusLogDao()
+        activePositions.forEach { pos ->
+            val cleanTicker = NineTypeAlertEvaluator.normalizeTicker(pos.ticker)
+            val currentPrice = priceMap[cleanTicker] ?: pos.lastPrice ?: pos.entryPrice
+            val signal = NineTypeAlertEvaluator.evaluateSlTpBreach(
+                ticker = pos.ticker,
+                currentPrice = currentPrice,
+                stopLoss = pos.stopLoss,
+                takeProfit1 = pos.takeProfit1,
+                positionId = pos.id
+            )
+            val existing = runSuspendCatching { statusLogDao.getByKey(signal.statusKey) }.getOrNull()
+            val previousState = existing?.lastKnownState
+            if (NineTypeAlertEvaluator.shouldPersistState(previousState, signal)) {
+                statusLogDao.upsert(
+                    AlertStatusLogEntity(
+                        statusKey = signal.statusKey,
+                        alertType = signal.alertType.code,
+                        ticker = signal.ticker,
+                        lastKnownState = signal.state,
+                        lastMessage = signal.body
+                    )
+                )
+            }
+            if (NineTypeAlertEvaluator.shouldNotify(previousState, signal)) {
+                PriceAlertNotifier.notifyStatusChangeAlert(
+                    context = context,
+                    notificationId = 80_000 + (signal.statusKey.hashCode() and 0x0FFF),
+                    title = signal.title,
+                    body = signal.body,
+                    ticker = signal.ticker,
+                    targetTab = PriceAlertNotifier.TARGET_TAB_PORTFOLIO
+                )
+            }
         }
     }
 

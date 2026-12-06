@@ -81,9 +81,9 @@ object WalkForwardPortfolioBacktestEngine {
         }
         val step = rebalanceEveryTradingDays.coerceAtLeast(1)
         val kTopN = topN.coerceAtLeast(1)
-        val safeBuyFee = buyFeePct.coerceAtLeast(0.0)
-        val safeSellFee = sellFeePct.coerceAtLeast(0.0)
-        val safeSlippage = slippagePct.coerceAtLeast(0.0)
+        val safeBuyFee = buyFeePct.takeIf { it.isFinite() && it >= 0.0 } ?: 0.15
+        val safeSellFee = sellFeePct.takeIf { it.isFinite() && it >= 0.0 } ?: 0.25
+        val safeSlippage = slippagePct.takeIf { it.isFinite() && it >= 0.0 } ?: 0.10
 
         val cleanIhsg = sanitizeAndSortBars(ihsgBars)
         if (cleanIhsg.size < MIN_WARMUP_BARS + 2) {

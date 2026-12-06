@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -1023,12 +1024,12 @@ private fun AddDividendDialog(
     onDismiss: () -> Unit,
     onConfirm: (ticker: String, lots: Int, dps: Double, taxPct: Double, payDateWib: String, notes: String) -> Unit
 ) {
-    var tickerInput by remember { mutableStateOf("") }
-    var lotsInput by remember { mutableStateOf("1") }
-    var dpsInput by remember { mutableStateOf("") }
-    var taxInput by remember { mutableStateOf("10") }
-    var dateInput by remember { mutableStateOf(defaultDateWib) }
-    var notesInput by remember { mutableStateOf("") }
+    var tickerInput by rememberSaveable { mutableStateOf("") }
+    var lotsInput by rememberSaveable { mutableStateOf("1") }
+    var dpsInput by rememberSaveable { mutableStateOf("") }
+    var taxInput by rememberSaveable { mutableStateOf("10") }
+    var dateInput by rememberSaveable { mutableStateOf(defaultDateWib) }
+    var notesInput by rememberSaveable { mutableStateOf("") }
 
     val cleanTicker = tickerInput.trim().uppercase(Locale.US).removeSuffix(".JK")
     val lots = lotsInput.toIntOrNull() ?: 0
@@ -1052,7 +1053,10 @@ private fun AddDividendDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(
                     value = tickerInput,
                     onValueChange = { tickerInput = it.filter { ch -> ch.isLetterOrDigit() || ch == '.' }.take(8) },

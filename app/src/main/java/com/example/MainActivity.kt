@@ -105,6 +105,8 @@ class MainActivity : ComponentActivity() {
 
         val explicitTab = intent.getStringExtra(PriceAlertNotifier.EXTRA_TARGET_TAB)
             ?.takeIf { it.isNotBlank() }
+            ?: intent.getStringExtra("target_tab")?.takeIf { it.isNotBlank() }
+            ?: intent.getStringExtra("targetTab")?.takeIf { it.isNotBlank() }
         val fcmType = intent.getStringExtra("type")?.trim()?.lowercase()
         val resolvedTab = explicitTab ?: when (fcmType) {
             "morning_brief" -> PriceAlertNotifier.TARGET_TAB_MARKET

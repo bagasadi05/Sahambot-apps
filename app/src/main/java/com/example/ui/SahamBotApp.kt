@@ -105,6 +105,7 @@ import com.example.ui.screens.BacktestScreen
 import com.example.ui.screens.BiometricLockScreen
 import com.example.ui.screens.MarketOverviewScreen
 import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.PortfolioSubTab
 import com.example.ui.screens.PortfolioTrackerScreen
 import com.example.ui.screens.ResearchHubScreen
 import com.example.ui.screens.ScreenerScreen
@@ -203,7 +204,9 @@ fun SahamBotApp(
     }
     var previousTabBeforeAnalysis by rememberSaveable { mutableStateOf<MainTab?>(null) }
     var screenerSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var portfolioSubTab by rememberSaveable { mutableStateOf(PortfolioSubTab.POSITIONS) }
     var showSettingsScreen by rememberSaveable { mutableStateOf(false) }
+    var expandServerStockbitOnSettingsOpen by rememberSaveable { mutableStateOf(false) }
     var showOnboardingManual by rememberSaveable { mutableStateOf(false) }
     var isSessionUnlocked by remember { mutableStateOf(false) }
     var initializedLockCheck by remember { mutableStateOf(false) }
@@ -385,6 +388,9 @@ fun SahamBotApp(
 
             var wasSettingsOpen by remember { mutableStateOf(false) }
             LaunchedEffect(showSettingsScreen) {
+                if (!showSettingsScreen) {
+                    expandServerStockbitOnSettingsOpen = false
+                }
                 if (wasSettingsOpen && !showSettingsScreen) {
                     val activeTicker = detailState.selectedTicker
                     if (!activeTicker.isNullOrBlank() && detailState.stockbitEnrichment?.available != true) {
@@ -449,6 +455,11 @@ fun SahamBotApp(
                 }
 
                 val navigateToSettings: () -> Unit = {
+                    expandServerStockbitOnSettingsOpen = false
+                    showSettingsScreen = true
+                }
+                val navigateToServerStockbitSettings: () -> Unit = {
+                    expandServerStockbitOnSettingsOpen = true
                     showSettingsScreen = true
                 }
 
@@ -633,6 +644,7 @@ fun SahamBotApp(
                             onSendAiChat = screenerDetailViewModel::sendAiChatQuestion,
                             onSelectTradingProfile = screenerDetailViewModel::setTradingProfile,
                             onOpenSettings = navigateToSettings,
+                            onOpenServerStockbitSettings = navigateToServerStockbitSettings,
                             modifier = modifier,
                             previewHeader = activeStockPreview,
                             tickerAlerts = selectedTickerAlerts,
@@ -693,6 +705,8 @@ fun SahamBotApp(
                         onClosePosition = portfolioSettingsViewModel::closePosition,
                         onDeleteRealizedTrade = portfolioSettingsViewModel::deleteRealizedTrade,
                         onNavigateToScreener = { currentTab = MainTab.SCREENER },
+                        selectedSubTab = portfolioSubTab,
+                        onSelectSubTab = { portfolioSubTab = it },
                         riskAndJournalContent = {
                             PortfolioRiskAndJournalSubTab(
                                 positions = portfolioSummary.matchedPositions,
@@ -928,6 +942,7 @@ fun SahamBotApp(
                                                 onClearStockbitToken = portfolioSettingsViewModel::clearStockbitTokens,
                                                 onCheckStockbitStatus = portfolioSettingsViewModel::checkStockbitStatus,
                                                 onRefreshStockbitSession = portfolioSettingsViewModel::refreshStockbitSessionNow,
+                                                initialExpandServerStockbit = expandServerStockbitOnSettingsOpen,
                                                 modifier = Modifier.fillMaxWidth().widthIn(max = 680.dp)
                                             )
                                         }
@@ -1148,7 +1163,8 @@ fun SahamBotApp(
                                                     onSaveStockbitRefreshToken = portfolioSettingsViewModel::updateStockbitRefreshToken,
                                                     onClearStockbitToken = portfolioSettingsViewModel::clearStockbitTokens,
                                                     onCheckStockbitStatus = portfolioSettingsViewModel::checkStockbitStatus,
-                                                    onRefreshStockbitSession = portfolioSettingsViewModel::refreshStockbitSessionNow
+                                                    onRefreshStockbitSession = portfolioSettingsViewModel::refreshStockbitSessionNow,
+                                                    initialExpandServerStockbit = expandServerStockbitOnSettingsOpen
                                                 )
                                             } else {
                                                 when (activeTab) {

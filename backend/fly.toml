@@ -11,7 +11,7 @@ primary_region = 'sin'
 [env]
   ALPHA_DB_PATH = '/app/data/alpha.db'
   TRACKER_SQLITE_PATH = '/app/data/tracker.db'
-  LIVE_SCAN_ENABLED = 'true'
+  LIVE_SCAN_ENABLED = 'false'
   LIVE_SCAN_LIMIT = '120'
 
 [mounts]

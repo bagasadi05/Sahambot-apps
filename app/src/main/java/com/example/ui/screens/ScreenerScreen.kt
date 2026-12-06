@@ -444,7 +444,7 @@ fun ScreenerScreen(
                                                     text = "Pantau Hampir Valid (≤3%)",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = ObsidianBg,
+                                                    color = if (LocalTerminalColors.current.isDark) ObsidianBg else TextPrimary,
                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                                 )
                                             }
@@ -1143,7 +1143,7 @@ private fun ScreenerEditorialEmptyState(
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = EmeraldBullish,
-                    contentColor = if (LocalTerminalColors.current.isDark) Color(0xFF062016) else MaterialTheme.colorScheme.onPrimary
+                    contentColor = if (LocalTerminalColors.current.isDark) ObsidianBg else MaterialTheme.colorScheme.onPrimary
                 ),
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
                 modifier = Modifier.heightIn(min = 48.dp)

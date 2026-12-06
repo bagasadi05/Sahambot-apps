@@ -581,5 +581,41 @@ class TestAlphaEngineAuditRegressions(unittest.TestCase):
         self.assertEqual(out["v1_buy_accum_exit_v0"]["n_source_trades"], 1)
 
 
+
+    def test_eval_live_v1_frozen_hash_mismatch_raises_and_amend_reason_allows_update(self):
+        from unittest.mock import patch
+        from alpha.eval_live_v1 import register_frozen_eval_hash, run_live_evaluation
+
+        # 1) Initial registration succeeds and is idempotent
+        rec1 = register_frozen_eval_hash(db_path=self.db_path)
+        rec2 = register_frozen_eval_hash(db_path=self.db_path)
+        self.assertEqual(rec1["sha256"], rec2["sha256"])
+
+        # 2) Official eval succeeds when hash matches
+        res_ok = run_live_evaluation(db_path=self.db_path, engine_version="v1", dry_run=False)
+        self.assertEqual(res_ok["verdict"], "INSUFFICIENT_MATURE_SAMPLE")
+
+        # 3) Modified script hash must raise RuntimeError in both register and run_live_evaluation
+        tampered_hash = "deadbeef" * 8
+        with patch("alpha.eval_live_v1.script_sha256", return_value=tampered_hash):
+            with self.assertRaises(RuntimeError):
+                register_frozen_eval_hash(db_path=self.db_path)
+            with self.assertRaises(RuntimeError):
+                run_live_evaluation(db_path=self.db_path, engine_version="v1", dry_run=False)
+            with self.assertRaises(RuntimeError):
+                run_live_evaluation(db_path=self.db_path, engine_version="v1", dry_run=True)
+
+            # 4) Explicit amend_reason records the amendment and allows subsequent evaluation
+            amended = register_frozen_eval_hash(
+                db_path=self.db_path,
+                amend_reason="v21.0 frozen hash enforcement",
+            )
+            self.assertEqual(amended["sha256"], tampered_hash)
+            self.assertEqual(amended["previous_sha256"], rec1["sha256"])
+            self.assertEqual(amended["amend_reason"], "v21.0 frozen hash enforcement")
+
+            res_after_amend = run_live_evaluation(db_path=self.db_path, engine_version="v1", dry_run=False)
+            self.assertEqual(res_after_amend["script_sha256"], tampered_hash)
+
 if __name__ == "__main__":
     unittest.main()

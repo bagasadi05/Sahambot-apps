@@ -51,20 +51,8 @@ class SahamBotWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         if (intent.action == ACTION_REFRESH_WIDGET) {
             if (shouldThrottleRefresh(context)) return
-            val pendingResult = goAsync()
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                try {
-                    PriceAlertWorkScheduler.triggerImmediateCheck(context)
-                    val manager = AppWidgetManager.getInstance(context)
-                    val component = ComponentName(context, SahamBotWidgetProvider::class.java)
-                    val ids = manager.getAppWidgetIds(component)
-                    if (ids.isNotEmpty()) {
-                        updateAllWidgetsInternal(context, manager, ids)
-                    }
-                } finally {
-                    pendingResult.finish()
-                }
-            }
+            // Trigger immediate background fetch; StockRepository updates the widget once after fresh prices arrive.
+            PriceAlertWorkScheduler.triggerImmediateCheck(context)
         }
     }
 
@@ -99,6 +87,20 @@ class SahamBotWidgetProvider : AppWidgetProvider() {
             }
             prefs.edit().putLong(KEY_LAST_REFRESH_MS, nowMs).apply()
             false
+        }
+
+        suspend fun updateAllWidgetsSuspending(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val component = ComponentName(context, SahamBotWidgetProvider::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            if (ids.isEmpty()) return
+            try {
+                updateAllWidgetsInternal(context, manager, ids)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort widget refresh
+            }
         }
 
         fun requestUpdate(context: Context) {

@@ -1,6 +1,15 @@
 package com.example.notifications
 
 import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
 import com.example.BuildConfig
 import com.example.data.local.DataSourceMode
 import com.example.data.local.SettingsDataStore
@@ -29,13 +38,19 @@ class SahamBotMessagingService : FirebaseMessagingService() {
         super.onNewToken(token)
         if (token.isBlank()) return
         saveTokenLocally(applicationContext, token)
-        runCatching {
+        var shouldRetryInBackground = false
+        val registerOutcome = runCatching {
             runBlocking(Dispatchers.IO) {
                 withTimeoutOrNull(8_000L) {
                     val settings = SettingsDataStore(applicationContext).settingsFlow.first()
+                    DynamicServerClient.configureFailover(
+                        settings.backupBaseUrl,
+                        settings.backupApiKey
+                    )
                     if (settings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER &&
                         settings.baseUrl.isNotBlank()
                     ) {
+                        shouldRetryInBackground = true
                         val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
                         api.registerDeviceToken(
                             DeviceRegisterRequest(
@@ -44,9 +59,15 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                                 appVersion = BuildConfig.VERSION_NAME
                             )
                         )
+                        true
+                    } else {
+                        true
                     }
-                }
+                } ?: false
             }
+        }
+        if (shouldRetryInBackground && registerOutcome.getOrDefault(false) != true) {
+            scheduleTokenSyncRetry(applicationContext)
         }
     }
 
@@ -97,7 +118,8 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                     notificationId = notificationId,
                     title = title,
                     body = body,
-                    ticker = ticker
+                    ticker = ticker,
+                    targetTab = resolvedTargetTab
                 )
             }
         }
@@ -106,6 +128,24 @@ class SahamBotMessagingService : FirebaseMessagingService() {
     companion object {
         private const val PREFS_NAME = "sahambot_fcm_prefs"
         private const val KEY_LAST_TOKEN = "last_fcm_token"
+        private const val UNIQUE_TOKEN_RETRY_WORK = "sahambot_fcm_token_sync_retry"
+
+        internal fun scheduleTokenSyncRetry(context: Context) {
+            runCatching {
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+                val request = OneTimeWorkRequestBuilder<FcmTokenSyncWorker>()
+                    .setConstraints(constraints)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1L, TimeUnit.MINUTES)
+                    .build()
+                WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                    UNIQUE_TOKEN_RETRY_WORK,
+                    ExistingWorkPolicy.REPLACE,
+                    request
+                )
+            }
+        }
 
         fun getSavedToken(context: Context): String? = runCatching {
             context.applicationContext
@@ -186,6 +226,10 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                 saveTokenLocally(appContext, token)
 
                 try {
+                    DynamicServerClient.configureFailover(
+                        settings.backupBaseUrl,
+                        settings.backupApiKey
+                    )
                     val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
                     val response = api.registerDeviceToken(
                         DeviceRegisterRequest(
@@ -207,5 +251,25 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                     Result.failure(DynamicServerClient.toDiagnosticMessage(err))
                 }
             }
+    }
+}
+
+class FcmTokenSyncWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result {
+        val outcome = try {
+            SahamBotMessagingService.syncCurrentTokenToServer(applicationContext)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            kotlin.Result.failure(t)
+        }
+        return if (outcome.isSuccess || runAttemptCount >= 2) {
+            Result.success()
+        } else {
+            Result.retry()
+        }
     }
 }

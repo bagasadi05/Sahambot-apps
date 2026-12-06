@@ -197,17 +197,24 @@ fun PortfolioTrackerScreen(
     onClosePosition: (PortfolioPositionEntity, Int, Double, String) -> Unit = { _, _, _, _ -> },
     onDeleteRealizedTrade: (Long) -> Unit = {},
     onNavigateToScreener: () -> Unit = {},
-    riskAndJournalContent: (@Composable () -> Unit)? = null
+    riskAndJournalContent: (@Composable () -> Unit)? = null,
+    selectedSubTab: PortfolioSubTab? = null,
+    onSelectSubTab: ((PortfolioSubTab) -> Unit)? = null
 ) {
-    var selectedSubTab by rememberSaveable { mutableStateOf(PortfolioSubTab.POSITIONS) }
+    var internalSubTab by rememberSaveable { mutableStateOf(PortfolioSubTab.POSITIONS) }
+    val activeSubTab = selectedSubTab ?: internalSubTab
+    val handleSelectSubTab: (PortfolioSubTab) -> Unit = { tab ->
+        internalSubTab = tab
+        onSelectSubTab?.invoke(tab)
+    }
     var showAddDialog by remember { mutableStateOf(false) }
     var showCreateAlertDialog by remember { mutableStateOf(false) }
     var editingPosition by remember { mutableStateOf<PortfolioPositionEntity?>(null) }
     var closingPosition by remember { mutableStateOf<PortfolioPositionEntity?>(null) }
     var pendingDeletePosition by remember { mutableStateOf<PortfolioPositionEntity?>(null) }
 
-    LaunchedEffect(selectedSubTab) {
-        if (selectedSubTab == PortfolioSubTab.TRACKER && trackerState.reportState is UiLoadState.Idle) {
+    LaunchedEffect(activeSubTab) {
+        if (activeSubTab == PortfolioSubTab.TRACKER && trackerState.reportState is UiLoadState.Idle) {
             onRefreshTracker()
         }
     }
@@ -322,17 +329,17 @@ fun PortfolioTrackerScreen(
 
     Column(modifier = modifier.fillMaxSize()) {
         PortfolioSegmentedBar(
-            selectedTab = selectedSubTab,
+            selectedTab = activeSubTab,
             watchlistCount = watchlist.size,
             portfolioCount = activePositionsCount,
             alertCount = activeAlertsCount,
             showRiskJournalTab = riskAndJournalContent != null,
-            onSelect = { selectedSubTab = it }
+            onSelect = handleSelectSubTab
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(
-                targetState = selectedSubTab,
+                targetState = activeSubTab,
                 transitionSpec = {
                     materialSharedAxisXTransition(forward = targetState.ordinal >= initialState.ordinal)
                 },
@@ -383,7 +390,7 @@ fun PortfolioTrackerScreen(
             }
 
             androidx.compose.animation.AnimatedVisibility(
-                visible = selectedSubTab == PortfolioSubTab.POSITIONS,
+                visible = activeSubTab == PortfolioSubTab.POSITIONS,
                 enter = fadeIn() + scaleIn(initialScale = 0.9f),
                 exit = fadeOut() + scaleOut(targetScale = 0.9f),
                 modifier = Modifier
@@ -408,7 +415,7 @@ fun PortfolioTrackerScreen(
             }
 
             androidx.compose.animation.AnimatedVisibility(
-                visible = selectedSubTab == PortfolioSubTab.ALERTS,
+                visible = activeSubTab == PortfolioSubTab.ALERTS,
                 enter = fadeIn() + scaleIn(initialScale = 0.9f),
                 exit = fadeOut() + scaleOut(targetScale = 0.9f),
                 modifier = Modifier
@@ -435,7 +442,7 @@ fun PortfolioTrackerScreen(
     }
 }
 
-private enum class PortfolioSubTab {
+enum class PortfolioSubTab {
     POSITIONS,
     WATCHLIST,
     RISK_JOURNAL,
@@ -508,7 +515,7 @@ private fun PortfolioSegmentedBar(
                             color = if (isSelected) ElectricCyan.copy(alpha = 0.55f) else HairlineBorder.copy(alpha = 0.6f)
                         ),
                         modifier = Modifier
-                            .heightIn(min = 40.dp)
+                            .heightIn(min = 48.dp)
                             .clip(CircleShape)
                             .semantics {
                                 role = Role.Tab

@@ -84,11 +84,12 @@ object PortfolioStressTestEngine {
         for (pos in activePositions) {
             val cleanTicker = pos.ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
             if (cleanTicker.isEmpty()) continue
-            val markPrice = (pos.lastPrice ?: pos.entryPrice).takeIf { it > 0.0 }
-                ?: pos.entryPrice.coerceAtLeast(0.0)
+            val markPrice = pos.lastPrice?.takeIf { it.isFinite() && it > 0.0 }
+                ?: pos.entryPrice.takeIf { it.isFinite() && it > 0.0 }
+                ?: 0.0
             val shares = pos.lots * BeiPricing.SHARES_PER_LOT.toDouble()
             val positionValue = shares * markPrice
-            if (positionValue > 0.0) {
+            if (positionValue.isFinite() && positionValue > 0.0) {
                 valueByTicker[cleanTicker] = (valueByTicker[cleanTicker] ?: 0.0) + positionValue
                 sharesByTicker[cleanTicker] = (sharesByTicker[cleanTicker] ?: 0.0) + shares
             }
@@ -370,7 +371,7 @@ object PortfolioStressTestEngine {
         }
 
         val rawScore = 100.0 - avgPenalty - tailPenalty - sectorConcPenalty - tickerConcPenalty + diversificationBonus
-        return rawScore.roundToInt().coerceIn(0, 100)
+        return if (rawScore.isFinite()) rawScore.roundToInt().coerceIn(0, 100) else 0
     }
 
     private fun gradeForScore(score: Int): String = when {

@@ -897,4 +897,44 @@ class InstitutionalQuantEngineTest {
             distressReport.institutionalConviction == "HOLD" || distressReport.institutionalConviction == "AVOID"
         )
     }
+
+    @Test
+    fun `half-Kelly returns zero lots when slPlan riskBasedLots is zero and guards NaN inputs`() {
+        // Capital 5,000,000 IDR, 2% risk budget = 100,000 IDR.
+        // Entry 9,500, SL 8,000 -> 1 lot loss ~ 153,425 IDR > 100,000 -> riskBasedLots == 0.
+        // Must return 0 lots (never fall back to uncapped allocLots).
+        val zeroRiskLots = InstitutionalQuantEngine.computeHalfKellySizing(
+            winRatePct = 65.0,
+            avgWinPct = 15.0,
+            avgLossPct = 5.0,
+            capitalIdr = 5_000_000.0,
+            entryPrice = 9_500.0,
+            stopLoss = 8_000.0,
+            isFca = false,
+            maxAllocationPct = 25.0
+        )
+        assertTrue(zeroRiskLots.hasPositiveEdge)
+        assertEquals(0, zeroRiskLots.recommendedLots)
+
+        val nanWinRate = InstitutionalQuantEngine.computeHalfKellySizing(
+            winRatePct = Double.NaN,
+            avgWinPct = 10.0,
+            avgLossPct = 5.0,
+            capitalIdr = 100_000_000.0,
+            entryPrice = 2_000.0
+        )
+        assertFalse(nanWinRate.hasPositiveEdge)
+        assertEquals(0, nanWinRate.recommendedLots)
+        assertTrue(nanWinRate.fullKellyPct.isFinite())
+
+        val nanCapital = InstitutionalQuantEngine.computeHalfKellySizing(
+            winRatePct = 60.0,
+            avgWinPct = 10.0,
+            avgLossPct = 5.0,
+            capitalIdr = Double.NaN,
+            entryPrice = 2_000.0
+        )
+        assertFalse(nanCapital.hasPositiveEdge)
+        assertEquals(0, nanCapital.recommendedLots)
+    }
 }

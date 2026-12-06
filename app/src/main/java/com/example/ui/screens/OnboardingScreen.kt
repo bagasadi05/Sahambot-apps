@@ -67,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -448,7 +449,7 @@ fun BiometricLockScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val pulseTransition = rememberInfiniteTransition(label = "lock_ring_pulse")
-    val ringScale by pulseTransition.animateFloat(
+    val ringScaleState = pulseTransition.animateFloat(
         initialValue = 0.92f,
         targetValue = 1.12f,
         animationSpec = infiniteRepeatable(
@@ -457,7 +458,7 @@ fun BiometricLockScreen(
         ),
         label = "lock_ring_scale"
     )
-    val ringAlpha by pulseTransition.animateFloat(
+    val ringAlphaState = pulseTransition.animateFloat(
         initialValue = 0.45f,
         targetValue = 0.12f,
         animationSpec = infiniteRepeatable(
@@ -580,10 +581,19 @@ fun BiometricLockScreen(
                             modifier = Modifier.size(94.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val scale = ringScaleState.value
+                                        scaleX = scale
+                                        scaleY = scale
+                                        alpha = ringAlphaState.value
+                                    }
+                            ) {
                                 drawCircle(
-                                    color = cyanColor.copy(alpha = ringAlpha),
-                                    radius = (size.minDimension * 0.42f) * ringScale,
+                                    color = cyanColor,
+                                    radius = size.minDimension * 0.42f,
                                     style = Stroke(width = 2.dp.toPx())
                                 )
                             }
