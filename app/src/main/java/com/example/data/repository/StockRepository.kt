@@ -1293,9 +1293,15 @@ class StockRepository(
                 priceTime = detail.asOf?.trim()?.takeIf { it.isNotEmpty() }
             )
             val response = api.recordToTracker(req)
+            val serverScope = serverCachePrefix(settings.baseUrl)
             museDispatchMutex.withLock {
                 val prev = MuseSignalDispatcher.parseLedgerJson(settingsDataStore.getMuseSentLedgerJson())
-                val updated = MuseSignalDispatcher.updateLedger(prev, listOf(req), nowMillis = nowMillis)
+                val updated = MuseSignalDispatcher.updateLedger(
+                    previous = prev,
+                    sentItems = listOf(req),
+                    nowMillis = nowMillis,
+                    serverScope = serverScope
+                )
                 settingsDataStore.saveMuseSentLedgerJson(MuseSignalDispatcher.serializeLedgerJson(updated))
             }
             Result.success(response)
@@ -1309,7 +1315,8 @@ class StockRepository(
     /**
      * Dispatch top 8 candidates by PowerScore (any verdict) plus all BUY verdicts outside top 8
      * to backend POST /api/tracker/record (header X-API-Key) for asynchronous Muse agent polling.
-     * Deduplicated against persisted on-device ledger so identical scans are never re-sent.
+     * Deduplicated against persisted on-device ledger (scoped per backend URL) so identical scans
+     * are never re-sent to the same backend, while switching servers dispatches fresh signals.
      */
     suspend fun syncScreenerSignalsToMuse(
         response: ScreenerResponse,
@@ -1322,6 +1329,7 @@ class StockRepository(
         }
         if (!isNetworkAvailable()) return@withContext 0
 
+        val serverScope = serverCachePrefix(settings.baseUrl)
         museDispatchMutex.withLock {
             val candidates = MuseSignalDispatcher.selectCandidates(
                 items = response.items,
@@ -1334,7 +1342,8 @@ class StockRepository(
             val toSend = MuseSignalDispatcher.filterNewOrChanged(
                 candidates = candidates,
                 ledger = prevLedger,
-                fallbackPriceTime = fallbackPriceTime
+                fallbackPriceTime = fallbackPriceTime,
+                serverScope = serverScope
             )
             if (toSend.isEmpty()) return@withLock 0
 
@@ -1364,7 +1373,8 @@ class StockRepository(
                 val nextLedger = MuseSignalDispatcher.updateLedger(
                     previous = prevLedger,
                     sentItems = succeeded,
-                    nowMillis = nowMillis
+                    nowMillis = nowMillis,
+                    serverScope = serverScope
                 )
                 settingsDataStore.saveMuseSentLedgerJson(MuseSignalDispatcher.serializeLedgerJson(nextLedger))
             }

@@ -155,4 +155,33 @@ class MuseSignalDispatcherTest {
         assertEquals("BUY", parsed["BBCA"]?.verdict)
         assertEquals("2026-12-05", parsed["BBCA"]?.priceDate)
     }
+
+    @Test
+    fun filterNewOrChanged_scopesByServerUrlSoSwitchingBackendsReDispatchesSameBar() {
+        val scan = listOf(
+            item("BUKA", 59, "WAIT", asOf = "2026-12-04"),
+            item("BBTN", 59, "WAIT", asOf = "2026-12-04")
+        )
+        val t0 = 1_796_440_000_000L
+        val oldServer = "https://old-tunnel.trycloudflare.com/"
+        val flyServer = "https://sahambot-apps.fly.dev"
+
+        val sentToOld = MuseSignalDispatcher.filterNewOrChanged(scan, emptyMap(), serverScope = oldServer)
+        assertEquals(listOf("BUKA", "BBTN"), sentToOld.map { it.ticker })
+        val reqs = sentToOld.map { MuseSignalDispatcher.buildRecordRequest(it, regime = "BEARISH", nowMillis = t0) }
+        val ledgerAfterOld = MuseSignalDispatcher.updateLedger(emptyMap(), reqs, nowMillis = t0, serverScope = oldServer)
+
+        // Same server (with/without trailing slash) -> deduplicated
+        assertTrue(
+            MuseSignalDispatcher.filterNewOrChanged(
+                scan,
+                ledgerAfterOld,
+                serverScope = "https://old-tunnel.trycloudflare.com"
+            ).isEmpty()
+        )
+
+        // Switching to Fly.io server -> must dispatch all candidates fresh for same bar date
+        val sentToFly = MuseSignalDispatcher.filterNewOrChanged(scan, ledgerAfterOld, serverScope = flyServer)
+        assertEquals(listOf("BUKA", "BBTN"), sentToFly.map { it.ticker })
+    }
 }

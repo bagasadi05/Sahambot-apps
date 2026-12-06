@@ -111,19 +111,30 @@ object MuseSignalDispatcher {
         }
     }
 
+    fun normalizeServerScope(serverScope: String?): String =
+        serverScope.orEmpty().trim().trimEnd('/').lowercase(Locale.US)
+
+    fun ledgerKey(ticker: String?, serverScope: String = ""): String {
+        val cleanTicker = normalizeTicker(ticker)
+        if (cleanTicker.isBlank()) return ""
+        val cleanScope = normalizeServerScope(serverScope)
+        return if (cleanScope.isEmpty()) cleanTicker else "$cleanScope|$cleanTicker"
+    }
+
     /**
      * Return only candidates that are new, changed verdict, or have a newer price date
-     * compared to [ledger].
+     * compared to [ledger] (scoped to [serverScope] when provided).
      */
     fun filterNewOrChanged(
         candidates: List<ScreenerItemDto>,
         ledger: Map<String, SentEntry>,
-        fallbackPriceTime: String? = null
+        fallbackPriceTime: String? = null,
+        serverScope: String = ""
     ): List<ScreenerItemDto> {
         return candidates.filter { item ->
-            val ticker = normalizeTicker(item.ticker)
-            if (ticker.isBlank()) return@filter false
-            val prev = ledger[ticker] ?: return@filter true
+            val key = ledgerKey(item.ticker, serverScope)
+            if (key.isBlank()) return@filter false
+            val prev = ledger[key] ?: return@filter true
             val currentVerdict = normalizeVerdict(item.verdict)
             if (currentVerdict != prev.verdict) return@filter true
             val currentPriceDate = normalizePriceDate(item.asOf ?: fallbackPriceTime)
@@ -160,7 +171,8 @@ object MuseSignalDispatcher {
     fun updateLedger(
         previous: Map<String, SentEntry>,
         sentItems: List<TrackerRecordRequest>,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        serverScope: String = ""
     ): Map<String, SentEntry> {
         val cutoff = nowMillis - LEDGER_RETENTION_MS
         val merged = linkedMapOf<String, SentEntry>()
@@ -170,9 +182,9 @@ object MuseSignalDispatcher {
             }
         }
         for (req in sentItems) {
-            val ticker = normalizeTicker(req.ticker)
-            if (ticker.isBlank()) continue
-            merged[ticker] = SentEntry(
+            val key = ledgerKey(req.ticker, serverScope)
+            if (key.isBlank()) continue
+            merged[key] = SentEntry(
                 verdict = normalizeVerdict(req.verdict),
                 priceDate = normalizePriceDate(req.priceTime),
                 sentAtMillis = nowMillis

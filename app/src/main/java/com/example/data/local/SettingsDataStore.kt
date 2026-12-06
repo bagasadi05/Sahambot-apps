@@ -282,8 +282,13 @@ class SettingsDataStore(private val context: Context) {
         val encryptedKey = CryptoHelper.encryptOrNull(cleanKey)
         val cleanBackupKey = backupApiKey.trim()
         val encryptedBackupKey = CryptoHelper.encryptOrNull(cleanBackupKey)
+        val cleanUrl = baseUrl.trim()
         context.dataStore.edit { prefs ->
-            prefs[Keys.BASE_URL] = baseUrl.trim()
+            val prevUrl = prefs[Keys.BASE_URL]?.trim().orEmpty()
+            if (prevUrl.trimEnd('/').lowercase() != cleanUrl.trimEnd('/').lowercase()) {
+                prefs.remove(Keys.MUSE_SENT_LEDGER_JSON)
+            }
+            prefs[Keys.BASE_URL] = cleanUrl
             if (encryptedKey != null) {
                 prefs[Keys.API_KEY_ENC] = encryptedKey
             }
