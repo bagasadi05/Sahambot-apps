@@ -1,0 +1,67 @@
+name: Alpha DB Daily Collection (Fly.io)
+
+on:
+  schedule:
+    # Senin-Jumat 09:15 WIB (02:15 UTC) — Paper fills pembukaan BEI
+    - cron: '15 2 * * 1-5'
+    # Senin-Jumat 17:35 WIB (10:35 UTC) — Daily live scan 120 emiten syariah + evaluasi posisi
+    - cron: '35 10 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'Job yang dijalankan'
+        required: true
+        default: 'live-scan'
+        type: choice
+        options:
+          - paper-fills
+          - live-scan
+          - both
+
+jobs:
+  run-alpha-job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BASE_URL: https://sahambot-apps.fly.dev
+      SAHAMBOT_API_KEY: ${{ secrets.SAHAMBOT_API_KEY }}
+    steps:
+      - name: Check secret configured
+        id: cfg
+        run: |
+          if [ -z "$SAHAMBOT_API_KEY" ]; then
+            echo "SAHAMBOT_API_KEY GitHub Actions secret belum diisi. Lewati eksekusi."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Wake Fly.io Machine
+        if: steps.cfg.outputs.ready == 'true'
+        run: |
+          for i in 1 2 3 4 5; do
+            code=$(curl -sS -m 20 -o /dev/null -w "%{http_code}" "$BASE_URL/health" || echo "000")
+            echo "Wake attempt $i -> HTTP $code"
+            if [ "$code" = "200" ]; then
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
+
+      - name: Run Paper Fills (09:15 WIB)
+        if: steps.cfg.outputs.ready == 'true' && (github.event.schedule == '15 2 * * 1-5' || inputs.job == 'paper-fills' || inputs.job == 'both')
+        run: |
+          curl -fsS -m 120 -X POST "$BASE_URL/admin/paper-fills" \
+            -H "X-API-Key: $SAHAMBOT_API_KEY" \
+            -H "Content-Type: application/json"
+          echo ""
+
+      - name: Run Daily Live Scan (17:35 WIB)
+        if: steps.cfg.outputs.ready == 'true' && (github.event.schedule == '35 10 * * 1-5' || inputs.job == 'live-scan' || inputs.job == 'both')
+        run: |
+          curl -fsS -m 600 -X POST "$BASE_URL/admin/live-scan?sync=true" \
+            -H "X-API-Key: $SAHAMBOT_API_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{}'
+          echo ""
