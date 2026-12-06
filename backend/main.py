@@ -2189,13 +2189,25 @@ def create_app(
         return {"status": "outcomes_started"}
 
     @app.post(
+        "/admin/paper-fills",
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
+        tags=["Alpha Engine"],
+    )
+    def admin_run_alpha_paper_fills() -> dict:
+        from alpha.paper_fill_job import process_pending_paper_fills
+
+        res = process_pending_paper_fills()
+        return {"status": "ok", "result": res}
+
+    @app.post(
         "/admin/live-scan",
         dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
         tags=["Alpha Engine"],
     )
     def admin_run_alpha_live_scan(
-        req: AlphaRefreshRequest,
         bg: BackgroundTasks,
+        req: AlphaRefreshRequest = Body(default_factory=AlphaRefreshRequest),
+        sync: bool = Query(default=False),
         svc: IDXMarketDataService = Depends(get_service),
         sb: StockbitProvider = Depends(get_stockbit),
     ) -> dict:
@@ -2203,6 +2215,13 @@ def create_app(
 
         scan_lim = max(1, int(os.getenv("LIVE_SCAN_LIMIT", "120")))
         tickers = req.tickers or _default_syariah_core_tickers(scan_lim)
+        if sync:
+            res = run_daily_live_scan(
+                tickers,
+                svc,
+                stockbit_provider=sb or StockbitProvider(),
+            )
+            return {"status": "live_scan_completed", "n_tickers": len(tickers), "result": res}
         bg.add_task(
             run_daily_live_scan,
             tickers,
