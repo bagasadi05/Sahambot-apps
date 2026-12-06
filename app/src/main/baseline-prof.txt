@@ -1,0 +1,28 @@
+# ART Baseline Profile for SahamBot Pro v22.0
+# Startup & hot Jetpack Compose UI / chart paths
+
+# Application & Activity startup
+Lcom/example/SahamBotApplication;
+HSPLcom/example/SahamBotApplication;->**(**)**
+Lcom/example/MainActivity;
+HSPLcom/example/MainActivity;->**(**)**
+
+# Root Compose navigation shell & tab slots
+Lcom/example/ui/SahamBotAppKt;
+HSPLcom/example/ui/SahamBotAppKt;->**(**)**
+
+# Hot UI screens (Market, Screener, Stock Detail)
+Lcom/example/ui/screens/MarketOverviewScreenKt;
+HSPLcom/example/ui/screens/MarketOverviewScreenKt;->**(**)**
+Lcom/example/ui/screens/ScreenerScreenKt;
+HSPLcom/example/ui/screens/ScreenerScreenKt;->**(**)**
+Lcom/example/ui/screens/StockDetailScreenKt;
+HSPLcom/example/ui/screens/StockDetailScreenKt;->**(**)**
+
+# Hot 4-panel native Compose Canvas technical chart
+Lcom/example/ui/components/FourPanelProChartKt;
+HSPLcom/example/ui/components/FourPanelProChartKt;->**(**)**
+
+# Primary ViewModel & DTO startup paths
+Lcom/example/ui/viewmodel/ScreenerDetailViewModel;
+HSPLcom/example/ui/viewmodel/ScreenerDetailViewModel;->**(**)**

@@ -163,6 +163,7 @@ private data class ProChartPoint(
     val macdHist: Double?
 )
 
+@Immutable
 private data class ProChartWindowData(
     val window: List<ProChartPoint>,
     val startIndex: Int,

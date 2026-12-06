@@ -1,10 +1,13 @@
 package com.example.data.local
 
+import androidx.compose.runtime.Immutable
+
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "watchlist")
+@Immutable
 data class WatchlistEntity(
     @PrimaryKey val ticker: String,
     val name: String,
@@ -24,6 +27,7 @@ data class WatchlistEntity(
         Index(value = ["status"], name = "index_portfolio_positions_status")
     ]
 )
+@Immutable
 data class PortfolioPositionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ticker: String,
@@ -45,6 +49,7 @@ data class PortfolioPositionEntity(
 )
 
 @Entity(tableName = "cached_screener")
+@Immutable
 data class CachedScreenerEntity(
     @PrimaryKey val cacheKey: String,
     val jsonPayload: String,
@@ -52,6 +57,7 @@ data class CachedScreenerEntity(
 )
 
 @Entity(tableName = "cached_stock_detail")
+@Immutable
 data class CachedStockDetailEntity(
     @PrimaryKey val cacheKey: String,
     val jsonPayload: String,
@@ -59,6 +65,7 @@ data class CachedStockDetailEntity(
 )
 
 @Entity(tableName = "cached_regime")
+@Immutable
 data class CachedRegimeEntity(
     @PrimaryKey val id: Int = 0,
     val jsonPayload: String,
@@ -72,6 +79,7 @@ data class CachedRegimeEntity(
         Index(value = ["ticker", "strategyProfile"], name = "index_backtest_runs_ticker_strategyProfile")
     ]
 )
+@Immutable
 data class BacktestRunEntity(
     @PrimaryKey val runId: String,
     val ticker: String,
@@ -97,6 +105,7 @@ data class BacktestRunEntity(
         Index(value = ["ticker", "strategyProfile"], name = "index_backtest_trades_ticker_strategyProfile")
     ]
 )
+@Immutable
 data class BacktestTradeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val runId: String,
@@ -127,6 +136,7 @@ data class BacktestTradeEntity(
         Index(value = ["isActive"], name = "index_price_alerts_isActive")
     ]
 )
+@Immutable
 data class PriceAlertEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ticker: String,
@@ -150,6 +160,7 @@ data class PriceAlertEntity(
         Index(value = ["closedAt"], name = "index_realized_trades_closedAt")
     ]
 )
+@Immutable
 data class RealizedTradeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ticker: String,
@@ -184,6 +195,7 @@ data class RealizedTradeEntity(
         Index(value = ["payDateWib"], name = "index_dividends_payDateWib")
     ]
 )
+@Immutable
 data class DividendEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ticker: String,
@@ -200,6 +212,7 @@ data class DividendEntity(
 )
 
 @Entity(tableName = "syariah_overrides")
+@Immutable
 data class SyariahOverrideEntity(
     @PrimaryKey val ticker: String,
     val isSyariah: Boolean,
@@ -219,6 +232,7 @@ data class SyariahOverrideEntity(
         Index(value = ["ticker"], name = "index_signal_history_ticker")
     ]
 )
+@Immutable
 data class SignalHistoryEntity(
     /** Composite key: "${ticker}_${signalDateWib}" (maks 1 entri/emiten/hari) */
     @PrimaryKey val signalKey: String,
@@ -247,6 +261,7 @@ data class SignalHistoryEntity(
         Index(value = ["updatedAt"], name = "index_alert_status_log_updatedAt")
     ]
 )
+@Immutable
 data class AlertStatusLogEntity(
     @PrimaryKey val statusKey: String,
     val alertType: String,

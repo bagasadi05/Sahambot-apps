@@ -1,5 +1,7 @@
 package com.example.ui.viewmodel
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiChatMessage
@@ -52,6 +54,7 @@ enum class ChartTimeframe(val label: String, val period: String, val interval: S
     W1_2Y("1W (2T)", "2y", "1wk")
 }
 
+@Immutable
 data class ChartOverlays(
     val showSma20: Boolean = true,
     val showSma50: Boolean = true,
@@ -69,12 +72,14 @@ data class ChartOverlays(
     val showObv: Boolean = false
 )
 
+@Immutable
 data class ScanProgress(
     val scanned: Int,
     val total: Int,
     val currentTicker: String
 )
 
+@Stable
 sealed interface UiLoadState<out T> {
     data object Idle : UiLoadState<Nothing>
     data object Loading : UiLoadState<Nothing>
@@ -90,6 +95,7 @@ sealed interface UiLoadState<out T> {
     data class Error(val message: String) : UiLoadState<Nothing>
 }
 
+@Immutable
 data class ScreenerUiState(
     val dataSourceMode: DataSourceMode = DataSourceMode.STANDALONE_YAHOO,
     val syariahOnly: Boolean = true,
@@ -101,15 +107,21 @@ data class ScreenerUiState(
     val scanProgress: ScanProgress? = null,
     val sortedItems: List<ScreenerItemDto> = emptyList(),
     val isRefreshing: Boolean = false,
+    val isServerWarming: Boolean = false,
     val aiBriefingState: AiUiState<AiScreenerBriefing> = AiUiState.Idle
-)
+) {
+    val isStaleWhileRevalidate: Boolean
+        get() = isRefreshing && screenerState is UiLoadState.Ready && screenerState.data.items.isNotEmpty()
+}
 
+@Immutable
 data class DetailUiState(
     val selectedTicker: String? = null,
     val timeframe: ChartTimeframe = ChartTimeframe.D1_1Y,
     val overlays: ChartOverlays = ChartOverlays(),
     val detailState: UiLoadState<StockDetailResponse> = UiLoadState.Idle,
     val isRefreshing: Boolean = false,
+    val isServerWarming: Boolean = false,
     val isTrackingSubmitting: Boolean = false,
     val actionFeedback: String? = null,
     val aiDecisionState: AiUiState<AiStockDecision> = AiUiState.Idle,
@@ -119,7 +131,10 @@ data class DetailUiState(
     val lastFailedChatQuestion: String? = null,
     val stockbitEnrichment: StockbitEnrichmentDto? = null,
     val isLoadingStockbit: Boolean = false
-)
+) {
+    val isStaleWhileRevalidate: Boolean
+        get() = isRefreshing && detailState is UiLoadState.Ready
+}
 
 private const val MAX_AI_SESSION_CACHE = 10
 
@@ -350,9 +365,21 @@ class ScreenerDetailViewModel(
                 it.copy(
                     screenerState = if (hasCachedReady) it.screenerState else UiLoadState.Loading,
                     isRefreshing = true,
+                    isServerWarming = false,
                     scanProgress = null
                 )
             }
+            val warmingHintJob = if (snapshot.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+                launch {
+                    delay(1500L)
+                    _screenerState.update { state ->
+                        if (state.isRefreshing) state.copy(isServerWarming = true) else state
+                    }
+                }
+            } else {
+                null
+            }
+            try {
             repository.fetchScreenerFlow(
                 syariahOnly = snapshot.syariahOnly,
                 signal = snapshot.verdictFilter,
@@ -395,9 +422,11 @@ class ScreenerDetailViewModel(
                                 is RepoResult.Error -> UiLoadState.Error(res.message)
                             }
                             val rawItems = (newState as? UiLoadState.Ready)?.data?.items ?: emptyList()
+                            warmingHintJob?.cancel()
                             state.copy(
                                 scanProgress = null,
                                 isRefreshing = false,
+                                isServerWarming = false,
                                 screenerState = newState,
                                 sortedItems = applyLocalFilterAndSort(rawItems, state)
                             )
@@ -421,6 +450,10 @@ class ScreenerDetailViewModel(
                         }
                     }
                 }
+            }
+            } finally {
+                warmingHintJob?.cancel()
+                _screenerState.update { it.copy(isServerWarming = false) }
             }
         }
     }
@@ -594,18 +627,34 @@ class ScreenerDetailViewModel(
             _detailState.update {
                 it.copy(
                     detailState = if (hasSameTickerData) it.detailState else UiLoadState.Loading,
-                    isRefreshing = hasSameTickerData
+                    isRefreshing = hasSameTickerData,
+                    isServerWarming = false
                 )
             }
-            val result = repository.fetchStockDetail(
-                rawTicker = ticker,
-                period = timeframe.period,
-                interval = timeframe.interval,
-                forceRefresh = forceRefresh
-            )
+            val warmingHintJob = if (_screenerState.value.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+                launch {
+                    delay(1500L)
+                    _detailState.update { state ->
+                        if (state.isRefreshing) state.copy(isServerWarming = true) else state
+                    }
+                }
+            } else {
+                null
+            }
+            val result = try {
+                repository.fetchStockDetail(
+                    rawTicker = ticker,
+                    period = timeframe.period,
+                    interval = timeframe.interval,
+                    forceRefresh = forceRefresh
+                )
+            } finally {
+                warmingHintJob?.cancel()
+            }
             _detailState.update { state ->
                 state.copy(
                     isRefreshing = false,
+                    isServerWarming = false,
                     detailState = when (result) {
                         is RepoResult.Success -> UiLoadState.Ready(
                             data = result.data,

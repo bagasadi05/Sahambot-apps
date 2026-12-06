@@ -6,9 +6,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -28,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -41,6 +47,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +63,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
@@ -74,8 +82,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -87,6 +95,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.DataSourceMode
+import com.example.data.local.UserSettings
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.CompareStocksSubTab
 import com.example.ui.components.ExperienceModeSwitchStrip
@@ -111,6 +121,7 @@ import com.example.ui.screens.ResearchHubScreen
 import com.example.ui.screens.ScreenerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StockDetailScreen
+import com.example.ui.theme.AmberSurface
 import com.example.ui.theme.CyanMuted
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.HairlineBorder
@@ -119,6 +130,7 @@ import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.WarmAmber
 import com.example.ui.viewmodel.BacktestViewModel
 import com.example.ui.viewmodel.PortfolioSettingsViewModel
 import com.example.ui.viewmodel.ScreenerDetailViewModel
@@ -163,37 +175,10 @@ fun SahamBotApp(
     initialTargetTab: String? = null,
     onInitialTargetTabConsumed: () -> Unit = {}
 ) {
-    val screenerState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
-    val detailState by screenerDetailViewModel.detailState.collectAsStateWithLifecycle()
-    val watchlistedTickers by screenerDetailViewModel.watchlistedTickers.collectAsStateWithLifecycle()
-    val isSelectedWatchlisted by screenerDetailViewModel.isSelectedWatchlisted.collectAsStateWithLifecycle()
-    val selectedTickerAlerts by screenerDetailViewModel.selectedTickerAlerts.collectAsStateWithLifecycle()
+    // Only 2 root-level collections: gate lock/onboarding & top-bar/mode shell.
+    // All tab-specific Flow collections live in dedicated tab/slot wrappers below.
     val userSettings by screenerDetailViewModel.defaultSettings.collectAsStateWithLifecycle()
-
-    val watchlist by portfolioSettingsViewModel.watchlist.collectAsStateWithLifecycle()
-    val portfolioSummary by portfolioSettingsViewModel.portfolioSummary.collectAsStateWithLifecycle()
-    val priceAlerts by portfolioSettingsViewModel.priceAlerts.collectAsStateWithLifecycle()
-    val priceAlertUiState by portfolioSettingsViewModel.priceAlertUiState.collectAsStateWithLifecycle()
-    val trackerState by portfolioSettingsViewModel.trackerState.collectAsStateWithLifecycle()
-    val settingsState by portfolioSettingsViewModel.settingsState.collectAsStateWithLifecycle()
     val loadedSettings by portfolioSettingsViewModel.loadedSettingsFlow.collectAsStateWithLifecycle()
-    val aiAuditState by portfolioSettingsViewModel.aiAuditState.collectAsStateWithLifecycle()
-    val stockbitStatus by portfolioSettingsViewModel.stockbitStatus.collectAsStateWithLifecycle()
-    val isCheckingStockbit by portfolioSettingsViewModel.isCheckingStockbit.collectAsStateWithLifecycle()
-    val backtestState by backtestViewModel.uiState.collectAsStateWithLifecycle()
-
-    val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
-    val signalHistory by sevenLayerViewModel.signalHistory.collectAsStateWithLifecycle()
-    val alertStatusLogs by sevenLayerViewModel.alertStatusLogs.collectAsStateWithLifecycle()
-    val dividends by sevenLayerViewModel.dividends.collectAsStateWithLifecycle()
-
-    val regimeData = (screenerState.regimeState as? UiLoadState.Ready)?.data
-    val screenerItems = (screenerState.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
-    val detailData = (detailState.detailState as? UiLoadState.Ready)?.data
-
-    val triggerPortfolioAiAudit: () -> Unit = {
-        portfolioSettingsViewModel.analyzePortfolioWithAi(regime = regimeData, screenerItems = screenerItems)
-    }
 
     val haptic = LocalHapticFeedback.current
     var currentTab by rememberSaveable {
@@ -248,51 +233,6 @@ fun SahamBotApp(
         }
     }
 
-    // Automatically run 12-Factor Z-Score, Market Breadth, 11-Sector Rotation, Buy Package & Signal Logging
-    LaunchedEffect(canRunColdStartFetches, screenerItems, regimeData, userSettings.defaultCapitalIdr) {
-        if (canRunColdStartFetches && screenerItems.isNotEmpty()) {
-            sevenLayerViewModel.onMarketSnapshotUpdated(
-                items = screenerItems,
-                regime = regimeData,
-                capitalIdr = userSettings.defaultCapitalIdr
-            )
-        }
-    }
-
-    // Automatically build 7-Layer Stock Report + Precomputed Institutional Quant & Empirical Realism Reports off Main Thread
-    LaunchedEffect(canRunColdStartFetches, detailData?.ticker, detailData?.asOf, regimeData?.status, userSettings.defaultCapitalIdr, screenerItems.size) {
-        if (canRunColdStartFetches && detailData != null) {
-            sevenLayerViewModel.loadSevenLayerReportForDetail(
-                detail = detailData,
-                regime = regimeData,
-                forceRefreshNews = false,
-                capitalIdr = userSettings.defaultCapitalIdr,
-                universeItems = screenerItems
-            )
-        }
-    }
-
-    // Lazy-load Intermarket Macro on Tab 1 (Pasar) & Live Scorecard on Tab 5 (Research)
-    LaunchedEffect(canRunColdStartFetches, currentTab) {
-        if (!canRunColdStartFetches) return@LaunchedEffect
-        if (currentTab == MainTab.PASAR && sevenLayerState.intermarketMacro == null && !sevenLayerState.isLoadingIntermarket) {
-            sevenLayerViewModel.refreshIntermarketMacro(forceRefresh = false)
-        }
-        if (currentTab == MainTab.RESEARCH && sevenLayerState.liveScorecard == null && !sevenLayerState.isLoadingScorecard) {
-            sevenLayerViewModel.refreshLiveScorecard()
-        }
-    }
-
-    // Compute Portfolio Risk (VaR95/ES95/Beta/Correlation/Inv-Vol) only on Portfolio tab when positions exist
-    LaunchedEffect(canRunColdStartFetches, currentTab, portfolioSummary.matchedPositions, userSettings.defaultCapitalIdr) {
-        if (canRunColdStartFetches && currentTab == MainTab.PORTFOLIO && portfolioSummary.matchedPositions.isNotEmpty()) {
-            sevenLayerViewModel.refreshPortfolioRisk(
-                positions = portfolioSummary.matchedPositions,
-                totalCapitalIdr = userSettings.defaultCapitalIdr
-            )
-        }
-    }
-
     val isShowingLightOverlay = showSplashIntro ||
         (loadedSettings?.appLockEnabled == true && !isSessionUnlocked) ||
         showOnboardingManual ||
@@ -319,15 +259,18 @@ fun SahamBotApp(
                 }
             )
         } else {
-
             val resolveHeaderPreview: (String) -> StockHeaderPreview = { rawTicker ->
                 val clean = rawTicker.trim().uppercase()
-                val fromScreener = screenerState.sortedItems.firstOrNull { it.ticker.equals(clean, ignoreCase = true) }
-                    ?: screenerItems.firstOrNull { it.ticker.equals(clean, ignoreCase = true) }
-                val fromWatchlist = watchlist.firstOrNull { it.ticker.equals(clean, ignoreCase = true) }
-                val fromPortfolio = (portfolioSummary.matchedPositions +
-                    portfolioSummary.activeOpenOrders +
-                    portfolioSummary.expiredDayOrders)
+                val currentScreener = screenerDetailViewModel.screenerState.value
+                val currentScreenerItems = (currentScreener.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+                val currentWatchlist = portfolioSettingsViewModel.watchlist.value
+                val currentPortfolio = portfolioSettingsViewModel.portfolioSummary.value
+                val fromScreener = currentScreener.sortedItems.firstOrNull { it.ticker.equals(clean, ignoreCase = true) }
+                    ?: currentScreenerItems.firstOrNull { it.ticker.equals(clean, ignoreCase = true) }
+                val fromWatchlist = currentWatchlist.firstOrNull { it.ticker.equals(clean, ignoreCase = true) }
+                val fromPortfolio = (currentPortfolio.matchedPositions +
+                    currentPortfolio.activeOpenOrders +
+                    currentPortfolio.expiredDayOrders)
                     .firstOrNull { it.ticker.equals(clean, ignoreCase = true) }
                 when {
                     fromScreener != null -> StockHeaderPreview(
@@ -367,20 +310,16 @@ fun SahamBotApp(
                 }
             }
 
-            LaunchedEffect(detailState.actionFeedback) {
-                detailState.actionFeedback?.takeIf { it.isNotBlank() }?.let(showFeedbackSnackbar)
-            }
-            LaunchedEffect(settingsState.savedBanner) {
-                settingsState.savedBanner?.takeIf { it.isNotBlank() }?.let(showFeedbackSnackbar)
-            }
-            LaunchedEffect(backtestState.feedbackMessage) {
-                backtestState.feedbackMessage?.takeIf { it.isNotBlank() }?.let(showFeedbackSnackbar)
-            }
-            LaunchedEffect(sevenLayerState.feedbackBanner) {
-                val msg = sevenLayerState.feedbackBanner?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-                sevenLayerViewModel.clearFeedback()
-                showFeedbackSnackbar(msg)
-            }
+            // Headless side-effect bridge isolated from the visual Scaffold tree
+            SahamBotSideEffectsSlot(
+                canRunColdStartFetches = canRunColdStartFetches,
+                defaultCapitalIdr = userSettings.defaultCapitalIdr,
+                screenerDetailViewModel = screenerDetailViewModel,
+                portfolioSettingsViewModel = portfolioSettingsViewModel,
+                backtestViewModel = backtestViewModel,
+                sevenLayerViewModel = sevenLayerViewModel,
+                onShowSnackbar = showFeedbackSnackbar
+            )
 
             if (showSettingsScreen) {
                 BackHandler { showSettingsScreen = false }
@@ -392,8 +331,9 @@ fun SahamBotApp(
                     expandServerStockbitOnSettingsOpen = false
                 }
                 if (wasSettingsOpen && !showSettingsScreen) {
-                    val activeTicker = detailState.selectedTicker
-                    if (!activeTicker.isNullOrBlank() && detailState.stockbitEnrichment?.available != true) {
+                    val currentDetail = screenerDetailViewModel.detailState.value
+                    val activeTicker = currentDetail.selectedTicker
+                    if (!activeTicker.isNullOrBlank() && currentDetail.stockbitEnrichment?.available != true) {
                         screenerDetailViewModel.refreshStockbitEnrichment(activeTicker)
                     }
                 }
@@ -469,7 +409,7 @@ fun SahamBotApp(
                 }
 
                 val savePositionWithStatusHandler: (Int, Double, Double, Double, String, String) -> Unit = { lots, entry, sl, tp1, validity, status ->
-                    val d = (detailState.detailState as? UiLoadState.Ready)?.data
+                    val d = (screenerDetailViewModel.detailState.value.detailState as? UiLoadState.Ready)?.data
                     if (d != null) {
                         val verdictUp = d.cek?.verdict?.uppercase().orEmpty()
                         val isBuyVerdict = verdictUp.contains("BUY") || verdictUp.contains("ACCUM") || verdictUp.contains("LAYAK")
@@ -497,293 +437,17 @@ fun SahamBotApp(
                     savePositionWithStatusHandler(lots, entry, sl, tp1, validity, "OPEN")
                 }
 
-                val topBarTitle = when {
-                    showSettingsScreen -> "Pengaturan"
-                    currentTab == MainTab.PASAR -> "Pasar BEI"
-                    currentTab == MainTab.SCREENER -> "Screener"
-                    currentTab == MainTab.ANALYSIS -> {
-                        val ticker = detailState.selectedTicker
-                        if (!ticker.isNullOrBlank()) ticker else "Analisis"
-                    }
-                    currentTab == MainTab.PORTFOLIO -> "Portofolio"
-                    else -> "Riset"
+                val triggerPortfolioAiAudit: () -> Unit = {
+                    val snap = screenerDetailViewModel.screenerState.value
+                    val regimeData = (snap.regimeState as? UiLoadState.Ready)?.data
+                    val screenerItems = (snap.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+                    portfolioSettingsViewModel.analyzePortfolioWithAi(regime = regimeData, screenerItems = screenerItems)
                 }
 
                 val refreshMarketOverview: () -> Unit = {
                     screenerDetailViewModel.refreshAllMarketData(forceRefresh = true)
                     sevenLayerViewModel.refreshMacroNews(forceRefresh = true)
                     sevenLayerViewModel.refreshIntermarketMacro(forceRefresh = true)
-                }
-
-                val topBarRefresh: (() -> Unit)? = when {
-                    showSettingsScreen -> null
-                    currentTab == MainTab.PASAR -> refreshMarketOverview
-                    currentTab == MainTab.SCREENER -> {
-                        { screenerDetailViewModel.refreshAllMarketData(forceRefresh = true) }
-                    }
-                    currentTab == MainTab.ANALYSIS && !detailState.selectedTicker.isNullOrBlank() -> {
-                        { screenerDetailViewModel.refreshCurrentDetail() }
-                    }
-                    currentTab == MainTab.PORTFOLIO -> {
-                        {
-                            screenerDetailViewModel.refreshAllMarketData(forceRefresh = true)
-                            portfolioSettingsViewModel.refreshTrackerReport()
-                            if (portfolioSummary.matchedPositions.isNotEmpty()) {
-                                sevenLayerViewModel.refreshPortfolioRisk(
-                                    positions = portfolioSummary.matchedPositions,
-                                    totalCapitalIdr = userSettings.defaultCapitalIdr
-                                )
-                            }
-                        }
-                    }
-                    currentTab == MainTab.RESEARCH -> {
-                        { sevenLayerViewModel.refreshLiveScorecard() }
-                    }
-                    else -> null
-                }
-
-                @Composable
-                fun renderScreenerWithSubTabs() {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        TabRow(
-                            selectedTabIndex = screenerSubTab,
-                            containerColor = SlateSurface,
-                            contentColor = ElectricCyan,
-                            indicator = { tabPositions ->
-                                if (screenerSubTab < tabPositions.size) {
-                                    TabRowDefaults.SecondaryIndicator(
-                                        modifier = Modifier.tabIndicatorOffset(tabPositions[screenerSubTab]),
-                                        height = 2.5.dp,
-                                        color = ElectricCyan
-                                    )
-                                }
-                            },
-                            divider = { HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.8f)) }
-                        ) {
-                            listOf("Kandidat", "Paket Beli", "Bandingkan").forEachIndexed { idx, label ->
-                                val selected = screenerSubTab == idx
-                                Tab(
-                                    selected = selected,
-                                    onClick = { screenerSubTab = idx },
-                                    selectedContentColor = ElectricCyan,
-                                    unselectedContentColor = TextMuted,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    text = {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                        when (screenerSubTab) {
-                            0 -> ScreenerScreen(
-                                uiState = screenerState,
-                                selectedTicker = detailState.selectedTicker,
-                                watchlistedTickers = watchlistedTickers,
-                                onRefreshAll = { screenerDetailViewModel.refreshAllMarketData(forceRefresh = true) },
-                                onToggleSyariah = screenerDetailViewModel::setSyariahOnly,
-                                onSelectVerdict = screenerDetailViewModel::setVerdictFilter,
-                                onQueryChanged = screenerDetailViewModel::setSearchQuery,
-                                onSelectSort = screenerDetailViewModel::setSort,
-                                onOpenTicker = openTickerAndNavigate,
-                                onToggleWatchlist = screenerDetailViewModel::toggleWatchlist,
-                                selectedTradingProfile = userSettings.tradingProfile,
-                                onSelectTradingProfile = screenerDetailViewModel::setTradingProfile,
-                                onAnalyzeScreenerWithAi = screenerDetailViewModel::analyzeScreenerWithAi,
-                                onOpenSettings = navigateToSettings,
-                                relativeRanks = sevenLayerState.relativeRanks,
-                                compareTickers = sevenLayerState.compareTickers,
-                                onToggleCompare = sevenLayerViewModel::toggleCompareTicker,
-                                experienceMode = userSettings.experienceMode
-                            )
-                            1 -> BuyPackageSubTab(
-                                allocations = sevenLayerState.buyPackage,
-                                capitalIdr = userSettings.defaultCapitalIdr,
-                                onOpenTicker = openTickerAndNavigate,
-                                onCopiedTicket = sevenLayerViewModel::emitFeedback
-                            )
-                            else -> CompareStocksSubTab(
-                                allItems = screenerItems,
-                                ranks = sevenLayerState.relativeRanks,
-                                selectedTickers = sevenLayerState.compareTickers,
-                                onToggleTicker = sevenLayerViewModel::toggleCompareTicker,
-                                onOpenTicker = openTickerAndNavigate
-                            )
-                        }
-                    }
-                }
-
-                @Composable
-                fun renderAnalysisWithSubTabs(modifier: Modifier = Modifier) {
-                    CompositionLocalProvider(
-                        LocalPrecomputedQuantReport provides sevenLayerState.activeQuantReport,
-                        LocalPrecomputedRealismReport provides sevenLayerState.activeRealismReport,
-                        LocalOnOpenTicker provides searchTickerInDetail
-                    ) {
-                        StockDetailScreen(
-                            uiState = detailState,
-                            userSettings = userSettings,
-                            isWatchlisted = isSelectedWatchlisted,
-                            showBackButton = false,
-                            onBack = {},
-                            onSearchTicker = searchTickerInDetail,
-                            onSelectTimeframe = screenerDetailViewModel::setTimeframe,
-                            onUpdateOverlays = screenerDetailViewModel::updateOverlays,
-                            onRefresh = screenerDetailViewModel::refreshCurrentDetail,
-                            onToggleWatchlist = screenerDetailViewModel::toggleCurrentDetailWatchlist,
-                            onRecordToTracker = screenerDetailViewModel::recordCurrentToTracker,
-                            onSaveOrderToPortfolio = saveOrderHandler,
-                            onSavePositionWithStatus = savePositionWithStatusHandler,
-                            onAnalyzeWithAi = screenerDetailViewModel::analyzeCurrentStockWithAi,
-                            onSendAiChat = screenerDetailViewModel::sendAiChatQuestion,
-                            onSelectTradingProfile = screenerDetailViewModel::setTradingProfile,
-                            onOpenSettings = navigateToSettings,
-                            onOpenServerStockbitSettings = navigateToServerStockbitSettings,
-                            modifier = modifier,
-                            previewHeader = activeStockPreview,
-                            tickerAlerts = selectedTickerAlerts,
-                            onCreatePriceAlert = screenerDetailViewModel::createPriceAlertForCurrent,
-                            onDeletePriceAlert = screenerDetailViewModel::deletePriceAlert,
-                            onRetryAiChat = screenerDetailViewModel::retryLastAiChatQuestion,
-                            sevenLayerReport = sevenLayerState.activeStockReport,
-                            isLoadingSevenLayer = sevenLayerState.isLoadingStockReport,
-                            onRefreshSevenLayerNews = {
-                                detailData?.let {
-                                    sevenLayerViewModel.loadSevenLayerReportForDetail(
-                                        detail = it,
-                                        regime = regimeData,
-                                        forceRefreshNews = true,
-                                        capitalIdr = userSettings.defaultCapitalIdr,
-                                        universeItems = screenerItems
-                                    )
-                                }
-                            },
-                            onCopiedStockbitTicket = sevenLayerViewModel::emitFeedback,
-                            onRefreshStockbit = {
-                                (detailData?.ticker ?: detailState.selectedTicker)?.let {
-                                    screenerDetailViewModel.refreshStockbitEnrichment(it)
-                                }
-                            }
-                        )
-                    }
-                }
-
-                @Composable
-                fun renderPortfolioWithSubTabs() {
-                    PortfolioTrackerScreen(
-                        watchlist = watchlist,
-                        portfolioSummary = portfolioSummary,
-                        trackerState = trackerState,
-                        aiAuditState = aiAuditState,
-                        selectedTradingProfile = userSettings.tradingProfile,
-                        onSelectTradingProfile = screenerDetailViewModel::setTradingProfile,
-                        onAnalyzePortfolioWithAi = triggerPortfolioAiAudit,
-                        onOpenTicker = openTickerAndNavigate,
-                        onRemoveWatchlist = portfolioSettingsViewModel::removeFromWatchlist,
-                        onAddManualPosition = portfolioSettingsViewModel::addManualPosition,
-                        onMarkMatched = portfolioSettingsViewModel::markOrderMatched,
-                        onDeletePosition = portfolioSettingsViewModel::deletePosition,
-                        onRefreshTracker = portfolioSettingsViewModel::refreshTrackerReport,
-                        onEvaluateTracker = portfolioSettingsViewModel::evaluateTracker,
-                        onOpenSettings = navigateToSettings,
-                        priceAlerts = priceAlerts,
-                        priceAlertUiState = priceAlertUiState,
-                        onCheckAlertsNow = portfolioSettingsViewModel::checkPriceAlertsNow,
-                        onCreatePriceAlert = portfolioSettingsViewModel::createPriceAlert,
-                        onTogglePriceAlert = portfolioSettingsViewModel::togglePriceAlert,
-                        onDeletePriceAlert = portfolioSettingsViewModel::deletePriceAlert,
-                        hideBalance = settingsState.hidePortfolioBalance,
-                        onToggleHideBalance = portfolioSettingsViewModel::toggleHidePortfolioBalance,
-                        onEditPosition = portfolioSettingsViewModel::updatePosition,
-                        onAveragePosition = portfolioSettingsViewModel::averageDownPosition,
-                        onClosePosition = portfolioSettingsViewModel::closePosition,
-                        onDeleteRealizedTrade = portfolioSettingsViewModel::deleteRealizedTrade,
-                        onNavigateToScreener = { currentTab = MainTab.SCREENER },
-                        selectedSubTab = portfolioSubTab,
-                        onSelectSubTab = { portfolioSubTab = it },
-                        riskAndJournalContent = {
-                            PortfolioRiskAndJournalSubTab(
-                                positions = portfolioSummary.matchedPositions,
-                                screenerItems = screenerItems,
-                                realizedTrades = portfolioSummary.realizedTrades,
-                                riskAnalytics = sevenLayerState.portfolioRisk,
-                                alertStatusLogs = alertStatusLogs,
-                                isLoadingRisk = sevenLayerState.isLoadingPortfolioRisk,
-                                onRefreshRisk = {
-                                    sevenLayerViewModel.refreshPortfolioRisk(
-                                        portfolioSummary.matchedPositions,
-                                        userSettings.defaultCapitalIdr
-                                    )
-                                },
-                                onOpenTicker = openTickerAndNavigate,
-                                onCopiedCsv = sevenLayerViewModel::emitFeedback,
-                                hideBalance = userSettings.hidePortfolioBalance
-                            )
-                        }
-                    )
-                }
-
-                @Composable
-                fun renderResearchHub(modifier: Modifier = Modifier) {
-                    ResearchHubScreen(
-                        experienceMode = userSettings.experienceMode,
-                        liveScorecard = sevenLayerState.liveScorecard,
-                        signalHistory = signalHistory,
-                        isLoadingScorecard = sevenLayerState.isLoadingScorecard,
-                        onRefreshScorecard = sevenLayerViewModel::refreshLiveScorecard,
-                        onNavigateTab = navigateByTabIndex,
-                        backtestContent = {
-                            BacktestScreen(
-                                uiState = backtestState,
-                                onSelectStrategy = backtestViewModel::selectStrategy,
-                                onRunBacktest = backtestViewModel::runBacktestForTicker,
-                                onRunPresetBatch = { backtestViewModel.runPresetBatch() },
-                                onCompareAllProfiles = backtestViewModel::compareAllProfiles,
-                                onDeleteRun = backtestViewModel::deleteRun,
-                                onClearStrategyHistory = backtestViewModel::clearSelectedStrategyHistory,
-                                onOpenTicker = openTickerAndNavigate
-                            )
-                        },
-                        modifier = modifier,
-                        walkForwardResult = sevenLayerState.walkForwardResult,
-                        isRunningWalkForward = sevenLayerState.isRunningWalkForward,
-                        activeCapitalIdr = userSettings.defaultCapitalIdr,
-                        onRunWalkForward = {
-                            sevenLayerViewModel.runWalkForwardPortfolioBacktest(userSettings.defaultCapitalIdr)
-                        }
-                    )
-                }
-
-                @Composable
-                fun renderMarketOverview(modifier: Modifier = Modifier) {
-                    MarketOverviewScreen(
-                        experienceMode = userSettings.experienceMode,
-                        activeCapitalIdr = userSettings.defaultCapitalIdr,
-                        regime = regimeData,
-                        breadth = sevenLayerState.marketBreadth,
-                        sectorRotation = sevenLayerState.sectorRotation,
-                        macroNews = sevenLayerState.macroNews,
-                        isLoadingMacroNews = sevenLayerState.isLoadingMacroNews,
-                        dividends = dividends,
-                        onSelectCapitalPreset = sevenLayerViewModel::selectCapitalPreset,
-                        onRefreshMarket = refreshMarketOverview,
-                        onRefreshMacroNews = { sevenLayerViewModel.refreshMacroNews(forceRefresh = true) },
-                        onOpenTicker = openTickerAndNavigate,
-                        onNavigateTab = navigateByTabIndex,
-                        modifier = modifier,
-                        intermarketMacro = sevenLayerState.intermarketMacro,
-                        isLoadingIntermarket = sevenLayerState.isLoadingIntermarket,
-                        onRefreshIntermarket = { sevenLayerViewModel.refreshIntermarketMacro(forceRefresh = true) },
-                        defaultRiskPct = userSettings.defaultRiskPct,
-                        onAddDividend = portfolioSettingsViewModel::addDividend,
-                        onDeleteDividend = portfolioSettingsViewModel::deleteDividend
-                    )
                 }
 
                 if (isExpandedLayout) {
@@ -861,13 +525,17 @@ fun SahamBotApp(
                             VerticalDivider(color = HairlineBorder.copy(alpha = 0.7f))
 
                             Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                TerminalTopBar(
-                                    title = topBarTitle,
-                                    dataSourceMode = userSettings.dataSourceMode,
+                                SahamBotTopBarSlot(
+                                    currentTab = currentTab,
+                                    showSettingsScreen = showSettingsScreen,
                                     showBackButton = showSettingsScreen,
                                     onBackClick = { showSettingsScreen = false },
-                                    onRefreshClick = topBarRefresh,
-                                    showSettingsAction = !showSettingsScreen,
+                                    dataSourceMode = userSettings.dataSourceMode,
+                                    defaultCapitalIdr = userSettings.defaultCapitalIdr,
+                                    screenerDetailViewModel = screenerDetailViewModel,
+                                    portfolioSettingsViewModel = portfolioSettingsViewModel,
+                                    sevenLayerViewModel = sevenLayerViewModel,
+                                    refreshMarketOverview = refreshMarketOverview,
                                     onSettingsClick = navigateToSettings
                                 )
 
@@ -877,18 +545,16 @@ fun SahamBotApp(
                                         onModeChange = sevenLayerViewModel::setExperienceMode
                                     )
                                     HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.65f))
-                                }
-
-                                priceAlertUiState.latestTriggeredBanner?.let { triggered ->
-                                    TriggeredAlertInAppBanner(
-                                        alert = triggered,
-                                        onViewTicker = { ticker ->
-                                            portfolioSettingsViewModel.dismissTriggeredAlertBanner()
-                                            openTickerAndNavigate(ticker)
-                                        },
-                                        onDismiss = portfolioSettingsViewModel::dismissTriggeredAlertBanner
+                                    ServerWarmingStatusChipSlot(
+                                        currentTab = currentTab,
+                                        screenerDetailViewModel = screenerDetailViewModel
                                     )
                                 }
+
+                                TriggeredAlertBannerSlot(
+                                    portfolioSettingsViewModel = portfolioSettingsViewModel,
+                                    onOpenTicker = openTickerAndNavigate
+                                )
 
                                 AnimatedContent(
                                     targetState = showSettingsScreen to currentTab,
@@ -907,67 +573,97 @@ fun SahamBotApp(
                                 ) { (settingsOpen, activeTab) ->
                                     if (settingsOpen) {
                                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                            SettingsScreen(
-                                                uiState = settingsState,
-                                                onThemeModeSelected = portfolioSettingsViewModel::onThemeModeSelected,
-                                                onDataSourceModeSelected = portfolioSettingsViewModel::onDataSourceModeSelected,
-                                                onBaseUrlChanged = portfolioSettingsViewModel::onBaseUrlChanged,
-                                                onApiKeyChanged = portfolioSettingsViewModel::onApiKeyChanged,
-                                                onBackupBaseUrlChanged = portfolioSettingsViewModel::onBackupBaseUrlChanged,
-                                                onBackupApiKeyChanged = portfolioSettingsViewModel::onBackupApiKeyChanged,
-                                                onCapitalChanged = portfolioSettingsViewModel::onCapitalChanged,
-                                                onRiskPctChanged = portfolioSettingsViewModel::onRiskPctChanged,
-                                                onFreeBalanceChanged = portfolioSettingsViewModel::onFreeBalanceChanged,
-                                                onSyariahDefaultChanged = portfolioSettingsViewModel::onSyariahDefaultChanged,
-                                                onTradingProfileSelected = portfolioSettingsViewModel::onTradingProfileSelected,
-                                                onTestConnection = portfolioSettingsViewModel::testServerConnection,
-                                                onSaveSettings = portfolioSettingsViewModel::saveSettings,
-                                                onClearCaches = portfolioSettingsViewModel::clearCaches,
-                                                onHideBalanceChanged = portfolioSettingsViewModel::setHidePortfolioBalance,
-                                                onAppLockChanged = portfolioSettingsViewModel::setAppLockEnabled,
-                                                onBackgroundAlertsChanged = portfolioSettingsViewModel::setBackgroundAlertsEnabled,
-                                                onBackgroundAlertsMarketHoursChanged = portfolioSettingsViewModel::setBackgroundAlertsMarketHoursOnly,
-                                                onExportBackupJson = portfolioSettingsViewModel::exportBackupJson,
-                                                onImportBackupJson = portfolioSettingsViewModel::importBackupJson,
-                                                onExportPortfolioCsv = portfolioSettingsViewModel::exportPortfolioCsv,
+                                            SettingsTabSlot(
+                                                portfolioSettingsViewModel = portfolioSettingsViewModel,
+                                                expandServerStockbitOnSettingsOpen = expandServerStockbitOnSettingsOpen,
                                                 onOpenOnboarding = { showOnboardingManual = true },
-                                                onExperienceModeSelected = { portfolioSettingsViewModel.setExperienceMode(it) },
-                                                onAutoMorningReportChanged = { portfolioSettingsViewModel.setAutoMorningReportEnabled(it) },
-                                                onAutoClosingReportChanged = { portfolioSettingsViewModel.setAutoClosingReportEnabled(it) },
-                                                onDividendExDateReminderChanged = { portfolioSettingsViewModel.setDividendExDateReminderEnabled(it) },
-                                                stockbitStatus = stockbitStatus,
-                                                isCheckingStockbit = isCheckingStockbit,
-                                                onSaveStockbitToken = portfolioSettingsViewModel::updateStockbitAccessToken,
-                                                onSaveStockbitRefreshToken = portfolioSettingsViewModel::updateStockbitRefreshToken,
-                                                onClearStockbitToken = portfolioSettingsViewModel::clearStockbitTokens,
-                                                onCheckStockbitStatus = portfolioSettingsViewModel::checkStockbitStatus,
-                                                onRefreshStockbitSession = portfolioSettingsViewModel::refreshStockbitSessionNow,
-                                                initialExpandServerStockbit = expandServerStockbitOnSettingsOpen,
                                                 modifier = Modifier.fillMaxWidth().widthIn(max = 680.dp)
                                             )
                                         }
                                     } else {
                                         when (activeTab) {
                                             MainTab.PASAR -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                                renderMarketOverview(Modifier.fillMaxWidth().widthIn(max = 760.dp))
+                                                MarketTabSlot(
+                                                    canRunColdStartFetches = canRunColdStartFetches,
+                                                    userSettings = userSettings,
+                                                    screenerDetailViewModel = screenerDetailViewModel,
+                                                    portfolioSettingsViewModel = portfolioSettingsViewModel,
+                                                    sevenLayerViewModel = sevenLayerViewModel,
+                                                    refreshMarketOverview = refreshMarketOverview,
+                                                    openTickerAndNavigate = openTickerAndNavigate,
+                                                    navigateByTabIndex = navigateByTabIndex,
+                                                    modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp)
+                                                )
                                             }
                                             MainTab.SCREENER, MainTab.PORTFOLIO -> {
                                                 Row(modifier = Modifier.fillMaxSize()) {
                                                     Box(modifier = Modifier.weight(0.46f).fillMaxHeight()) {
-                                                        if (activeTab == MainTab.SCREENER) renderScreenerWithSubTabs()
-                                                        else renderPortfolioWithSubTabs()
+                                                        if (activeTab == MainTab.SCREENER) {
+                                                            ScreenerTabSlot(
+                                                                screenerSubTab = screenerSubTab,
+                                                                onSelectSubTab = { screenerSubTab = it },
+                                                                userSettings = userSettings,
+                                                                screenerDetailViewModel = screenerDetailViewModel,
+                                                                sevenLayerViewModel = sevenLayerViewModel,
+                                                                openTickerAndNavigate = openTickerAndNavigate,
+                                                                navigateToSettings = navigateToSettings
+                                                            )
+                                                        } else {
+                                                            PortfolioTabSlot(
+                                                                canRunColdStartFetches = canRunColdStartFetches,
+                                                                portfolioSubTab = portfolioSubTab,
+                                                                onSelectSubTab = { portfolioSubTab = it },
+                                                                userSettings = userSettings,
+                                                                screenerDetailViewModel = screenerDetailViewModel,
+                                                                portfolioSettingsViewModel = portfolioSettingsViewModel,
+                                                                sevenLayerViewModel = sevenLayerViewModel,
+                                                                triggerPortfolioAiAudit = triggerPortfolioAiAudit,
+                                                                openTickerAndNavigate = openTickerAndNavigate,
+                                                                navigateToSettings = navigateToSettings,
+                                                                onNavigateToScreener = { currentTab = MainTab.SCREENER }
+                                                            )
+                                                        }
                                                     }
                                                     VerticalDivider(color = HairlineBorder, modifier = Modifier.width(1.dp))
                                                     Box(modifier = Modifier.weight(0.54f).fillMaxHeight()) {
-                                                        renderAnalysisWithSubTabs()
+                                                        AnalysisTabSlot(
+                                                            userSettings = userSettings,
+                                                            activeStockPreview = activeStockPreview,
+                                                            screenerDetailViewModel = screenerDetailViewModel,
+                                                            sevenLayerViewModel = sevenLayerViewModel,
+                                                            searchTickerInDetail = searchTickerInDetail,
+                                                            saveOrderHandler = saveOrderHandler,
+                                                            savePositionWithStatusHandler = savePositionWithStatusHandler,
+                                                            navigateToSettings = navigateToSettings,
+                                                            navigateToServerStockbitSettings = navigateToServerStockbitSettings
+                                                        )
                                                     }
                                                 }
                                             }
                                             MainTab.ANALYSIS -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                                renderAnalysisWithSubTabs(Modifier.fillMaxWidth().widthIn(max = 720.dp))
+                                                AnalysisTabSlot(
+                                                    userSettings = userSettings,
+                                                    activeStockPreview = activeStockPreview,
+                                                    screenerDetailViewModel = screenerDetailViewModel,
+                                                    sevenLayerViewModel = sevenLayerViewModel,
+                                                    searchTickerInDetail = searchTickerInDetail,
+                                                    saveOrderHandler = saveOrderHandler,
+                                                    savePositionWithStatusHandler = savePositionWithStatusHandler,
+                                                    navigateToSettings = navigateToSettings,
+                                                    navigateToServerStockbitSettings = navigateToServerStockbitSettings,
+                                                    modifier = Modifier.fillMaxWidth().widthIn(max = 720.dp)
+                                                )
                                             }
                                             MainTab.RESEARCH -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                                renderResearchHub(Modifier.fillMaxWidth().widthIn(max = 760.dp))
+                                                ResearchTabSlot(
+                                                    canRunColdStartFetches = canRunColdStartFetches,
+                                                    userSettings = userSettings,
+                                                    backtestViewModel = backtestViewModel,
+                                                    sevenLayerViewModel = sevenLayerViewModel,
+                                                    openTickerAndNavigate = openTickerAndNavigate,
+                                                    navigateByTabIndex = navigateByTabIndex,
+                                                    modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp)
+                                                )
                                             }
                                         }
                                     }
@@ -1011,9 +707,9 @@ fun SahamBotApp(
                             WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
                         ),
                         topBar = {
-                            TerminalTopBar(
-                                title = topBarTitle,
-                                dataSourceMode = userSettings.dataSourceMode,
+                            SahamBotTopBarSlot(
+                                currentTab = currentTab,
+                                showSettingsScreen = showSettingsScreen,
                                 showBackButton = showSettingsScreen || canPopDetailToPreviousTab,
                                 onBackClick = {
                                     if (showSettingsScreen) {
@@ -1023,8 +719,12 @@ fun SahamBotApp(
                                         previousTabBeforeAnalysis = null
                                     }
                                 },
-                                onRefreshClick = topBarRefresh,
-                                showSettingsAction = !showSettingsScreen,
+                                dataSourceMode = userSettings.dataSourceMode,
+                                defaultCapitalIdr = userSettings.defaultCapitalIdr,
+                                screenerDetailViewModel = screenerDetailViewModel,
+                                portfolioSettingsViewModel = portfolioSettingsViewModel,
+                                sevenLayerViewModel = sevenLayerViewModel,
+                                refreshMarketOverview = refreshMarketOverview,
                                 onSettingsClick = navigateToSettings
                             )
                         },
@@ -1096,16 +796,16 @@ fun SahamBotApp(
                                 )
                                 HorizontalDivider(thickness = 0.5.dp, color = HairlineBorder.copy(alpha = 0.45f))
                             }
-                            priceAlertUiState.latestTriggeredBanner?.let { triggered ->
-                                TriggeredAlertInAppBanner(
-                                    alert = triggered,
-                                    onViewTicker = { ticker ->
-                                        portfolioSettingsViewModel.dismissTriggeredAlertBanner()
-                                        openTickerAndNavigate(ticker)
-                                    },
-                                    onDismiss = portfolioSettingsViewModel::dismissTriggeredAlertBanner
+                            if (!showSettingsScreen) {
+                                ServerWarmingStatusChipSlot(
+                                    currentTab = currentTab,
+                                    screenerDetailViewModel = screenerDetailViewModel
                                 )
                             }
+                            TriggeredAlertBannerSlot(
+                                portfolioSettingsViewModel = portfolioSettingsViewModel,
+                                onOpenTicker = openTickerAndNavigate
+                            )
                             SharedTransitionLayout(
                                 modifier = Modifier
                                     .weight(1f)
@@ -1129,50 +829,64 @@ fun SahamBotApp(
                                     ) { (settingsOpen, activeTab) ->
                                         CompositionLocalProvider(LocalAnimatedVisibilityScope provides this@AnimatedContent) {
                                             if (settingsOpen) {
-                                                SettingsScreen(
-                                                    uiState = settingsState,
-                                                    onThemeModeSelected = portfolioSettingsViewModel::onThemeModeSelected,
-                                                    onDataSourceModeSelected = portfolioSettingsViewModel::onDataSourceModeSelected,
-                                                    onBaseUrlChanged = portfolioSettingsViewModel::onBaseUrlChanged,
-                                                    onApiKeyChanged = portfolioSettingsViewModel::onApiKeyChanged,
-                                                onBackupBaseUrlChanged = portfolioSettingsViewModel::onBackupBaseUrlChanged,
-                                                onBackupApiKeyChanged = portfolioSettingsViewModel::onBackupApiKeyChanged,
-                                                    onCapitalChanged = portfolioSettingsViewModel::onCapitalChanged,
-                                                    onRiskPctChanged = portfolioSettingsViewModel::onRiskPctChanged,
-                                                    onFreeBalanceChanged = portfolioSettingsViewModel::onFreeBalanceChanged,
-                                                    onSyariahDefaultChanged = portfolioSettingsViewModel::onSyariahDefaultChanged,
-                                                    onTradingProfileSelected = portfolioSettingsViewModel::onTradingProfileSelected,
-                                                    onTestConnection = portfolioSettingsViewModel::testServerConnection,
-                                                    onSaveSettings = portfolioSettingsViewModel::saveSettings,
-                                                    onClearCaches = portfolioSettingsViewModel::clearCaches,
-                                                    onHideBalanceChanged = portfolioSettingsViewModel::setHidePortfolioBalance,
-                                                    onAppLockChanged = portfolioSettingsViewModel::setAppLockEnabled,
-                                                    onBackgroundAlertsChanged = portfolioSettingsViewModel::setBackgroundAlertsEnabled,
-                                                    onBackgroundAlertsMarketHoursChanged = portfolioSettingsViewModel::setBackgroundAlertsMarketHoursOnly,
-                                                    onExportBackupJson = portfolioSettingsViewModel::exportBackupJson,
-                                                    onImportBackupJson = portfolioSettingsViewModel::importBackupJson,
-                                                    onExportPortfolioCsv = portfolioSettingsViewModel::exportPortfolioCsv,
-                                                    onOpenOnboarding = { showOnboardingManual = true },
-                                                    onExperienceModeSelected = { portfolioSettingsViewModel.setExperienceMode(it) },
-                                                    onAutoMorningReportChanged = { portfolioSettingsViewModel.setAutoMorningReportEnabled(it) },
-                                                    onAutoClosingReportChanged = { portfolioSettingsViewModel.setAutoClosingReportEnabled(it) },
-                                                    onDividendExDateReminderChanged = { portfolioSettingsViewModel.setDividendExDateReminderEnabled(it) },
-                                                    stockbitStatus = stockbitStatus,
-                                                    isCheckingStockbit = isCheckingStockbit,
-                                                    onSaveStockbitToken = portfolioSettingsViewModel::updateStockbitAccessToken,
-                                                    onSaveStockbitRefreshToken = portfolioSettingsViewModel::updateStockbitRefreshToken,
-                                                    onClearStockbitToken = portfolioSettingsViewModel::clearStockbitTokens,
-                                                    onCheckStockbitStatus = portfolioSettingsViewModel::checkStockbitStatus,
-                                                    onRefreshStockbitSession = portfolioSettingsViewModel::refreshStockbitSessionNow,
-                                                    initialExpandServerStockbit = expandServerStockbitOnSettingsOpen
+                                                SettingsTabSlot(
+                                                    portfolioSettingsViewModel = portfolioSettingsViewModel,
+                                                    expandServerStockbitOnSettingsOpen = expandServerStockbitOnSettingsOpen,
+                                                    onOpenOnboarding = { showOnboardingManual = true }
                                                 )
                                             } else {
                                                 when (activeTab) {
-                                                    MainTab.PASAR -> renderMarketOverview()
-                                                    MainTab.SCREENER -> renderScreenerWithSubTabs()
-                                                    MainTab.ANALYSIS -> renderAnalysisWithSubTabs()
-                                                    MainTab.PORTFOLIO -> renderPortfolioWithSubTabs()
-                                                    MainTab.RESEARCH -> renderResearchHub()
+                                                    MainTab.PASAR -> MarketTabSlot(
+                                                        canRunColdStartFetches = canRunColdStartFetches,
+                                                        userSettings = userSettings,
+                                                        screenerDetailViewModel = screenerDetailViewModel,
+                                                        portfolioSettingsViewModel = portfolioSettingsViewModel,
+                                                        sevenLayerViewModel = sevenLayerViewModel,
+                                                        refreshMarketOverview = refreshMarketOverview,
+                                                        openTickerAndNavigate = openTickerAndNavigate,
+                                                        navigateByTabIndex = navigateByTabIndex
+                                                    )
+                                                    MainTab.SCREENER -> ScreenerTabSlot(
+                                                        screenerSubTab = screenerSubTab,
+                                                        onSelectSubTab = { screenerSubTab = it },
+                                                        userSettings = userSettings,
+                                                        screenerDetailViewModel = screenerDetailViewModel,
+                                                        sevenLayerViewModel = sevenLayerViewModel,
+                                                        openTickerAndNavigate = openTickerAndNavigate,
+                                                        navigateToSettings = navigateToSettings
+                                                    )
+                                                    MainTab.ANALYSIS -> AnalysisTabSlot(
+                                                        userSettings = userSettings,
+                                                        activeStockPreview = activeStockPreview,
+                                                        screenerDetailViewModel = screenerDetailViewModel,
+                                                        sevenLayerViewModel = sevenLayerViewModel,
+                                                        searchTickerInDetail = searchTickerInDetail,
+                                                        saveOrderHandler = saveOrderHandler,
+                                                        savePositionWithStatusHandler = savePositionWithStatusHandler,
+                                                        navigateToSettings = navigateToSettings,
+                                                        navigateToServerStockbitSettings = navigateToServerStockbitSettings
+                                                    )
+                                                    MainTab.PORTFOLIO -> PortfolioTabSlot(
+                                                        canRunColdStartFetches = canRunColdStartFetches,
+                                                        portfolioSubTab = portfolioSubTab,
+                                                        onSelectSubTab = { portfolioSubTab = it },
+                                                        userSettings = userSettings,
+                                                        screenerDetailViewModel = screenerDetailViewModel,
+                                                        portfolioSettingsViewModel = portfolioSettingsViewModel,
+                                                        sevenLayerViewModel = sevenLayerViewModel,
+                                                        triggerPortfolioAiAudit = triggerPortfolioAiAudit,
+                                                        openTickerAndNavigate = openTickerAndNavigate,
+                                                        navigateToSettings = navigateToSettings,
+                                                        onNavigateToScreener = { currentTab = MainTab.SCREENER }
+                                                    )
+                                                    MainTab.RESEARCH -> ResearchTabSlot(
+                                                        canRunColdStartFetches = canRunColdStartFetches,
+                                                        userSettings = userSettings,
+                                                        backtestViewModel = backtestViewModel,
+                                                        sevenLayerViewModel = sevenLayerViewModel,
+                                                        openTickerAndNavigate = openTickerAndNavigate,
+                                                        navigateByTabIndex = navigateByTabIndex
+                                                    )
                                                 }
                                             }
                                         }
@@ -1195,4 +909,629 @@ fun SahamBotApp(
             )
         }
     }
+}
+
+@Composable
+private fun SahamBotSideEffectsSlot(
+    canRunColdStartFetches: Boolean,
+    defaultCapitalIdr: Double,
+    screenerDetailViewModel: ScreenerDetailViewModel,
+    portfolioSettingsViewModel: PortfolioSettingsViewModel,
+    backtestViewModel: BacktestViewModel,
+    sevenLayerViewModel: SevenLayerViewModel,
+    onShowSnackbar: (String) -> Unit
+) {
+    val screenerState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
+    val detailState by screenerDetailViewModel.detailState.collectAsStateWithLifecycle()
+    val settingsState by portfolioSettingsViewModel.settingsState.collectAsStateWithLifecycle()
+    val backtestState by backtestViewModel.uiState.collectAsStateWithLifecycle()
+    val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
+
+    val regimeData = (screenerState.regimeState as? UiLoadState.Ready)?.data
+    val screenerItems = (screenerState.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+    val detailData = (detailState.detailState as? UiLoadState.Ready)?.data
+
+    // Automatically run 12-Factor Z-Score, Market Breadth, 11-Sector Rotation, Buy Package & Signal Logging
+    LaunchedEffect(canRunColdStartFetches, screenerItems, regimeData, defaultCapitalIdr) {
+        if (canRunColdStartFetches && screenerItems.isNotEmpty()) {
+            sevenLayerViewModel.onMarketSnapshotUpdated(
+                items = screenerItems,
+                regime = regimeData,
+                capitalIdr = defaultCapitalIdr
+            )
+        }
+    }
+
+    // Automatically build 7-Layer Stock Report + Precomputed Institutional Quant & Empirical Realism Reports off Main Thread
+    LaunchedEffect(canRunColdStartFetches, detailData?.ticker, detailData?.asOf, regimeData?.status, defaultCapitalIdr, screenerItems.size) {
+        if (canRunColdStartFetches && detailData != null) {
+            sevenLayerViewModel.loadSevenLayerReportForDetail(
+                detail = detailData,
+                regime = regimeData,
+                forceRefreshNews = false,
+                capitalIdr = defaultCapitalIdr,
+                universeItems = screenerItems
+            )
+        }
+    }
+
+    LaunchedEffect(detailState.actionFeedback) {
+        detailState.actionFeedback?.takeIf { it.isNotBlank() }?.let(onShowSnackbar)
+    }
+    LaunchedEffect(settingsState.savedBanner) {
+        settingsState.savedBanner?.takeIf { it.isNotBlank() }?.let(onShowSnackbar)
+    }
+    LaunchedEffect(backtestState.feedbackMessage) {
+        backtestState.feedbackMessage?.takeIf { it.isNotBlank() }?.let(onShowSnackbar)
+    }
+    LaunchedEffect(sevenLayerState.feedbackBanner) {
+        val msg = sevenLayerState.feedbackBanner?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        sevenLayerViewModel.clearFeedback()
+        onShowSnackbar(msg)
+    }
+}
+
+@Composable
+private fun SahamBotTopBarSlot(
+    currentTab: MainTab,
+    showSettingsScreen: Boolean,
+    showBackButton: Boolean,
+    onBackClick: () -> Unit,
+    dataSourceMode: DataSourceMode,
+    defaultCapitalIdr: Double,
+    screenerDetailViewModel: ScreenerDetailViewModel,
+    portfolioSettingsViewModel: PortfolioSettingsViewModel,
+    sevenLayerViewModel: SevenLayerViewModel,
+    refreshMarketOverview: () -> Unit,
+    onSettingsClick: () -> Unit
+) {
+    val selectedTicker = if (!showSettingsScreen && currentTab == MainTab.ANALYSIS) {
+        screenerDetailViewModel.detailState.collectAsStateWithLifecycle().value.selectedTicker
+    } else {
+        null
+    }
+
+    val topBarTitle = when {
+        showSettingsScreen -> "Pengaturan"
+        currentTab == MainTab.PASAR -> "Pasar BEI"
+        currentTab == MainTab.SCREENER -> "Screener"
+        currentTab == MainTab.ANALYSIS -> {
+            if (!selectedTicker.isNullOrBlank()) selectedTicker else "Analisis"
+        }
+        currentTab == MainTab.PORTFOLIO -> "Portofolio"
+        else -> "Riset"
+    }
+
+    val topBarRefresh: (() -> Unit)? = when {
+        showSettingsScreen -> null
+        currentTab == MainTab.PASAR -> refreshMarketOverview
+        currentTab == MainTab.SCREENER -> {
+            { screenerDetailViewModel.refreshAllMarketData(forceRefresh = true) }
+        }
+        currentTab == MainTab.ANALYSIS && !selectedTicker.isNullOrBlank() -> {
+            { screenerDetailViewModel.refreshCurrentDetail() }
+        }
+        currentTab == MainTab.PORTFOLIO -> {
+            {
+                screenerDetailViewModel.refreshAllMarketData(forceRefresh = true)
+                portfolioSettingsViewModel.refreshTrackerReport()
+                val matched = portfolioSettingsViewModel.portfolioSummary.value.matchedPositions
+                if (matched.isNotEmpty()) {
+                    sevenLayerViewModel.refreshPortfolioRisk(
+                        positions = matched,
+                        totalCapitalIdr = defaultCapitalIdr
+                    )
+                }
+            }
+        }
+        currentTab == MainTab.RESEARCH -> {
+            { sevenLayerViewModel.refreshLiveScorecard() }
+        }
+        else -> null
+    }
+
+    TerminalTopBar(
+        title = topBarTitle,
+        dataSourceMode = dataSourceMode,
+        showBackButton = showBackButton,
+        onBackClick = onBackClick,
+        onRefreshClick = topBarRefresh,
+        showSettingsAction = !showSettingsScreen,
+        onSettingsClick = onSettingsClick
+    )
+}
+
+@Composable
+private fun TriggeredAlertBannerSlot(
+    portfolioSettingsViewModel: PortfolioSettingsViewModel,
+    onOpenTicker: (String) -> Unit
+) {
+    val priceAlertUiState by portfolioSettingsViewModel.priceAlertUiState.collectAsStateWithLifecycle()
+    priceAlertUiState.latestTriggeredBanner?.let { triggered ->
+        TriggeredAlertInAppBanner(
+            alert = triggered,
+            onViewTicker = { ticker ->
+                portfolioSettingsViewModel.dismissTriggeredAlertBanner()
+                onOpenTicker(ticker)
+            },
+            onDismiss = portfolioSettingsViewModel::dismissTriggeredAlertBanner
+        )
+    }
+}
+
+@Composable
+private fun ServerWarmingStatusChipSlot(
+    currentTab: MainTab,
+    screenerDetailViewModel: ScreenerDetailViewModel
+) {
+    val screenerState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
+    val detailState by screenerDetailViewModel.detailState.collectAsStateWithLifecycle()
+
+    val isDetailRevalidating = currentTab == MainTab.ANALYSIS && detailState.isStaleWhileRevalidate
+    val isScreenerRevalidating = screenerState.isStaleWhileRevalidate
+    val visible = isScreenerRevalidating || isDetailRevalidating
+    val isWarming = (isScreenerRevalidating && screenerState.isServerWarming) ||
+        (isDetailRevalidating && detailState.isServerWarming)
+    val isServerMode = screenerState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically() + fadeIn(animationSpec = tween(180)),
+        exit = shrinkVertically() + fadeOut(animationSpec = tween(180)),
+        label = "server_warming_chip_visibility"
+    ) {
+        val accent = if (isWarming && isServerMode) WarmAmber else ElectricCyan
+        val bg = if (isWarming && isServerMode) AmberSurface else CyanMuted.copy(alpha = 0.22f)
+        val label = if (isWarming && isServerMode) {
+            "Server menyala (cold-start) • menampilkan cache"
+        } else {
+            "Menyegarkan data terbaru • menampilkan cache"
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                color = bg,
+                shape = CircleShape,
+                border = BorderStroke(0.75.dp, accent.copy(alpha = 0.45f)),
+                modifier = Modifier.testTag("server_warming_chip")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(11.dp),
+                        strokeWidth = 1.5.dp,
+                        color = accent
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarketTabSlot(
+    canRunColdStartFetches: Boolean,
+    userSettings: UserSettings,
+    screenerDetailViewModel: ScreenerDetailViewModel,
+    portfolioSettingsViewModel: PortfolioSettingsViewModel,
+    sevenLayerViewModel: SevenLayerViewModel,
+    refreshMarketOverview: () -> Unit,
+    openTickerAndNavigate: (String) -> Unit,
+    navigateByTabIndex: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val screenerState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
+    val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
+    val dividends by sevenLayerViewModel.dividends.collectAsStateWithLifecycle()
+    val regimeData = (screenerState.regimeState as? UiLoadState.Ready)?.data
+
+    LaunchedEffect(canRunColdStartFetches) {
+        if (canRunColdStartFetches && sevenLayerState.intermarketMacro == null && !sevenLayerState.isLoadingIntermarket) {
+            sevenLayerViewModel.refreshIntermarketMacro(forceRefresh = false)
+        }
+    }
+
+    MarketOverviewScreen(
+        experienceMode = userSettings.experienceMode,
+        activeCapitalIdr = userSettings.defaultCapitalIdr,
+        regime = regimeData,
+        breadth = sevenLayerState.marketBreadth,
+        sectorRotation = sevenLayerState.sectorRotation,
+        macroNews = sevenLayerState.macroNews,
+        isLoadingMacroNews = sevenLayerState.isLoadingMacroNews,
+        dividends = dividends,
+        onSelectCapitalPreset = sevenLayerViewModel::selectCapitalPreset,
+        onRefreshMarket = refreshMarketOverview,
+        onRefreshMacroNews = { sevenLayerViewModel.refreshMacroNews(forceRefresh = true) },
+        onOpenTicker = openTickerAndNavigate,
+        onNavigateTab = navigateByTabIndex,
+        modifier = modifier,
+        intermarketMacro = sevenLayerState.intermarketMacro,
+        isLoadingIntermarket = sevenLayerState.isLoadingIntermarket,
+        onRefreshIntermarket = { sevenLayerViewModel.refreshIntermarketMacro(forceRefresh = true) },
+        defaultRiskPct = userSettings.defaultRiskPct,
+        onAddDividend = portfolioSettingsViewModel::addDividend,
+        onDeleteDividend = portfolioSettingsViewModel::deleteDividend
+    )
+}
+
+@Composable
+private fun ScreenerTabSlot(
+    screenerSubTab: Int,
+    onSelectSubTab: (Int) -> Unit,
+    userSettings: UserSettings,
+    screenerDetailViewModel: ScreenerDetailViewModel,
+    sevenLayerViewModel: SevenLayerViewModel,
+    openTickerAndNavigate: (String) -> Unit,
+    navigateToSettings: () -> Unit
+) {
+    val screenerState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
+    val detailState by screenerDetailViewModel.detailState.collectAsStateWithLifecycle()
+    val watchlistedTickers by screenerDetailViewModel.watchlistedTickers.collectAsStateWithLifecycle()
+    val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
+    val screenerItems = (screenerState.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TabRow(
+            selectedTabIndex = screenerSubTab,
+            containerColor = SlateSurface,
+            contentColor = ElectricCyan,
+            indicator = { tabPositions ->
+                if (screenerSubTab < tabPositions.size) {
+                    TabRowDefaults.SecondaryIndicator(
+                        modifier = Modifier.tabIndicatorOffset(tabPositions[screenerSubTab]),
+                        height = 2.5.dp,
+                        color = ElectricCyan
+                    )
+                }
+            },
+            divider = { HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.8f)) }
+        ) {
+            listOf("Kandidat", "Paket Beli", "Bandingkan").forEachIndexed { idx, label ->
+                val selected = screenerSubTab == idx
+                Tab(
+                    selected = selected,
+                    onClick = { onSelectSubTab(idx) },
+                    selectedContentColor = ElectricCyan,
+                    unselectedContentColor = TextMuted,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    text = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+            }
+        }
+        when (screenerSubTab) {
+            0 -> ScreenerScreen(
+                uiState = screenerState,
+                selectedTicker = detailState.selectedTicker,
+                watchlistedTickers = watchlistedTickers,
+                onRefreshAll = { screenerDetailViewModel.refreshAllMarketData(forceRefresh = true) },
+                onToggleSyariah = screenerDetailViewModel::setSyariahOnly,
+                onSelectVerdict = screenerDetailViewModel::setVerdictFilter,
+                onQueryChanged = screenerDetailViewModel::setSearchQuery,
+                onSelectSort = screenerDetailViewModel::setSort,
+                onOpenTicker = openTickerAndNavigate,
+                onToggleWatchlist = screenerDetailViewModel::toggleWatchlist,
+                selectedTradingProfile = userSettings.tradingProfile,
+                onSelectTradingProfile = screenerDetailViewModel::setTradingProfile,
+                onAnalyzeScreenerWithAi = screenerDetailViewModel::analyzeScreenerWithAi,
+                onOpenSettings = navigateToSettings,
+                relativeRanks = sevenLayerState.relativeRanks,
+                compareTickers = sevenLayerState.compareTickers,
+                onToggleCompare = sevenLayerViewModel::toggleCompareTicker,
+                experienceMode = userSettings.experienceMode
+            )
+            1 -> BuyPackageSubTab(
+                allocations = sevenLayerState.buyPackage,
+                capitalIdr = userSettings.defaultCapitalIdr,
+                onOpenTicker = openTickerAndNavigate,
+                onCopiedTicket = sevenLayerViewModel::emitFeedback
+            )
+            else -> CompareStocksSubTab(
+                allItems = screenerItems,
+                ranks = sevenLayerState.relativeRanks,
+                selectedTickers = sevenLayerState.compareTickers,
+                onToggleTicker = sevenLayerViewModel::toggleCompareTicker,
+                onOpenTicker = openTickerAndNavigate
+            )
+        }
+    }
+}
+
+@Composable
+private fun AnalysisTabSlot(
+    userSettings: UserSettings,
+    activeStockPreview: StockHeaderPreview?,
+    screenerDetailViewModel: ScreenerDetailViewModel,
+    sevenLayerViewModel: SevenLayerViewModel,
+    searchTickerInDetail: (String) -> Unit,
+    saveOrderHandler: (Int, Double, Double, Double, String) -> Unit,
+    savePositionWithStatusHandler: (Int, Double, Double, Double, String, String) -> Unit,
+    navigateToSettings: () -> Unit,
+    navigateToServerStockbitSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val detailState by screenerDetailViewModel.detailState.collectAsStateWithLifecycle()
+    val isSelectedWatchlisted by screenerDetailViewModel.isSelectedWatchlisted.collectAsStateWithLifecycle()
+    val selectedTickerAlerts by screenerDetailViewModel.selectedTickerAlerts.collectAsStateWithLifecycle()
+    val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
+    val detailData = (detailState.detailState as? UiLoadState.Ready)?.data
+
+    CompositionLocalProvider(
+        LocalPrecomputedQuantReport provides sevenLayerState.activeQuantReport,
+        LocalPrecomputedRealismReport provides sevenLayerState.activeRealismReport,
+        LocalOnOpenTicker provides searchTickerInDetail
+    ) {
+        StockDetailScreen(
+            uiState = detailState,
+            userSettings = userSettings,
+            isWatchlisted = isSelectedWatchlisted,
+            showBackButton = false,
+            onBack = {},
+            onSearchTicker = searchTickerInDetail,
+            onSelectTimeframe = screenerDetailViewModel::setTimeframe,
+            onUpdateOverlays = screenerDetailViewModel::updateOverlays,
+            onRefresh = screenerDetailViewModel::refreshCurrentDetail,
+            onToggleWatchlist = screenerDetailViewModel::toggleCurrentDetailWatchlist,
+            onRecordToTracker = screenerDetailViewModel::recordCurrentToTracker,
+            onSaveOrderToPortfolio = saveOrderHandler,
+            onSavePositionWithStatus = savePositionWithStatusHandler,
+            onAnalyzeWithAi = screenerDetailViewModel::analyzeCurrentStockWithAi,
+            onSendAiChat = screenerDetailViewModel::sendAiChatQuestion,
+            onSelectTradingProfile = screenerDetailViewModel::setTradingProfile,
+            onOpenSettings = navigateToSettings,
+            onOpenServerStockbitSettings = navigateToServerStockbitSettings,
+            modifier = modifier,
+            previewHeader = activeStockPreview,
+            tickerAlerts = selectedTickerAlerts,
+            onCreatePriceAlert = screenerDetailViewModel::createPriceAlertForCurrent,
+            onDeletePriceAlert = screenerDetailViewModel::deletePriceAlert,
+            onRetryAiChat = screenerDetailViewModel::retryLastAiChatQuestion,
+            sevenLayerReport = sevenLayerState.activeStockReport,
+            isLoadingSevenLayer = sevenLayerState.isLoadingStockReport,
+            onRefreshSevenLayerNews = {
+                detailData?.let {
+                    val snap = screenerDetailViewModel.screenerState.value
+                    val regimeData = (snap.regimeState as? UiLoadState.Ready)?.data
+                    val screenerItems = (snap.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+                    sevenLayerViewModel.loadSevenLayerReportForDetail(
+                        detail = it,
+                        regime = regimeData,
+                        forceRefreshNews = true,
+                        capitalIdr = userSettings.defaultCapitalIdr,
+                        universeItems = screenerItems
+                    )
+                }
+            },
+            onCopiedStockbitTicket = sevenLayerViewModel::emitFeedback,
+            onRefreshStockbit = {
+                (detailData?.ticker ?: detailState.selectedTicker)?.let {
+                    screenerDetailViewModel.refreshStockbitEnrichment(it)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PortfolioTabSlot(
+    canRunColdStartFetches: Boolean,
+    portfolioSubTab: PortfolioSubTab,
+    onSelectSubTab: (PortfolioSubTab) -> Unit,
+    userSettings: UserSettings,
+    screenerDetailViewModel: ScreenerDetailViewModel,
+    portfolioSettingsViewModel: PortfolioSettingsViewModel,
+    sevenLayerViewModel: SevenLayerViewModel,
+    triggerPortfolioAiAudit: () -> Unit,
+    openTickerAndNavigate: (String) -> Unit,
+    navigateToSettings: () -> Unit,
+    onNavigateToScreener: () -> Unit
+) {
+    val watchlist by portfolioSettingsViewModel.watchlist.collectAsStateWithLifecycle()
+    val portfolioSummary by portfolioSettingsViewModel.portfolioSummary.collectAsStateWithLifecycle()
+    val priceAlerts by portfolioSettingsViewModel.priceAlerts.collectAsStateWithLifecycle()
+    val priceAlertUiState by portfolioSettingsViewModel.priceAlertUiState.collectAsStateWithLifecycle()
+    val trackerState by portfolioSettingsViewModel.trackerState.collectAsStateWithLifecycle()
+    val settingsState by portfolioSettingsViewModel.settingsState.collectAsStateWithLifecycle()
+    val aiAuditState by portfolioSettingsViewModel.aiAuditState.collectAsStateWithLifecycle()
+    val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
+    val alertStatusLogs by sevenLayerViewModel.alertStatusLogs.collectAsStateWithLifecycle()
+    val screenerState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
+    val screenerItems = (screenerState.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+
+    // Compute Portfolio Risk (VaR95/ES95/Beta/Correlation/Inv-Vol) only on Portfolio tab when positions exist
+    LaunchedEffect(canRunColdStartFetches, portfolioSummary.matchedPositions, userSettings.defaultCapitalIdr) {
+        if (canRunColdStartFetches && portfolioSummary.matchedPositions.isNotEmpty()) {
+            sevenLayerViewModel.refreshPortfolioRisk(
+                positions = portfolioSummary.matchedPositions,
+                totalCapitalIdr = userSettings.defaultCapitalIdr
+            )
+        }
+    }
+
+    PortfolioTrackerScreen(
+        watchlist = watchlist,
+        portfolioSummary = portfolioSummary,
+        trackerState = trackerState,
+        aiAuditState = aiAuditState,
+        selectedTradingProfile = userSettings.tradingProfile,
+        onSelectTradingProfile = screenerDetailViewModel::setTradingProfile,
+        onAnalyzePortfolioWithAi = triggerPortfolioAiAudit,
+        onOpenTicker = openTickerAndNavigate,
+        onRemoveWatchlist = portfolioSettingsViewModel::removeFromWatchlist,
+        onAddManualPosition = portfolioSettingsViewModel::addManualPosition,
+        onMarkMatched = portfolioSettingsViewModel::markOrderMatched,
+        onDeletePosition = portfolioSettingsViewModel::deletePosition,
+        onRefreshTracker = portfolioSettingsViewModel::refreshTrackerReport,
+        onEvaluateTracker = portfolioSettingsViewModel::evaluateTracker,
+        onOpenSettings = navigateToSettings,
+        priceAlerts = priceAlerts,
+        priceAlertUiState = priceAlertUiState,
+        onCheckAlertsNow = portfolioSettingsViewModel::checkPriceAlertsNow,
+        onCreatePriceAlert = portfolioSettingsViewModel::createPriceAlert,
+        onTogglePriceAlert = portfolioSettingsViewModel::togglePriceAlert,
+        onDeletePriceAlert = portfolioSettingsViewModel::deletePriceAlert,
+        hideBalance = settingsState.hidePortfolioBalance,
+        onToggleHideBalance = portfolioSettingsViewModel::toggleHidePortfolioBalance,
+        onEditPosition = portfolioSettingsViewModel::updatePosition,
+        onAveragePosition = portfolioSettingsViewModel::averageDownPosition,
+        onClosePosition = portfolioSettingsViewModel::closePosition,
+        onDeleteRealizedTrade = portfolioSettingsViewModel::deleteRealizedTrade,
+        onNavigateToScreener = onNavigateToScreener,
+        selectedSubTab = portfolioSubTab,
+        onSelectSubTab = onSelectSubTab,
+        riskAndJournalContent = {
+            PortfolioRiskAndJournalSubTab(
+                positions = portfolioSummary.matchedPositions,
+                screenerItems = screenerItems,
+                realizedTrades = portfolioSummary.realizedTrades,
+                riskAnalytics = sevenLayerState.portfolioRisk,
+                alertStatusLogs = alertStatusLogs,
+                isLoadingRisk = sevenLayerState.isLoadingPortfolioRisk,
+                onRefreshRisk = {
+                    sevenLayerViewModel.refreshPortfolioRisk(
+                        portfolioSummary.matchedPositions,
+                        userSettings.defaultCapitalIdr
+                    )
+                },
+                onOpenTicker = openTickerAndNavigate,
+                onCopiedCsv = sevenLayerViewModel::emitFeedback,
+                hideBalance = userSettings.hidePortfolioBalance
+            )
+        }
+    )
+}
+
+@Composable
+private fun ResearchTabSlot(
+    canRunColdStartFetches: Boolean,
+    userSettings: UserSettings,
+    backtestViewModel: BacktestViewModel,
+    sevenLayerViewModel: SevenLayerViewModel,
+    openTickerAndNavigate: (String) -> Unit,
+    navigateByTabIndex: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
+    val signalHistory by sevenLayerViewModel.signalHistory.collectAsStateWithLifecycle()
+
+    LaunchedEffect(canRunColdStartFetches) {
+        if (canRunColdStartFetches && sevenLayerState.liveScorecard == null && !sevenLayerState.isLoadingScorecard) {
+            sevenLayerViewModel.refreshLiveScorecard()
+        }
+    }
+
+    ResearchHubScreen(
+        experienceMode = userSettings.experienceMode,
+        liveScorecard = sevenLayerState.liveScorecard,
+        signalHistory = signalHistory,
+        isLoadingScorecard = sevenLayerState.isLoadingScorecard,
+        onRefreshScorecard = sevenLayerViewModel::refreshLiveScorecard,
+        onNavigateTab = navigateByTabIndex,
+        backtestContent = {
+            BacktestTabSlot(
+                backtestViewModel = backtestViewModel,
+                openTickerAndNavigate = openTickerAndNavigate
+            )
+        },
+        modifier = modifier,
+        walkForwardResult = sevenLayerState.walkForwardResult,
+        isRunningWalkForward = sevenLayerState.isRunningWalkForward,
+        activeCapitalIdr = userSettings.defaultCapitalIdr,
+        onRunWalkForward = {
+            sevenLayerViewModel.runWalkForwardPortfolioBacktest(userSettings.defaultCapitalIdr)
+        }
+    )
+}
+
+@Composable
+private fun BacktestTabSlot(
+    backtestViewModel: BacktestViewModel,
+    openTickerAndNavigate: (String) -> Unit
+) {
+    val backtestState by backtestViewModel.uiState.collectAsStateWithLifecycle()
+    BacktestScreen(
+        uiState = backtestState,
+        onSelectStrategy = backtestViewModel::selectStrategy,
+        onRunBacktest = backtestViewModel::runBacktestForTicker,
+        onRunPresetBatch = { backtestViewModel.runPresetBatch() },
+        onCompareAllProfiles = backtestViewModel::compareAllProfiles,
+        onDeleteRun = backtestViewModel::deleteRun,
+        onClearStrategyHistory = backtestViewModel::clearSelectedStrategyHistory,
+        onOpenTicker = openTickerAndNavigate
+    )
+}
+
+@Composable
+private fun SettingsTabSlot(
+    portfolioSettingsViewModel: PortfolioSettingsViewModel,
+    expandServerStockbitOnSettingsOpen: Boolean,
+    onOpenOnboarding: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val settingsState by portfolioSettingsViewModel.settingsState.collectAsStateWithLifecycle()
+    val stockbitStatus by portfolioSettingsViewModel.stockbitStatus.collectAsStateWithLifecycle()
+    val isCheckingStockbit by portfolioSettingsViewModel.isCheckingStockbit.collectAsStateWithLifecycle()
+
+    SettingsScreen(
+        uiState = settingsState,
+        onThemeModeSelected = portfolioSettingsViewModel::onThemeModeSelected,
+        onDataSourceModeSelected = portfolioSettingsViewModel::onDataSourceModeSelected,
+        onBaseUrlChanged = portfolioSettingsViewModel::onBaseUrlChanged,
+        onApiKeyChanged = portfolioSettingsViewModel::onApiKeyChanged,
+        onBackupBaseUrlChanged = portfolioSettingsViewModel::onBackupBaseUrlChanged,
+        onBackupApiKeyChanged = portfolioSettingsViewModel::onBackupApiKeyChanged,
+        onCapitalChanged = portfolioSettingsViewModel::onCapitalChanged,
+        onRiskPctChanged = portfolioSettingsViewModel::onRiskPctChanged,
+        onFreeBalanceChanged = portfolioSettingsViewModel::onFreeBalanceChanged,
+        onSyariahDefaultChanged = portfolioSettingsViewModel::onSyariahDefaultChanged,
+        onTradingProfileSelected = portfolioSettingsViewModel::onTradingProfileSelected,
+        onTestConnection = portfolioSettingsViewModel::testServerConnection,
+        onSaveSettings = portfolioSettingsViewModel::saveSettings,
+        onClearCaches = portfolioSettingsViewModel::clearCaches,
+        onHideBalanceChanged = portfolioSettingsViewModel::setHidePortfolioBalance,
+        onAppLockChanged = portfolioSettingsViewModel::setAppLockEnabled,
+        onBackgroundAlertsChanged = portfolioSettingsViewModel::setBackgroundAlertsEnabled,
+        onBackgroundAlertsMarketHoursChanged = portfolioSettingsViewModel::setBackgroundAlertsMarketHoursOnly,
+        onExportBackupJson = portfolioSettingsViewModel::exportBackupJson,
+        onImportBackupJson = portfolioSettingsViewModel::importBackupJson,
+        onExportPortfolioCsv = portfolioSettingsViewModel::exportPortfolioCsv,
+        onOpenOnboarding = onOpenOnboarding,
+        onExperienceModeSelected = { portfolioSettingsViewModel.setExperienceMode(it) },
+        onAutoMorningReportChanged = { portfolioSettingsViewModel.setAutoMorningReportEnabled(it) },
+        onAutoClosingReportChanged = { portfolioSettingsViewModel.setAutoClosingReportEnabled(it) },
+        onDividendExDateReminderChanged = { portfolioSettingsViewModel.setDividendExDateReminderEnabled(it) },
+        stockbitStatus = stockbitStatus,
+        isCheckingStockbit = isCheckingStockbit,
+        onSaveStockbitToken = portfolioSettingsViewModel::updateStockbitAccessToken,
+        onSaveStockbitRefreshToken = portfolioSettingsViewModel::updateStockbitRefreshToken,
+        onClearStockbitToken = portfolioSettingsViewModel::clearStockbitTokens,
+        onCheckStockbitStatus = portfolioSettingsViewModel::checkStockbitStatus,
+        onRefreshStockbitSession = portfolioSettingsViewModel::refreshStockbitSessionNow,
+        initialExpandServerStockbit = expandServerStockbitOnSettingsOpen,
+        modifier = modifier
+    )
 }

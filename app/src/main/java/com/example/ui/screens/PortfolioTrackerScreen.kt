@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Intent
 import java.util.Locale
 
 import androidx.compose.animation.AnimatedContent
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sell
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -89,6 +92,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -113,6 +117,7 @@ import com.example.data.local.TradingProfile
 import com.example.data.local.WatchlistEntity
 import com.example.data.remote.TrackerReportResponse
 import com.example.domain.BeiPricing
+import com.example.domain.ExecutionJournalExporter
 import com.example.ui.components.AiPortfolioAuditCard
 import com.example.ui.components.AddPortfolioPositionDialog
 import com.example.ui.components.ClosePositionDialog
@@ -1093,6 +1098,12 @@ private fun PortfolioTabContent(
                     title = "Jurnal Realisasi",
                     count = summary.realizedTrades.size,
                     accentColor = realizedColor
+                )
+            }
+            item(key = "monthly_execution_summary", contentType = "monthly_execution_summary") {
+                MonthlyExecutionSummaryCard(
+                    realizedTrades = summary.realizedTrades,
+                    hideBalance = hideBalance
                 )
             }
             items(
@@ -2248,6 +2259,253 @@ private fun BehaviorCoachCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MonthlyExecutionSummaryCard(
+    realizedTrades: List<RealizedTradeEntity>,
+    hideBalance: Boolean
+) {
+    val summaries = remember(realizedTrades) {
+        ExecutionJournalExporter.computeMonthlySummaries(realizedTrades)
+    }
+    if (summaries.isEmpty()) return
+
+    val context = LocalContext.current
+    var selectedMonthIndex by remember(summaries) { mutableIntStateOf(0) }
+    val active = summaries[selectedMonthIndex.coerceIn(0, summaries.lastIndex)]
+    val netPnlColor = when {
+        active.totalNetPnlIdr > 0.0 -> EmeraldBullish
+        active.totalNetPnlIdr < 0.0 -> CoralBearish
+        else -> TextSecondary
+    }
+    val pfColor = when {
+        active.profitFactor >= 1.5 -> EmeraldBullish
+        active.profitFactor >= 1.0 -> ElectricCyan
+        else -> CoralBearish
+    }
+    val monthTitle = ExecutionJournalExporter.formatMonthLabelId(active.monthLabel)
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, HairlineBorder),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("monthly_execution_summary_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Ringkasan Eksekusi Bulanan",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$monthTitle • ${active.tradeCount} transaksi (${active.winCount}W)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                FilledTonalButton(
+                    onClick = {
+                        val csvPayload = ExecutionJournalExporter.exportToCsv(realizedTrades)
+                        val subject = "SahamBot_Execution_Journal_${active.monthLabel}.csv"
+                        val csvIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/csv"
+                            putExtra(Intent.EXTRA_SUBJECT, subject)
+                            putExtra(Intent.EXTRA_TEXT, csvPayload)
+                        }
+                        val launched = runCatching {
+                            val chooser = Intent.createChooser(csvIntent, "Export CSV Jurnal Eksekusi").apply {
+                                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(chooser)
+                        }.isSuccess
+                        if (!launched) {
+                            val fallbackIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, subject)
+                                putExtra(Intent.EXTRA_TEXT, csvPayload)
+                            }
+                            runCatching {
+                                val chooser = Intent.createChooser(fallbackIntent, "Export CSV Jurnal Eksekusi").apply {
+                                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(chooser)
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = CyanMuted,
+                        contentColor = ElectricCyan
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("export_journal_csv_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Export CSV",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            if (summaries.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    summaries.forEachIndexed { idx, item ->
+                        val selected = idx == selectedMonthIndex
+                        FilterChip(
+                            selected = selected,
+                            onClick = { selectedMonthIndex = idx },
+                            label = {
+                                Text(
+                                    text = ExecutionJournalExporter.formatMonthLabelId(item.monthLabel),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CyanMuted,
+                                selectedLabelColor = ElectricCyan,
+                                containerColor = SubtleSurface,
+                                labelColor = TextSecondary
+                            )
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PortfolioKpiTile(
+                    label = "Win Rate",
+                    value = String.format(Locale.US, "%.1f%%", active.winRatePct),
+                    valueColor = if (active.winRatePct >= 50.0) EmeraldBullish else WarmAmber,
+                    modifier = Modifier.weight(1f)
+                )
+                PortfolioKpiTile(
+                    label = "Profit Factor",
+                    value = String.format(Locale.US, "%.2f", active.profitFactor),
+                    valueColor = pfColor,
+                    modifier = Modifier.weight(1f)
+                )
+                PortfolioKpiTile(
+                    label = "Net P/L",
+                    value = if (hideBalance) "Rp ••••••" else BeiPricing.formatIdr(active.totalNetPnlIdr),
+                    valueColor = netPnlColor,
+                    modifier = Modifier.weight(1.25f)
+                )
+            }
+
+            Surface(
+                color = SubtleSurface.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val rText = active.avgRMultiple?.let { String.format(Locale.US, "%+.2fR", it) } ?: "—"
+                    val slipText = active.avgSlippagePct?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "—"
+                    val maeText = active.avgMaePct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—"
+                    val mfeText = active.avgMfePct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—"
+                    val alphaText = active.avgAlphaVsIhsgPct?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "—"
+
+                    Text(
+                        text = "Avg R: $rText",
+                        style = MonoLabelSmallStyle,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Slippage: $slipText",
+                        style = MonoLabelSmallStyle,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = "MAE/MFE: $maeText / $mfeText",
+                        style = MonoLabelSmallStyle,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = "Alpha IHSG: $alphaText",
+                        style = MonoLabelSmallStyle,
+                        color = when {
+                            active.avgAlphaVsIhsgPct == null -> TextMuted
+                            active.avgAlphaVsIhsgPct >= 0.0 -> EmeraldBullish
+                            else -> CoralBearish
+                        }
+                    )
+                }
+            }
+
+            if (active.bestTicker != null) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Terbaik: ${active.bestTicker}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EmeraldBullish
+                    )
+                    if (active.worstTicker != null && active.worstTicker != active.bestTicker) {
+                        Text(
+                            text = "Terlemah: ${active.worstTicker}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CoralBearish
+                        )
+                    }
+                }
             }
         }
     }

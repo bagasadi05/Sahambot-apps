@@ -51,6 +51,36 @@ from stockbit_provider import (
     normalize_stockbit_symbol,
     redact_token,
 )
+from routers import (
+    AlphaBackfillRequest,
+    AlphaRefreshRequest,
+    CronPushResponse,
+    DeviceRegisterRequest,
+    DeviceRegisterResponse,
+    StockbitBandarAliasResponse,
+    StockbitBandarDto,
+    StockbitBrokerRowDto,
+    StockbitEnrichmentResponse,
+    StockbitKeystatsDto,
+    StockbitOrderbookAliasResponse,
+    StockbitOrderbookDto,
+    StockbitOrderbookLevelDto,
+    StockbitRefreshRequest,
+    StockbitRefreshResponse,
+    StockbitRefreshedTokensDto,
+    StockbitStatusResponse,
+    StockbitTokenRequest,
+    _MAX_ADMIN_TICKERS,
+    _VALID_ADMIN_PERIODS,
+    _compose_closing_brief,
+    _compose_morning_brief,
+    _fmt_price,
+    _validate_admin_tickers,
+    create_admin_job_locks,
+    create_admin_router,
+    create_fcm_router,
+    create_stockbit_router,
+)
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -65,8 +95,6 @@ _HISTORY_LIST_KW = {"max_length": 50} if _PYDANTIC_V2 else {"max_items": 50}
 
 _TICKER_RE = re.compile(r"^[A-Za-z0-9^.\-]{2,12}$")
 _VALID_PERIODS = {"1mo", "3mo", "6mo", "1y", "2y", "5y"}
-_VALID_ADMIN_PERIODS = {"1mo", "3mo", "6mo", "1y", "2y", "3y", "5y", "10y", "max"}
-_MAX_ADMIN_TICKERS = 200
 _VALID_INTERVALS = {"1d", "1wk", "1mo", "60m", "15m"}
 
 
@@ -440,34 +468,6 @@ class MultiYearFundamentalsResponse(BaseModel):
     years: List[MultiYearFinancialDto] = Field(default_factory=list)
 
 
-# FCM Device Registration & Cron Push Schemas
-
-class DeviceRegisterRequest(BaseModel):
-    token: str = Field(..., min_length=1, max_length=512)
-    platform: str = Field(default="android", max_length=32)
-    appVersion: Optional[str] = Field(default=None, max_length=64)
-
-
-class DeviceRegisterResponse(BaseModel):
-    status: str = "ok"
-    registeredDevices: int = 0
-    fcmConfigured: bool = False
-
-
-class CronPushResponse(BaseModel):
-    status: str = "ok"
-    briefType: str
-    title: str
-    body: str
-    fcmConfigured: bool = False
-    sent: int = 0
-    failed: int = 0
-    removedInvalid: int = 0
-    registeredDevices: int = 0
-    message: str = ""
-    asOf: str
-
-
 # Gemini AI Proxy Schemas (1:1 camelCase match with SahamBotDtos.kt)
 
 class AiGenerateRequest(BaseModel):
@@ -501,191 +501,6 @@ class AiChatResponse(BaseModel):
     reply: str
     model: str
     geminiConfigured: bool = True
-
-
-# Stockbit On-Demand Enrichment Schemas (1:1 camelCase match with SahamBotDtos.kt)
-
-class StockbitRefreshedTokensDto(BaseModel):
-    accessToken: str
-    refreshToken: Optional[str] = None
-    expiresAt: Optional[str] = None
-    expiresInSeconds: Optional[int] = None
-
-
-class StockbitStatusResponse(BaseModel):
-    configured: bool = False
-    valid: bool = False
-    expiresAt: Optional[str] = None
-    expiresInSeconds: Optional[int] = None
-    circuitState: str = CIRCUIT_CLOSED
-    retryAfterSeconds: Optional[int] = 0
-    ephemeral: bool = True
-    source: Optional[str] = "none"
-    message: Optional[str] = None
-    refreshedTokens: Optional[StockbitRefreshedTokensDto] = None
-
-
-class StockbitTokenRequest(BaseModel):
-    accessToken: str
-    refreshToken: Optional[str] = None
-
-
-class StockbitRefreshRequest(BaseModel):
-    refreshToken: Optional[str] = None
-
-
-class StockbitRefreshResponse(BaseModel):
-    refreshed: bool = False
-    accessToken: Optional[str] = None
-    refreshToken: Optional[str] = None
-    expiresAt: Optional[str] = None
-    expiresInSeconds: Optional[int] = None
-    status: Optional[StockbitStatusResponse] = None
-    message: Optional[str] = None
-
-
-class StockbitBrokerRowDto(BaseModel):
-    code: str
-    lots: float = 0.0
-    value: float = 0.0
-    avgPrice: Optional[float] = None
-    type: Optional[str] = None
-
-
-class StockbitBandarDto(BaseModel):
-    brokersBuy: List[StockbitBrokerRowDto] = Field(default_factory=list)
-    brokersSell: List[StockbitBrokerRowDto] = Field(default_factory=list)
-    brokerAccDist: Optional[str] = None
-    top1AccDist: Optional[str] = None
-    top3AccDist: Optional[str] = None
-    top5AccDist: Optional[str] = None
-    totalBuyer: Optional[int] = None
-    totalSeller: Optional[int] = None
-    average: Optional[float] = None
-    netForeignValue: Optional[float] = None
-    sessionDate: Optional[str] = None
-
-
-class StockbitOrderbookLevelDto(BaseModel):
-    price: float
-    volume: int = 0
-    frequency: int = 0
-
-
-class StockbitOrderbookDto(BaseModel):
-    bids: List[StockbitOrderbookLevelDto] = Field(default_factory=list)
-    offers: List[StockbitOrderbookLevelDto] = Field(default_factory=list)
-    lastPrice: Optional[float] = None
-    ara: Optional[float] = None
-    arb: Optional[float] = None
-    foreignBuy: Optional[float] = None
-    foreignSell: Optional[float] = None
-    netForeign: Optional[float] = None
-    marketClosed: bool = False
-
-
-class StockbitKeystatsDto(BaseModel):
-    peRatio: Optional[float] = None
-    pbv: Optional[float] = None
-    roe: Optional[float] = None
-    der: Optional[float] = None
-    eps: Optional[float] = None
-    netMargin: Optional[float] = None
-    dividendYield: Optional[float] = None
-
-
-class StockbitEnrichmentResponse(BaseModel):
-    ticker: str
-    available: bool = False
-    reason: Optional[str] = None
-    status: Optional[StockbitStatusResponse] = None
-    bandar: Optional[StockbitBandarDto] = None
-    orderbook: Optional[StockbitOrderbookDto] = None
-    keystats: Optional[StockbitKeystatsDto] = None
-    overlayWarning: Optional[str] = None
-    refreshedTokens: Optional[StockbitRefreshedTokensDto] = None
-
-
-class StockbitBandarAliasResponse(BaseModel):
-    ticker: str
-    available: bool = False
-    reason: Optional[str] = None
-    status: Optional[StockbitStatusResponse] = None
-    bandar: Optional[StockbitBandarDto] = None
-    overlayWarning: Optional[str] = None
-    refreshedTokens: Optional[StockbitRefreshedTokensDto] = None
-
-
-class StockbitOrderbookAliasResponse(BaseModel):
-    ticker: str
-    available: bool = False
-    reason: Optional[str] = None
-    status: Optional[StockbitStatusResponse] = None
-    orderbook: Optional[StockbitOrderbookDto] = None
-    refreshedTokens: Optional[StockbitRefreshedTokensDto] = None
-
-
-# ---------------------------------------------------------------------------
-# Helpers for Cron Push Brief Composition
-# ---------------------------------------------------------------------------
-
-def _fmt_price(val: Optional[float]) -> str:
-    if val is None:
-        return "-"
-    return f"{val:,.0f}".replace(",", ".")
-
-
-def _compose_morning_brief(svc: IDXMarketDataService) -> tuple[str, str, str]:
-    regime = svc.get_regime()
-    regime_status = str(regime.get("status") or "NEUTRAL")
-    regime_label = str(regime.get("label") or regime_status)
-    ihsg_close = _fmt_price(regime.get("close"))
-
-    screener = svc.get_screener(syariah_only=True, signal="ALL", query="")
-    items = list(screener.get("items") or [])
-    items.sort(key=lambda x: (x.get("powerScore") or 0), reverse=True)
-    top_items = items[:3]
-
-    if top_items:
-        picks = ", ".join(
-            f"{it['ticker']} ({it.get('powerScore') or 0})"
-            for it in top_items
-            if it.get("ticker")
-        )
-        body = f"IHSG {ihsg_close} ({regime_label}). Pantauan pagi: {picks}."
-    else:
-        body = f"IHSG {ihsg_close} ({regime_label}). Belum ada kandidat unggulan pagi ini."
-
-    title = f"Morning Brief SahamBot — IHSG {regime_status}"
-    return title, body, regime_status
-
-
-def _compose_closing_brief(svc: IDXMarketDataService) -> tuple[str, str, str]:
-    regime = svc.get_regime()
-    regime_status = str(regime.get("status") or "NEUTRAL")
-    regime_label = str(regime.get("label") or regime_status)
-    ihsg_close = _fmt_price(regime.get("close"))
-
-    screener = svc.get_screener(syariah_only=False, signal="ALL", query="")
-    items = list(screener.get("items") or [])
-    movers = sorted(
-        [it for it in items if it.get("changePercent") is not None],
-        key=lambda x: abs(float(x.get("changePercent") or 0.0)),
-        reverse=True,
-    )[:3]
-
-    if movers:
-        mover_str = ", ".join(
-            f"{it['ticker']} {float(it['changePercent']):+.1f}%"
-            for it in movers
-            if it.get("ticker")
-        )
-        body = f"Penutupan IHSG {ihsg_close} ({regime_label}). Top movers: {mover_str}."
-    else:
-        body = f"Penutupan IHSG {ihsg_close} ({regime_label}). Ringkasan bursa sore siap dicek."
-
-    title = f"Closing Brief SahamBot — IHSG {regime_status}"
-    return title, body, regime_status
 
 
 # ---------------------------------------------------------------------------
@@ -781,23 +596,6 @@ def _sanitize_error_detail(exc: BaseException | str, max_len: int = 160) -> str:
     if len(text) > max_len:
         text = text[: max_len - 3].rstrip() + "..."
     return text or "upstream error"
-
-
-def _validate_admin_tickers(raw_tickers: List[str], max_count: int = _MAX_ADMIN_TICKERS) -> List[str]:
-    """Validate and deduplicate admin request tickers, enforcing a hard cap."""
-    if len(raw_tickers) > max_count:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Maksimal {max_count} ticker per permintaan (diterima {len(raw_tickers)})",
-        )
-    validated: List[str] = []
-    seen: set[str] = set()
-    for raw in raw_tickers:
-        norm = _validate_ticker(raw)
-        if norm not in seen:
-            seen.add(norm)
-            validated.append(norm)
-    return validated
 
 
 def _extract_client_ip(request: Request) -> str:
@@ -966,18 +764,6 @@ class _LiveScanSchedulerState:
                 today_s,
             )
             self.last_done_day = today_s
-
-
-class AlphaRefreshRequest(BaseModel):
-    tickers: List[str] = Field(default_factory=list)
-    period: str = Field(default="3y")
-    sleepSeconds: float = Field(default=0.6, ge=0.0, le=5.0)
-
-
-class AlphaBackfillRequest(BaseModel):
-    tickers: List[str] = Field(default_factory=list)
-    months: int = Field(default=12, ge=1, le=36)
-    stepBars: int = Field(default=1, ge=1, le=20)
 
 
 def _safe_close_resource(obj: Any) -> None:
@@ -1174,29 +960,8 @@ def create_app(
     app.state.stockbit_rate_limiter = stockbit_rate_limiter
     app.state.screener_rate_limiter = screener_rate_limiter
 
-    admin_job_locks: Dict[str, threading.Lock] = {
-        "refresh-data": threading.Lock(),
-        "backfill": threading.Lock(),
-        "backfill-outcomes": threading.Lock(),
-        "paper-fills": threading.Lock(),
-        "live-scan": threading.Lock(),
-    }
+    admin_job_locks = create_admin_job_locks()
     app.state.admin_job_locks = admin_job_locks
-
-    def _acquire_admin_job(job_name: str) -> threading.Lock:
-        lock = admin_job_locks[job_name]
-        if not lock.acquire(blocking=False):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Job admin '{job_name}' sedang berjalan. Coba lagi setelah selesai.",
-            )
-        return lock
-
-    def _run_locked_admin_job(lock: threading.Lock, fn, *args, **kwargs) -> None:
-        try:
-            fn(*args, **kwargs)
-        finally:
-            lock.release()
 
     def verify_api_key(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")) -> None:
         expected = (
@@ -1665,156 +1430,16 @@ def create_app(
                 detail=f"Gagal mengambil fundamental multi-tahun {norm}: {_sanitize_error_detail(exc)}",
             )
 
-    @app.post(
-        "/api/devices/register",
-        response_model=DeviceRegisterResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
-        tags=["Push FCM"],
+    app.include_router(
+        create_fcm_router(
+            get_service=get_service,
+            get_fcm=get_fcm,
+            verify_api_key=verify_api_key,
+            verify_admin_key=verify_admin_key,
+            enforce_api_rate_limit=enforce_api_rate_limit,
+            sanitize_error_detail=_sanitize_error_detail,
+        )
     )
-    def register_device(
-        request: DeviceRegisterRequest,
-        fcm: FcmPushClient = Depends(get_fcm),
-    ) -> DeviceRegisterResponse:
-        token = (request.token or "").strip()
-        if not token:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Token FCM tidak boleh kosong",
-            )
-        fcm.token_store.register(
-            token=token,
-            platform=request.platform,
-            app_version=request.appVersion,
-        )
-        return DeviceRegisterResponse(
-            status="ok",
-            registeredDevices=fcm.token_store.count(),
-            fcmConfigured=fcm.is_configured(),
-        )
-
-
-    @app.get(
-        "/api/devices/tokens",
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
-        tags=["Push FCM"],
-    )
-    def list_registered_devices(
-        fcm: FcmPushClient = Depends(get_fcm),
-    ) -> dict:
-        return {
-            "status": "ok",
-            "registeredDevices": fcm.token_store.count(),
-            "fcmConfigured": fcm.is_configured(),
-        }
-
-    @app.post(
-        "/api/cron/morning-brief",
-        response_model=CronPushResponse,
-        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
-        tags=["Cron Push"],
-    )
-    def cron_morning_brief(
-        svc: IDXMarketDataService = Depends(get_service),
-        fcm: FcmPushClient = Depends(get_fcm),
-    ) -> CronPushResponse:
-        try:
-            title, body, regime_status = _compose_morning_brief(svc)
-        except Exception as exc:
-            logger.exception("Failed composing morning brief")
-            raise HTTPException(
-                status_code=502,
-                detail=f"Gagal menyusun morning brief: {_sanitize_error_detail(exc)}",
-            )
-
-        as_of = now_wib_iso()
-        res = fcm.send_to_all(
-            title=title,
-            body=body,
-            data={"type": "morning_brief", "regime": regime_status, "asOf": as_of},
-        )
-        return CronPushResponse(
-            status="ok",
-            briefType="morning_brief",
-            title=title,
-            body=body,
-            fcmConfigured=bool(res.get("fcmConfigured", False)),
-            sent=int(res.get("sent", 0)),
-            failed=int(res.get("failed", 0)),
-            removedInvalid=int(res.get("removedInvalid", 0)),
-            registeredDevices=int(res.get("registeredDevices", 0)),
-            message=str(res.get("message", "")),
-            asOf=as_of,
-        )
-
-    @app.post(
-        "/api/cron/closing-brief",
-        response_model=CronPushResponse,
-        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
-        tags=["Cron Push"],
-    )
-    def cron_closing_brief(
-        svc: IDXMarketDataService = Depends(get_service),
-        fcm: FcmPushClient = Depends(get_fcm),
-    ) -> CronPushResponse:
-        try:
-            title, body, regime_status = _compose_closing_brief(svc)
-        except Exception as exc:
-            logger.exception("Failed composing closing brief")
-            raise HTTPException(
-                status_code=502,
-                detail=f"Gagal menyusun closing brief: {_sanitize_error_detail(exc)}",
-            )
-
-        as_of = now_wib_iso()
-        res = fcm.send_to_all(
-            title=title,
-            body=body,
-            data={"type": "closing_brief", "regime": regime_status, "asOf": as_of},
-        )
-        return CronPushResponse(
-            status="ok",
-            briefType="closing_brief",
-            title=title,
-            body=body,
-            fcmConfigured=bool(res.get("fcmConfigured", False)),
-            sent=int(res.get("sent", 0)),
-            failed=int(res.get("failed", 0)),
-            removedInvalid=int(res.get("removedInvalid", 0)),
-            registeredDevices=int(res.get("registeredDevices", 0)),
-            message=str(res.get("message", "")),
-            asOf=as_of,
-        )
-
-    @app.post(
-        "/api/cron/test-push",
-        response_model=CronPushResponse,
-        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
-        tags=["Cron Push"],
-    )
-    def cron_test_push(
-        fcm: FcmPushClient = Depends(get_fcm),
-    ) -> CronPushResponse:
-        as_of = now_wib_iso()
-        title = "SahamBot Push Aktif"
-        body = "Notifikasi push Firebase dari server SahamBot berjalan normal."
-        res = fcm.send_to_all(
-            title=title,
-            body=body,
-            data={"type": "test_push", "asOf": as_of},
-        )
-        return CronPushResponse(
-            status="ok",
-            briefType="test_push",
-            title=title,
-            body=body,
-            fcmConfigured=bool(res.get("fcmConfigured", False)),
-            sent=int(res.get("sent", 0)),
-            failed=int(res.get("failed", 0)),
-            removedInvalid=int(res.get("removedInvalid", 0)),
-            registeredDevices=int(res.get("registeredDevices", 0)),
-            message=str(res.get("message", "")),
-            asOf=as_of,
-        )
 
     @app.post(
         "/api/ai/generate",
@@ -1919,515 +1544,26 @@ def create_app(
             geminiConfigured=True,
         )
 
-    # -------------------------------------------------------------------
-    # Stockbit On-Demand Enrichment Endpoints (Hardened, Non-Breaking)
-    # -------------------------------------------------------------------
-
-    @app.get(
-        "/api/stockbit/status",
-        response_model=StockbitStatusResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_stockbit_rate_limit)],
-        tags=["Stockbit"],
-    )
-    def stockbit_status(
-        response: Response,
-        x_stockbit_token: Optional[str] = Header(default=None, alias="X-Stockbit-Token"),
-        x_stockbit_refresh_token: Optional[str] = Header(default=None, alias="X-Stockbit-Refresh-Token"),
-        x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
-        sb: StockbitProvider = Depends(get_stockbit),
-    ) -> StockbitStatusResponse:
-        result = StockbitStatusResponse(
-            **sb.get_status(
-                header_token=x_stockbit_token,
-                refresh_token=x_stockbit_refresh_token,
-                device_id=x_device_id,
-            )
+    app.include_router(
+        create_stockbit_router(
+            get_stockbit=get_stockbit,
+            verify_api_key=verify_api_key,
+            enforce_stockbit_rate_limit=enforce_stockbit_rate_limit,
+            validate_ticker=_validate_ticker,
         )
-        if result.refreshedTokens is not None:
-            response.headers["Cache-Control"] = "no-store"
-        return result
-
-    @app.post(
-        "/api/stockbit/refresh",
-        response_model=StockbitRefreshResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_stockbit_rate_limit)],
-        tags=["Stockbit"],
     )
-    def stockbit_refresh_token(
-        response: Response,
-        x_stockbit_refresh_token: Optional[str] = Header(default=None, alias="X-Stockbit-Refresh-Token"),
-        x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
-        body: Optional[StockbitRefreshRequest] = Body(default=None),
-        sb: StockbitProvider = Depends(get_stockbit),
-    ) -> StockbitRefreshResponse:
-        response.headers["Cache-Control"] = "no-store"
-        server_mode = is_server_session_mode()
-        dev_id = normalize_device_id(x_device_id)
-        if server_mode and not dev_id:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Header X-Device-Id wajib diisi saat STOCKBIT_SERVER_SESSION_MODE=true",
-            )
-        explicit_refresh = (
-            x_stockbit_refresh_token
-            or (body.refreshToken if body is not None else None)
-            or ""
-        ).strip()
-        raw_refresh = explicit_refresh
-        if not raw_refresh and server_mode and dev_id:
-            sess = sb._device_sessions.get(dev_id)
-            if sess and sess.get("refreshToken"):
-                raw_refresh = str(sess["refreshToken"]).strip()
-        if not raw_refresh:
-            return StockbitRefreshResponse(
-                refreshed=False,
-                status=StockbitStatusResponse(**sb.get_status(device_id=dev_id, allow_refresh=False)),
-                message="Refresh token tidak tersedia.",
-            )
-        try:
-            refreshed, err = sb.refresh_access_token(raw_refresh)
-        except Exception as exc:
-            safe_msg = redact_token(str(exc), raw_refresh)
-            logger.warning("Stockbit manual refresh error: %s", safe_msg)
-            return StockbitRefreshResponse(
-                refreshed=False,
-                status=StockbitStatusResponse(**sb.get_status(device_id=dev_id, allow_refresh=False)),
-                message="Gagal memperbarui sesi Stockbit (INTERNAL_ERROR).",
-            )
-        if refreshed is None:
-            return StockbitRefreshResponse(
-                refreshed=False,
-                status=StockbitStatusResponse(**sb.get_status(device_id=dev_id, allow_refresh=False)),
-                message=f"Gagal memperbarui sesi Stockbit ({err or 'REFRESH_FAILED'}).",
-            )
-        if server_mode:
-            sb.set_device_session(
-                dev_id,
-                access_token=refreshed["accessToken"],
-                refresh_token=refreshed.get("refreshToken") or raw_refresh,
-                expires_at=refreshed.get("expiresAt"),
-            )
-            st = sb.get_status(
-                header_token=None,
-                device_id=dev_id,
-                allow_refresh=False,
-            )
-            return StockbitRefreshResponse(
-                refreshed=True,
-                accessToken=None,
-                refreshToken=None,
-                expiresAt=refreshed.get("expiresAt"),
-                expiresInSeconds=refreshed.get("expiresInSeconds"),
-                status=StockbitStatusResponse(**st),
-                message="Sesi Stockbit berhasil diperbarui (server-session mode).",
-            )
-        st = sb.get_status(header_token=refreshed["accessToken"], allow_refresh=False)
-        return StockbitRefreshResponse(
-            refreshed=True,
-            accessToken=refreshed["accessToken"],
-            refreshToken=refreshed.get("refreshToken"),
-            expiresAt=refreshed.get("expiresAt"),
-            expiresInSeconds=refreshed.get("expiresInSeconds"),
-            status=StockbitStatusResponse(**st),
-            message="Sesi Stockbit berhasil diperbarui.",
+
+    app.include_router(
+        create_admin_router(
+            admin_job_locks=admin_job_locks,
+            get_service=get_service,
+            get_stockbit=get_stockbit,
+            verify_admin_key=verify_admin_key,
+            enforce_api_rate_limit=enforce_api_rate_limit,
+            safe_int_env=_safe_int_env,
+            sanitize_error_detail=_sanitize_error_detail,
         )
-
-    @app.post(
-        "/api/stockbit/token",
-        response_model=StockbitStatusResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_stockbit_rate_limit)],
-        tags=["Stockbit"],
     )
-    def stockbit_set_token(
-        request: StockbitTokenRequest,
-        x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
-        sb: StockbitProvider = Depends(get_stockbit),
-    ) -> StockbitStatusResponse:
-        raw_token = (request.accessToken or "").strip()
-        if not raw_token:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="accessToken tidak boleh kosong",
-            )
-        if is_server_session_mode():
-            dev_id = normalize_device_id(x_device_id)
-            if not dev_id:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="Header X-Device-Id wajib diisi saat STOCKBIT_SERVER_SESSION_MODE=true",
-                )
-            return StockbitStatusResponse(
-                **sb.set_device_session(
-                    dev_id,
-                    access_token=raw_token,
-                    refresh_token=request.refreshToken,
-                )
-            )
-        if os.getenv("ALLOW_SHARED_STOCKBIT_TOKEN", "").strip().lower() != "true":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=(
-                    "Penyimpanan token Stockbit global dinonaktifkan (ALLOW_SHARED_STOCKBIT_TOKEN != 'true'). "
-                    "Gunakan header per-request X-Stockbit-Token."
-                ),
-            )
-        return StockbitStatusResponse(**sb.set_runtime_token(raw_token))
-
-    @app.delete(
-        "/api/stockbit/token",
-        response_model=StockbitStatusResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_stockbit_rate_limit)],
-        tags=["Stockbit"],
-    )
-    def stockbit_delete_token(
-        x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
-        sb: StockbitProvider = Depends(get_stockbit),
-    ) -> StockbitStatusResponse:
-        if is_server_session_mode():
-            dev_id = normalize_device_id(x_device_id)
-            if not dev_id:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="Header X-Device-Id wajib diisi saat STOCKBIT_SERVER_SESSION_MODE=true",
-                )
-            return StockbitStatusResponse(**sb.clear_device_session(dev_id))
-        if os.getenv("ALLOW_SHARED_STOCKBIT_TOKEN", "").strip().lower() != "true":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=(
-                    "Penghapusan token Stockbit global dinonaktifkan (ALLOW_SHARED_STOCKBIT_TOKEN != 'true')."
-                ),
-            )
-        return StockbitStatusResponse(**sb.clear_runtime_token())
-
-    @app.get(
-        "/api/stocks/{ticker}/stockbit",
-        response_model=StockbitEnrichmentResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_stockbit_rate_limit)],
-        tags=["Stockbit"],
-    )
-    def get_stock_stockbit_enrichment(
-        ticker: str,
-        response: Response,
-        x_stockbit_token: Optional[str] = Header(default=None, alias="X-Stockbit-Token"),
-        x_stockbit_refresh_token: Optional[str] = Header(default=None, alias="X-Stockbit-Refresh-Token"),
-        x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
-        sb: StockbitProvider = Depends(get_stockbit),
-    ) -> StockbitEnrichmentResponse:
-        norm = _validate_ticker(ticker)
-        try:
-            payload = sb.get_enrichment(
-                norm,
-                header_token=x_stockbit_token,
-                refresh_token=x_stockbit_refresh_token,
-                device_id=x_device_id,
-            )
-            result = StockbitEnrichmentResponse(**payload)
-            if result.refreshedTokens is not None:
-                response.headers["Cache-Control"] = "no-store"
-            return result
-        except Exception as exc:
-            safe_msg = redact_token(str(exc), x_stockbit_token, x_stockbit_refresh_token)
-            logger.warning("Stockbit enrichment error for %s: %s", norm, safe_msg)
-            return StockbitEnrichmentResponse(
-                ticker=normalize_stockbit_symbol(norm),
-                available=False,
-                reason="INTERNAL_ERROR",
-                status=StockbitStatusResponse(
-                    **sb.get_status(header_token=x_stockbit_token, device_id=x_device_id, allow_refresh=False)
-                ),
-            )
-
-    @app.get(
-        "/api/stocks/{ticker}/bandar",
-        response_model=StockbitBandarAliasResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_stockbit_rate_limit)],
-        tags=["Stockbit"],
-    )
-    def get_stock_bandar(
-        ticker: str,
-        response: Response,
-        x_stockbit_token: Optional[str] = Header(default=None, alias="X-Stockbit-Token"),
-        x_stockbit_refresh_token: Optional[str] = Header(default=None, alias="X-Stockbit-Refresh-Token"),
-        x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
-        sb: StockbitProvider = Depends(get_stockbit),
-    ) -> StockbitBandarAliasResponse:
-        norm = _validate_ticker(ticker)
-        symbol = normalize_stockbit_symbol(norm)
-        try:
-            payload = sb.get_bandar_with_refresh(
-                symbol,
-                header_token=x_stockbit_token,
-                refresh_token=x_stockbit_refresh_token,
-                device_id=x_device_id,
-            )
-            result = StockbitBandarAliasResponse(**payload)
-            if result.refreshedTokens is not None:
-                response.headers["Cache-Control"] = "no-store"
-            return result
-        except Exception as exc:
-            safe_msg = redact_token(str(exc), x_stockbit_token, x_stockbit_refresh_token)
-            logger.warning("Stockbit bandar error for %s: %s", symbol, safe_msg)
-            return StockbitBandarAliasResponse(
-                ticker=symbol,
-                available=False,
-                reason="INTERNAL_ERROR",
-                status=StockbitStatusResponse(
-                    **sb.get_status(header_token=x_stockbit_token, device_id=x_device_id, allow_refresh=False)
-                ),
-            )
-
-    @app.get(
-        "/api/stocks/{ticker}/orderbook",
-        response_model=StockbitOrderbookAliasResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_stockbit_rate_limit)],
-        tags=["Stockbit"],
-    )
-    def get_stock_orderbook(
-        ticker: str,
-        response: Response,
-        x_stockbit_token: Optional[str] = Header(default=None, alias="X-Stockbit-Token"),
-        x_stockbit_refresh_token: Optional[str] = Header(default=None, alias="X-Stockbit-Refresh-Token"),
-        x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
-        sb: StockbitProvider = Depends(get_stockbit),
-    ) -> StockbitOrderbookAliasResponse:
-        norm = _validate_ticker(ticker)
-        symbol = normalize_stockbit_symbol(norm)
-        try:
-            payload = sb.get_orderbook_with_refresh(
-                symbol,
-                header_token=x_stockbit_token,
-                refresh_token=x_stockbit_refresh_token,
-                device_id=x_device_id,
-            )
-            result = StockbitOrderbookAliasResponse(**payload)
-            if result.refreshedTokens is not None:
-                response.headers["Cache-Control"] = "no-store"
-            return result
-        except Exception as exc:
-            safe_msg = redact_token(str(exc), x_stockbit_token, x_stockbit_refresh_token)
-            logger.warning("Stockbit orderbook error for %s: %s", symbol, safe_msg)
-            return StockbitOrderbookAliasResponse(
-                ticker=symbol,
-                available=False,
-                reason="INTERNAL_ERROR",
-                status=StockbitStatusResponse(
-                    **sb.get_status(header_token=x_stockbit_token, device_id=x_device_id, allow_refresh=False)
-                ),
-            )
-
-
-
-    def _default_syariah_core_tickers(limit: int = 60) -> List[str]:
-        return [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:limit]
-
-    @app.post(
-        "/admin/refresh-data",
-        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
-        tags=["Alpha Engine"],
-    )
-    def admin_refresh_alpha_data(
-        req: AlphaRefreshRequest,
-        bg: BackgroundTasks,
-    ) -> dict:
-        from alpha.market_data import refresh_universe
-
-        period = (req.period or "").strip()
-        if period not in _VALID_ADMIN_PERIODS:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Period tidak valid: {req.period!r}. Pilih salah satu: {sorted(_VALID_ADMIN_PERIODS)}",
-            )
-        tickers = _validate_admin_tickers(req.tickers) if req.tickers else _default_syariah_core_tickers(60)
-        lock = _acquire_admin_job("refresh-data")
-        bg.add_task(_run_locked_admin_job, lock, refresh_universe, tickers, req.sleepSeconds, period)
-        return {"status": "refresh_started", "n_tickers": len(tickers), "period": period}
-
-    @app.post(
-        "/admin/backfill",
-        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
-        tags=["Alpha Engine"],
-    )
-    def admin_run_alpha_backfill(
-        req: AlphaBackfillRequest,
-        bg: BackgroundTasks,
-        svc: IDXMarketDataService = Depends(get_service),
-    ) -> dict:
-        from alpha.backfiller import replay_history
-        from alpha.engine_adapter import SahamBotEngine
-
-        tickers = _validate_admin_tickers(req.tickers) if req.tickers else _default_syariah_core_tickers(60)
-        lock = _acquire_admin_job("backfill")
-        engine = SahamBotEngine(svc)
-        bg.add_task(_run_locked_admin_job, lock, replay_history, tickers, engine, req.months, req.stepBars)
-        return {
-            "status": "backfill_started",
-            "n_tickers": len(tickers),
-            "months": req.months,
-            "step_bars": req.stepBars,
-        }
-
-    @app.post(
-        "/admin/backfill-outcomes",
-        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
-        tags=["Alpha Engine"],
-    )
-    def admin_run_alpha_outcomes(bg: BackgroundTasks) -> dict:
-        from alpha.backfiller import backfill_outcomes
-
-        lock = _acquire_admin_job("backfill-outcomes")
-        bg.add_task(_run_locked_admin_job, lock, backfill_outcomes)
-        return {"status": "outcomes_started"}
-
-    @app.post(
-        "/admin/paper-fills",
-        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
-        tags=["Alpha Engine"],
-    )
-    def admin_run_alpha_paper_fills() -> dict:
-        from alpha.paper_fill_job import process_pending_paper_fills
-
-        lock = _acquire_admin_job("paper-fills")
-        try:
-            res = process_pending_paper_fills()
-            return {"status": "ok", "result": res}
-        finally:
-            lock.release()
-
-    @app.post(
-        "/admin/live-scan",
-        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
-        tags=["Alpha Engine"],
-    )
-    def admin_run_alpha_live_scan(
-        bg: BackgroundTasks,
-        req: AlphaRefreshRequest = Body(default_factory=AlphaRefreshRequest),
-        sync: bool = Query(default=False),
-        svc: IDXMarketDataService = Depends(get_service),
-        sb: StockbitProvider = Depends(get_stockbit),
-    ):
-        from alpha.daily_live_scan import run_daily_live_scan
-
-        period = (req.period or "").strip()
-        if period not in _VALID_ADMIN_PERIODS:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Period tidak valid: {req.period!r}. Pilih salah satu: {sorted(_VALID_ADMIN_PERIODS)}",
-            )
-        scan_lim = _safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1, maximum=_MAX_ADMIN_TICKERS)
-        tickers = _validate_admin_tickers(req.tickers) if req.tickers else _default_syariah_core_tickers(scan_lim)
-        lock = _acquire_admin_job("live-scan")
-        job_id = f"live-scan-{uuid.uuid4().hex[:12]}"
-        effective_sb = sb or StockbitProvider()
-
-        if sync:
-            ev_q: queue.Queue[Optional[dict[str, Any]]] = queue.Queue()
-            heartbeat_sec = float(_safe_int_env("LIVE_SCAN_HEARTBEAT_SECONDS", 15, minimum=1, maximum=45))
-            supports_cb = False
-            try:
-                sig = inspect.signature(run_daily_live_scan)
-                supports_cb = "progress_callback" in sig.parameters or any(
-                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-                )
-            except (TypeError, ValueError):
-                supports_cb = False
-
-            def _sync_worker() -> None:
-                try:
-                    kwargs: Dict[str, Any] = {"stockbit_provider": effective_sb}
-                    if supports_cb:
-                        kwargs["progress_callback"] = lambda ev: ev_q.put(ev)
-                    res = run_daily_live_scan(tickers, svc, **kwargs)
-                    ev_q.put(
-                        {
-                            "event": "completed",
-                            "status": "live_scan_completed",
-                            "job_id": job_id,
-                            "n_tickers": len(tickers),
-                            "result": res,
-                        }
-                    )
-                except Exception as exc:
-                    ev_q.put(
-                        {
-                            "event": "error",
-                            "status": "live_scan_error",
-                            "job_id": job_id,
-                            "detail": _sanitize_error_detail(exc),
-                        }
-                    )
-                finally:
-                    ev_q.put(None)
-
-            worker_thread = threading.Thread(
-                target=_sync_worker, name=f"sahambot-{job_id}", daemon=True
-            )
-            worker_thread.start()
-
-            def _ndjson_stream():
-                try:
-                    yield json.dumps(
-                        {
-                            "event": "accepted",
-                            "job_id": job_id,
-                            "n_tickers": len(tickers),
-                            "ts": now_wib_iso(),
-                        },
-                        ensure_ascii=False,
-                    ) + "\n"
-                    while True:
-                        try:
-                            item = ev_q.get(timeout=heartbeat_sec)
-                        except queue.Empty:
-                            yield json.dumps(
-                                {
-                                    "event": "heartbeat",
-                                    "job_id": job_id,
-                                    "ts": now_wib_iso(),
-                                },
-                                ensure_ascii=False,
-                            ) + "\n"
-                            continue
-                        if item is None:
-                            break
-                        yield json.dumps(item, ensure_ascii=False) + "\n"
-                finally:
-                    worker_thread.join(timeout=5.0)
-                    lock.release()
-
-            return StreamingResponse(
-                _ndjson_stream(),
-                media_type="application/x-ndjson",
-                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-            )
-
-        bg.add_task(
-            _run_locked_admin_job,
-            lock,
-            run_daily_live_scan,
-            tickers,
-            svc,
-            stockbit_provider=effective_sb,
-        )
-        return JSONResponse(
-            status_code=status.HTTP_202_ACCEPTED,
-            content={
-                "status": "live_scan_started",
-                "job_id": job_id,
-                "n_tickers": len(tickers),
-                "status_url": "/admin/live-scan-status",
-            },
-        )
-
-    @app.get(
-        "/admin/live-scan-status",
-        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
-        tags=["Alpha Engine"],
-    )
-    def admin_live_scan_status() -> dict:
-        from alpha.daily_live_scan import get_live_scan_status
-
-        return get_live_scan_status()
 
     @app.get(
         "/report/warehouse-status",

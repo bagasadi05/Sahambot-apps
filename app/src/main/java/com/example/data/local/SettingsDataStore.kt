@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -76,6 +77,7 @@ enum class TradingProfile(
     )
 }
 
+@Immutable
 data class UserSettings(
     val dataSourceMode: DataSourceMode = DataSourceMode.STANDALONE_YAHOO,
     val experienceMode: ExperienceMode = ExperienceMode.PEMULA,

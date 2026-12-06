@@ -21,21 +21,37 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import com.example.ai.AiUiState
+import com.example.data.local.AppThemeMode
 import com.example.data.local.DividendEntity
 import com.example.data.local.ExperienceMode
+import com.example.data.local.RealizedTradeEntity
 import com.example.data.remote.CandleDto
 import com.example.data.remote.LevelsDto
 import com.example.data.remote.RegimeResponse
+import com.example.data.remote.StockbitBandarDto
+import com.example.data.remote.StockbitBrokerRowDto
+import com.example.data.remote.StockbitEnrichmentDto
+import com.example.data.remote.StockbitKeystatsDto
+import com.example.data.remote.StockbitOrderbookDto
+import com.example.data.remote.StockbitStatusDto
 import com.example.domain.IdxIcSector
 import com.example.domain.IdxMarketHours
 import com.example.domain.InverseVolAllocation
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.ExperienceModeSwitchStrip
 import com.example.ui.components.FourPanelProChart
+import com.example.ui.components.StockbitBandarCard
 import com.example.ui.screens.MarketOverviewScreen
+import com.example.ui.screens.PortfolioSubTab
+import com.example.ui.screens.PortfolioTrackerScreen
 import com.example.ui.screens.ResearchHubScreen
+import com.example.ui.theme.LocalTerminalColors
 import com.example.ui.theme.SahamBotTheme
+import com.example.ui.viewmodel.PortfolioSummary
+import com.example.ui.viewmodel.TrackerUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -300,5 +316,206 @@ class ComposeUiSmokeTest {
         composeRule.onNodeWithTag("pro_chart_range_30d").performScrollTo().performClick()
         composeRule.onNodeWithTag("pro_chart_range_120d").performScrollTo().performClick()
         composeRule.onNodeWithTag("four_panel_pro_chart").assertIsDisplayed()
+    }
+
+    @Test
+    fun `portfolio tracker preserves selected subtab and displays monthly execution summary with csv export`() {
+        val selectedHistory = mutableListOf<PortfolioSubTab>()
+        val realizedTrades = listOf(
+            RealizedTradeEntity(
+                id = 1L,
+                ticker = "BBCA",
+                name = "Bank Central Asia Tbk.",
+                isSyariah = false,
+                lots = 10,
+                entryPrice = 9500.0,
+                exitPrice = 10000.0,
+                buyCostIdr = 9_514_250.0,
+                sellProceedsNetIdr = 9_975_000.0,
+                realizedPnlIdr = 460_750.0,
+                realizedPnlPct = 4.84,
+                buyDateWib = "2026-12-01",
+                sellDateWib = "2026-12-05",
+                notes = "[PATUH] Breakout",
+                signalPrice = 9480.0,
+                slippagePct = 0.21,
+                maePct = -1.1,
+                mfePct = 5.4,
+                rMultiple = 1.9,
+                alphaVsIhsgPct = 2.8,
+                initialStopLoss = 9250.0,
+                thesisSummary = "VCP breakout"
+            )
+        )
+        val summary = PortfolioSummary(
+            realizedTrades = realizedTrades,
+            totalRealizedPnlIdr = 460_750.0,
+            realizedWins = 1,
+            realizedLosses = 0
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                var activeSubTab by remember { mutableStateOf(PortfolioSubTab.POSITIONS) }
+                PortfolioTrackerScreen(
+                    watchlist = emptyList(),
+                    portfolioSummary = summary,
+                    trackerState = TrackerUiState(),
+                    aiAuditState = AiUiState.Idle,
+                    onAnalyzePortfolioWithAi = {},
+                    onOpenTicker = {},
+                    onRemoveWatchlist = {},
+                    onAddManualPosition = { _, _, _, _, _, _, _, _, _, _ -> },
+                    onMarkMatched = {},
+                    onDeletePosition = {},
+                    onRefreshTracker = {},
+                    onEvaluateTracker = {},
+                    onOpenSettings = {},
+                    riskAndJournalContent = { Text("Panel Risiko & Jurnal Aktif") },
+                    selectedSubTab = activeSubTab,
+                    onSelectSubTab = { next ->
+                        selectedHistory += next
+                        activeSubTab = next
+                    }
+                )
+            }
+        }
+
+        // Scroll to Ringkasan Eksekusi Bulanan card in Positions/Journal view
+        composeRule.onNode(hasScrollToIndexAction())
+            .performScrollToNode(hasText("Ringkasan Eksekusi Bulanan"))
+        composeRule.onNodeWithTag("monthly_execution_summary_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Ringkasan Eksekusi Bulanan").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_journal_csv_button").assertIsDisplayed().assertIsEnabled()
+
+        // Switch sub-tab to Risiko & Jurnal and back to Posisi; verify state preservation
+        composeRule.onNodeWithTag("subtab_risk_journal").performClick()
+        composeRule.onNodeWithText("Panel Risiko & Jurnal Aktif").assertIsDisplayed()
+        composeRule.onNodeWithTag("subtab_portfolio").performClick()
+        composeRule.onNodeWithText("Nilai Portofolio").assertIsDisplayed()
+        assertEquals(
+            listOf(PortfolioSubTab.RISK_JOURNAL, PortfolioSubTab.POSITIONS),
+            selectedHistory
+        )
+    }
+
+    @Test
+    fun `stockbit bandar card handles HTTP 402 payment required and NaN numeric payloads safely`() {
+        val paymentRequiredPayload = StockbitEnrichmentDto(
+            ticker = "BBCA",
+            available = false,
+            reason = "HTTP_402",
+            status = StockbitStatusDto(
+                configured = true,
+                valid = true,
+                circuitState = "PAYMENT_REQUIRED",
+                message = "Akses butuh paket Pro"
+            )
+        )
+        val nanRichPayload = StockbitEnrichmentDto(
+            ticker = "BBCA",
+            available = true,
+            status = StockbitStatusDto(configured = true, valid = true, circuitState = "CLOSED"),
+            bandar = StockbitBandarDto(
+                sessionDate = "2026-12-06",
+                brokerAccDist = "Big Acc",
+                top1AccDist = "Big Acc",
+                top3AccDist = "Normal Acc",
+                top5AccDist = "Neutral",
+                totalBuyer = 12,
+                totalSeller = 8,
+                average = Double.NaN,
+                netForeignValue = Double.POSITIVE_INFINITY,
+                brokersBuy = listOf(
+                    StockbitBrokerRowDto(
+                        code = "YP",
+                        lots = Double.NaN,
+                        value = Double.POSITIVE_INFINITY,
+                        avgPrice = Double.NaN
+                    )
+                )
+            ),
+            orderbook = StockbitOrderbookDto(
+                lastPrice = Double.NaN,
+                netForeign = Double.NEGATIVE_INFINITY
+            ),
+            keystats = StockbitKeystatsDto(
+                peRatio = Double.NaN,
+                pbv = 2.45,
+                roe = Double.POSITIVE_INFINITY
+            )
+        )
+
+        val currentPayload = mutableStateOf(paymentRequiredPayload)
+        composeRule.setContent {
+            SahamBotTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    StockbitBandarCard(
+                        enrichment = currentPayload.value,
+                        isLoading = false,
+                        onRefresh = {}
+                    )
+                }
+            }
+        }
+
+        // Verify HTTP 402 banner rendering
+        composeRule.onNodeWithTag("stockbit_unavailable_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Butuh Akun Pro / RDN (402)").assertIsDisplayed()
+        composeRule.onNodeWithText("Token Stockbit valid", substring = true).assertIsDisplayed()
+
+        // Switch to available payload containing NaN/Infinity values and confirm crash-free render
+        composeRule.runOnUiThread {
+            currentPayload.value = nanRichPayload
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("stockbit_bandar_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Stockbit Bandarmology & Orderbook").assertIsDisplayed()
+        composeRule.onNodeWithText("Sesi 2026-12-06 • On-demand").assertIsDisplayed()
+    }
+
+    @Test
+    fun `light mode theme applies non-dark terminal palette and renders core portfolio UI`() {
+        var observedIsDark: Boolean? = null
+        val themeState = mutableStateOf(AppThemeMode.LIGHT)
+
+        composeRule.setContent {
+            SahamBotTheme(themeMode = themeState.value) {
+                observedIsDark = LocalTerminalColors.current.isDark
+                Column {
+                    ExperienceModeSwitchStrip(
+                        mode = ExperienceMode.PEMULA,
+                        onModeChange = {}
+                    )
+                    PortfolioTrackerScreen(
+                        watchlist = emptyList(),
+                        portfolioSummary = PortfolioSummary(),
+                        trackerState = TrackerUiState(),
+                        aiAuditState = AiUiState.Idle,
+                        onAnalyzePortfolioWithAi = {},
+                        onOpenTicker = {},
+                        onRemoveWatchlist = {},
+                        onAddManualPosition = { _, _, _, _, _, _, _, _, _, _ -> },
+                        onMarkMatched = {},
+                        onDeletePosition = {},
+                        onRefreshTracker = {},
+                        onEvaluateTracker = {},
+                        onOpenSettings = {}
+                    )
+                }
+            }
+        }
+
+        assertEquals(false, observedIsDark)
+        composeRule.onNodeWithText("Mode Pemula").assertIsDisplayed()
+        composeRule.onNodeWithText("Nilai Portofolio").assertIsDisplayed()
+
+        // Toggle to DARK mode and verify theme token switches cleanly
+        composeRule.runOnUiThread {
+            themeState.value = AppThemeMode.DARK
+        }
+        composeRule.waitForIdle()
+        assertEquals(true, observedIsDark)
+        assertFalse(observedIsDark == false)
     }
 }

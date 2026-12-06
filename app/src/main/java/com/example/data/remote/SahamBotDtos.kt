@@ -1,5 +1,7 @@
 package com.example.data.remote
 
+import androidx.compose.runtime.Immutable
+
 import com.squareup.moshi.FromJson
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
@@ -146,6 +148,7 @@ class SafeDoubleAdapter {
     }
 }
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class HealthResponse(
     val status: String? = null,
@@ -155,6 +158,7 @@ data class HealthResponse(
     val serverTimeWib: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class RegimeResponse(
     val status: String? = null,
@@ -169,6 +173,7 @@ data class RegimeResponse(
     val reason: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class ScreenerResponse(
     val updatedAt: String? = null,
@@ -176,6 +181,7 @@ data class ScreenerResponse(
     val items: List<ScreenerItemDto> = emptyList()
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class ScreenerItemDto(
     val ticker: String,
@@ -199,6 +205,7 @@ data class ScreenerItemDto(
     val candlePattern: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class PillarScoresDto(
     val trendMtf: Int,
@@ -216,6 +223,7 @@ data class PillarScoresDto(
         get() = fundamental.takeIf { it >= 0 }
 }
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class StockDetailResponse(
     val ticker: String,
@@ -242,6 +250,7 @@ data class StockDetailResponse(
     val candles: List<CandleDto> = emptyList()
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class MultiTimeframeDto(
     val weeklyTrend: String? = null,
@@ -254,6 +263,7 @@ data class MultiTimeframeDto(
     val divergenceNote: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class ProOscillatorsDto(
     val adx14: Double? = null,
@@ -274,6 +284,7 @@ data class ProOscillatorsDto(
     val candlePatternBias: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class BandarmologiProxyDto(
     val phase: String? = null,
@@ -287,6 +298,7 @@ data class BandarmologiProxyDto(
     val summaryNote: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class BacktestSummaryDto(
     val totalTrades: Int = 0,
@@ -302,6 +314,7 @@ data class BacktestSummaryDto(
     val strategyNote: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class PowerScoreDto(
     val pct: Int? = null,
@@ -310,6 +323,7 @@ data class PowerScoreDto(
     val vetoReasons: List<String> = emptyList()
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class CekDto(
     val verdict: String? = null,
@@ -319,6 +333,7 @@ data class CekDto(
     val warnings: List<String> = emptyList()
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class LevelsDto(
     val swingSupport: Double? = null,
@@ -336,6 +351,7 @@ data class LevelsDto(
     val entryFillOdds: EntryFillOddsDto? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class EntryFillOddsDto(
     val targetEntry: Double? = null,
@@ -344,6 +360,7 @@ data class EntryFillOddsDto(
     val expiryDays: Int? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class FundamentalDto(
     val currency: String? = null,
@@ -364,6 +381,7 @@ data class FundamentalDto(
     val quarterly: List<QuarterlyMetricDto> = emptyList()
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class BankRatiosDto(
     val nimPct: Double? = null,
@@ -372,6 +390,7 @@ data class BankRatiosDto(
     val casaPct: Double? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class QuarterlyMetricDto(
     val period: String? = null,
@@ -380,6 +399,7 @@ data class QuarterlyMetricDto(
     val npmPct: Double? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class CandleDto(
     val timestamp: String,
@@ -407,6 +427,7 @@ data class CandleDto(
     val obv: Double? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class TrackerSignalRecordDto(
     val id: Long = 0L,
@@ -423,11 +444,13 @@ data class TrackerSignalRecordDto(
     val priceTime: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class TrackerRecordsResponse(
     val records: List<TrackerSignalRecordDto> = emptyList()
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class TrackerReportResponse(
     val totalRecords: Int = 0,
@@ -445,6 +468,7 @@ data class TrackerReportResponse(
     val byRegime: Map<String, RegimeBreakdownDto> = emptyMap()
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class RegimeBreakdownDto(
     val total: Int = 0,
@@ -453,6 +477,7 @@ data class RegimeBreakdownDto(
     val sl: Int = 0
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class TrackerRecordRequest(
     val ticker: String,
@@ -467,6 +492,7 @@ data class TrackerRecordRequest(
     val priceTime: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class TrackerActionResponse(
     val status: String? = null,
@@ -474,6 +500,7 @@ data class TrackerActionResponse(
     val updatedCount: Int? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class DeviceRegisterRequest(
     val token: String,
@@ -481,6 +508,7 @@ data class DeviceRegisterRequest(
     val appVersion: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class DeviceRegisterResponse(
     val status: String? = null,
@@ -488,6 +516,7 @@ data class DeviceRegisterResponse(
     val fcmConfigured: Boolean? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class AiGenerateRequest(
     val systemPrompt: String,
@@ -496,6 +525,7 @@ data class AiGenerateRequest(
     val temperature: Double = 0.25
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class AiGenerateResponse(
     val status: String? = null,
@@ -504,12 +534,14 @@ data class AiGenerateResponse(
     val geminiConfigured: Boolean? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class AiChatTurnDto(
     val role: String,
     val text: String
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class AiChatRequest(
     val systemPrompt: String,
@@ -518,6 +550,7 @@ data class AiChatRequest(
     val temperature: Double = 0.35
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class AiChatResponse(
     val status: String? = null,
@@ -526,6 +559,7 @@ data class AiChatResponse(
     val geminiConfigured: Boolean? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class StockbitRefreshedTokensDto(
     val accessToken: String = "",
@@ -534,6 +568,7 @@ data class StockbitRefreshedTokensDto(
     val expiresInSeconds: Long? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class StockbitStatusDto(
     val configured: Boolean = false,
@@ -548,6 +583,7 @@ data class StockbitStatusDto(
     val refreshedTokens: StockbitRefreshedTokensDto? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class StockbitRefreshResponseDto(
     val refreshed: Boolean = false,
@@ -559,6 +595,7 @@ data class StockbitRefreshResponseDto(
     val message: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class StockbitBrokerRowDto(
     val code: String = "",
@@ -568,6 +605,7 @@ data class StockbitBrokerRowDto(
     val type: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class StockbitBandarDto(
     val sessionDate: String? = null,
@@ -583,6 +621,7 @@ data class StockbitBandarDto(
     val brokersSell: List<StockbitBrokerRowDto> = emptyList()
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class StockbitOrderbookLevelDto(
     val price: Double = 0.0,
@@ -590,6 +629,7 @@ data class StockbitOrderbookLevelDto(
     val frequency: Int = 0
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class StockbitOrderbookDto(
     val lastPrice: Double? = null,
@@ -603,6 +643,7 @@ data class StockbitOrderbookDto(
     val offers: List<StockbitOrderbookLevelDto> = emptyList()
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class StockbitKeystatsDto(
     val peRatio: Double? = null,
@@ -614,6 +655,7 @@ data class StockbitKeystatsDto(
     val dividendYield: Double? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class StockbitEnrichmentDto(
     val ticker: String = "",
@@ -627,6 +669,7 @@ data class StockbitEnrichmentDto(
     val refreshedTokens: StockbitRefreshedTokensDto? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class AlphaTargetProgressDto(
     @Json(name = "goal_effective_n") val goalEffectiveN: Int = 300,
@@ -639,6 +682,7 @@ data class AlphaTargetProgressDto(
     @Json(name = "alert_ready") val alertReady: Boolean = false
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class AlphaLiveProgressDto(
     val status: String = "COLLECTING",
@@ -653,6 +697,7 @@ data class AlphaLiveProgressDto(
     @Json(name = "checked_at_wib") val checkedAtWib: String? = null
 )
 
+@Immutable
 @JsonClass(generateAdapter = true)
 data class AlphaWarehouseStatusDto(
     val status: String = "OK",
