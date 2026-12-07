@@ -40,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddAlert
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -52,7 +53,11 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -168,6 +173,7 @@ import com.example.ui.theme.WarmAmber
 import com.example.ui.viewmodel.ChartOverlays
 import com.example.ui.viewmodel.ChartTimeframe
 import com.example.ui.viewmodel.DetailUiState
+import com.example.ui.viewmodel.MuseSendUiState
 import com.example.ui.viewmodel.UiLoadState
 import java.util.Locale
 
@@ -210,7 +216,8 @@ fun StockDetailScreen(
     onRefreshSevenLayerNews: () -> Unit = {},
     onCopiedStockbitTicket: (String) -> Unit = {},
     onRefreshStockbit: (() -> Unit)? = null,
-    onSavePositionWithStatus: ((lots: Int, entry: Double, sl: Double, tp1: Double, validity: String, status: String) -> Unit)? = null
+    onSavePositionWithStatus: ((lots: Int, entry: Double, sl: Double, tp1: Double, validity: String, status: String) -> Unit)? = null,
+    onSendToMuse: () -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -559,6 +566,7 @@ fun StockDetailScreen(
                             onSelectTradingProfile = onSelectTradingProfile,
                             onOpenLotCalculator = { showLotCalculator = true },
                             onRecordToTracker = onRecordToTracker,
+                            onSendToMuse = onSendToMuse,
                             onAnalyzeWithAi = onAnalyzeWithAi,
                             onSendAiChat = onSendAiChat,
                             onRetryAiChat = onRetryAiChat,
@@ -796,6 +804,7 @@ private fun SummaryAndAiSubTab(
     onSelectTradingProfile: (TradingProfile) -> Unit,
     onOpenLotCalculator: () -> Unit,
     onRecordToTracker: () -> Unit,
+    onSendToMuse: () -> Unit = {},
     onAnalyzeWithAi: (forceRefresh: Boolean) -> Unit,
     onSendAiChat: (String) -> Unit,
     onRetryAiChat: () -> Unit = {},
@@ -810,7 +819,9 @@ private fun SummaryAndAiSubTab(
     val isBeginnerMode = userSettings.experienceMode == ExperienceMode.PEMULA
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("detail_summary_list"),
         contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -1017,6 +1028,15 @@ private fun SummaryAndAiSubTab(
             )
         }
 
+        item(key = "detail_muse_send", contentType = "muse_send") {
+            MuseSendSignalCard(
+                ticker = detail.ticker,
+                museSendState = uiState.museSendState,
+                onSendToMuse = onSendToMuse,
+                onOpenSettings = onOpenSettings
+            )
+        }
+
         if (userSettings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
             item(key = "detail_record_tracker", contentType = "action_button") {
                 OutlinedButton(
@@ -1045,6 +1065,198 @@ private fun SummaryAndAiSubTab(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MuseSendSignalCard(
+    ticker: String,
+    museSendState: MuseSendUiState,
+    onSendToMuse: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val isDark = LocalTerminalColors.current.isDark
+    val containerColor = when (museSendState) {
+        is MuseSendUiState.AlreadySent -> EmeraldSurface.copy(alpha = if (isDark) 0.42f else 0.72f)
+        is MuseSendUiState.Unavailable -> AmberSurface.copy(alpha = if (isDark) 0.35f else 0.65f)
+        is MuseSendUiState.Error -> CoralSurface.copy(alpha = if (isDark) 0.38f else 0.68f)
+        MuseSendUiState.Ready, MuseSendUiState.Sending -> SlateSurface
+    }
+    val borderColor = when (museSendState) {
+        is MuseSendUiState.AlreadySent -> EmeraldBullish.copy(alpha = 0.45f)
+        is MuseSendUiState.Unavailable -> WarmAmber.copy(alpha = 0.45f)
+        is MuseSendUiState.Error -> CoralBearish.copy(alpha = 0.45f)
+        MuseSendUiState.Ready, MuseSendUiState.Sending -> ElectricCyan.copy(alpha = 0.35f)
+    }
+    val statusColor = when (museSendState) {
+        is MuseSendUiState.AlreadySent -> EmeraldBullish
+        is MuseSendUiState.Unavailable -> WarmAmber
+        is MuseSendUiState.Error -> CoralBearish
+        MuseSendUiState.Ready, MuseSendUiState.Sending -> TextSecondary
+    }
+    val statusText = when (museSendState) {
+        MuseSendUiState.Ready -> "Siap kirim sinyal $ticker ke Muse melalui ledger deduplikasi otomatis."
+        MuseSendUiState.Sending -> "Menyinkronkan sinyal $ticker ke Muse..."
+        is MuseSendUiState.AlreadySent -> {
+            val prefix = if (museSendState.justSent) "Terkirim ke Muse" else "Sudah dikirim ke Muse"
+            val meta = buildList {
+                if (museSendState.verdict.isNotBlank()) add(museSendState.verdict)
+                if (museSendState.sentAtWibLabel.isNotBlank()) add(museSendState.sentAtWibLabel)
+                if (museSendState.priceDate.isNotBlank()) add("Data ${museSendState.priceDate}")
+            }
+            if (meta.isNotEmpty()) "$prefix • ${meta.joinToString(" • ")}" else prefix
+        }
+        is MuseSendUiState.Unavailable -> museSendState.message
+        is MuseSendUiState.Error -> museSendState.message
+    }
+    val buttonEnabled = museSendState is MuseSendUiState.Ready || museSendState is MuseSendUiState.Error
+    val buttonLabel = when (museSendState) {
+        MuseSendUiState.Sending -> "Mengirim ke Muse..."
+        is MuseSendUiState.AlreadySent -> "Sudah Dikirim ke Muse"
+        MuseSendUiState.Ready,
+        is MuseSendUiState.Unavailable,
+        is MuseSendUiState.Error -> "Kirim ke Muse"
+    }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("muse_send_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    val headerIcon = when (museSendState) {
+                        is MuseSendUiState.AlreadySent -> Icons.Rounded.CheckCircle
+                        is MuseSendUiState.Unavailable -> Icons.Rounded.WarningAmber
+                        is MuseSendUiState.Error -> Icons.Rounded.ErrorOutline
+                        MuseSendUiState.Ready, MuseSendUiState.Sending -> Icons.AutoMirrored.Rounded.Send
+                    }
+                    val headerTint = when (museSendState) {
+                        is MuseSendUiState.AlreadySent -> EmeraldBullish
+                        is MuseSendUiState.Unavailable -> WarmAmber
+                        is MuseSendUiState.Error -> CoralBearish
+                        MuseSendUiState.Ready, MuseSendUiState.Sending -> ElectricCyan
+                    }
+                    Icon(
+                        imageVector = headerIcon,
+                        contentDescription = null,
+                        tint = headerTint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Muse Signal Ledger",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (museSendState is MuseSendUiState.Unavailable && museSendState.requiresServerSetup) {
+                    OutlinedButton(
+                        onClick = onOpenSettings,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.6f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .testTag("muse_send_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null,
+                            tint = WarmAmber,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Pengaturan",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WarmAmber
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = statusColor,
+                modifier = Modifier.testTag("muse_send_status_text")
+            )
+
+            Button(
+                onClick = onSendToMuse,
+                enabled = buttonEnabled,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (museSendState is MuseSendUiState.Error) CoralBearish else ElectricCyan,
+                    contentColor = if (isDark) ObsidianBg else Color.White,
+                    disabledContainerColor = when (museSendState) {
+                        is MuseSendUiState.AlreadySent -> EmeraldBullish.copy(alpha = 0.18f)
+                        else -> ElevatedNavy
+                    },
+                    disabledContentColor = when (museSendState) {
+                        is MuseSendUiState.AlreadySent -> EmeraldBullish
+                        else -> TextMuted
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("kirim_ke_muse_button")
+            ) {
+                when (museSendState) {
+                    MuseSendUiState.Sending -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = ElectricCyan
+                        )
+                    }
+                    is MuseSendUiState.AlreadySent -> {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = buttonLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

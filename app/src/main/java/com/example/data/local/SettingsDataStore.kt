@@ -15,6 +15,7 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -438,6 +439,14 @@ class SettingsDataStore(private val context: Context) {
             // and Keys.BACKUP_API_KEY_ENC on device during restore.
         }
     }
+
+    val museSentLedgerJsonFlow: Flow<String> = context.dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { prefs -> prefs[Keys.MUSE_SENT_LEDGER_JSON] ?: "" }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
 
     suspend fun getMuseSentLedgerJson(): String {
         val prefs = context.dataStore.data

@@ -1,9 +1,16 @@
 package com.example
 
+import com.example.data.remote.CekDto
+import com.example.data.remote.LevelsDto
+import com.example.data.remote.PowerScoreDto
 import com.example.data.remote.ScreenerItemDto
+import com.example.data.remote.StockDetailResponse
 import com.example.domain.MuseSignalDispatcher
+import java.util.Calendar
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,6 +34,28 @@ class MuseSignalDispatcherTest {
         entryPrice = entry,
         stopLoss = sl,
         takeProfit1 = tp1
+    )
+
+    private fun detail(
+        ticker: String,
+        verdict: String? = "BUY",
+        powerScorePct: Int? = 84,
+        price: Double? = 9550.0,
+        entryPullbackMa20: Double? = 9300.0,
+        sl1xAtr: Double? = 9020.0,
+        tp1: Double? = 9850.0,
+        asOf: String? = "2026-12-07"
+    ) = StockDetailResponse(
+        ticker = ticker,
+        asOf = asOf,
+        price = price,
+        powerScore = powerScorePct?.let { PowerScoreDto(pct = it) },
+        cek = verdict?.let { CekDto(verdict = it) },
+        levels = LevelsDto(
+            entryPullbackMa20 = entryPullbackMa20,
+            sl1xAtr = sl1xAtr,
+            tp1 = tp1
+        )
     )
 
     @Test
@@ -183,5 +212,134 @@ class MuseSignalDispatcherTest {
         // Switching to Fly.io server -> must dispatch all candidates fresh for same bar date
         val sentToFly = MuseSignalDispatcher.filterNewOrChanged(scan, ledgerAfterOld, serverScope = flyServer)
         assertEquals(listOf("BUKA", "BBTN"), sentToFly.map { it.ticker })
+    }
+
+    @Test
+    fun evaluateDetailDispatch_handlesNewDuplicateVerdictChangeNewDateAndIntradayJitter() {
+        val t0 = 1_796_613_300_000L
+        val initial = detail(ticker = "BBCA.JK", verdict = "WAIT", asOf = "2026-12-07")
+
+        // 1) New ticker -> Dispatch(NEW_TICKER)
+        val newDecision = MuseSignalDispatcher.evaluateDetailDispatch(initial, emptyMap())
+        assertEquals(
+            MuseSignalDispatcher.DetailDedupDecision.Dispatch(
+                reason = MuseSignalDispatcher.DispatchReason.NEW_TICKER,
+                previousEntry = null
+            ),
+            newDecision
+        )
+
+        val req = MuseSignalDispatcher.buildRecordRequest(initial, regime = "RISK_ON", nowMillis = t0)
+        val ledger = MuseSignalDispatcher.updateLedger(emptyMap(), listOf(req), nowMillis = t0)
+        val sentEntry = ledger["BBCA"]!!
+
+        // 2) Exact duplicate -> AlreadySent
+        val dupDecision = MuseSignalDispatcher.evaluateDetailDispatch(initial, ledger)
+        assertEquals(MuseSignalDispatcher.DetailDedupDecision.AlreadySent(sentEntry), dupDecision)
+
+        // 3) Intraday same-day timestamp jitter -> AlreadySent (no duplicate POST)
+        val sameDayJitter = detail(
+            ticker = "bbca",
+            verdict = " wait ",
+            asOf = "2026-12-07T14:45:00+07:00"
+        )
+        val jitterDecision = MuseSignalDispatcher.evaluateDetailDispatch(sameDayJitter, ledger)
+        assertEquals(MuseSignalDispatcher.DetailDedupDecision.AlreadySent(sentEntry), jitterDecision)
+
+        // 4) Verdict changed on same day -> Dispatch(VERDICT_CHANGED, previousEntry)
+        val verdictChanged = detail(
+            ticker = "BBCA",
+            verdict = "BUY",
+            asOf = "2026-12-07T15:00:00+07:00"
+        )
+        val verdictDecision = MuseSignalDispatcher.evaluateDetailDispatch(verdictChanged, ledger)
+        assertEquals(
+            MuseSignalDispatcher.DetailDedupDecision.Dispatch(
+                reason = MuseSignalDispatcher.DispatchReason.VERDICT_CHANGED,
+                previousEntry = sentEntry
+            ),
+            verdictDecision
+        )
+
+        // 5) New trading bar date with same verdict -> Dispatch(NEW_PRICE_DATE, previousEntry)
+        val nextDay = detail(
+            ticker = "BBCA",
+            verdict = "WAIT",
+            asOf = "2026-12-08"
+        )
+        val dateDecision = MuseSignalDispatcher.evaluateDetailDispatch(nextDay, ledger)
+        assertEquals(
+            MuseSignalDispatcher.DetailDedupDecision.Dispatch(
+                reason = MuseSignalDispatcher.DispatchReason.NEW_PRICE_DATE,
+                previousEntry = sentEntry
+            ),
+            dateDecision
+        )
+    }
+
+    @Test
+    fun buildRecordRequest_fromStockDetailResponse_mapsLevelsAndFallbacksCleanly() {
+        val t0 = 1_796_613_300_000L
+        val fullDetail = detail(
+            ticker = "tlkm.jk",
+            verdict = " BUY ",
+            powerScorePct = 87,
+            price = 3120.0,
+            entryPullbackMa20 = 3050.0,
+            sl1xAtr = 2940.0,
+            tp1 = 3280.0,
+            asOf = "2026-12-07T10:15:00+07:00"
+        )
+        val req = MuseSignalDispatcher.buildRecordRequest(
+            detail = fullDetail,
+            regime = " RISK_ON ",
+            nowMillis = t0
+        )
+        assertEquals("TLKM", req.ticker)
+        assertEquals("BUY", req.verdict)
+        assertEquals(87, req.powerScore)
+        assertEquals(3120.0, req.currentPrice!!, 0.01)
+        assertEquals(3050.0, req.entryPrice!!, 0.01)
+        assertEquals(2940.0, req.stopLoss!!, 0.01)
+        assertEquals(3280.0, req.takeProfit1!!, 0.01)
+        assertEquals("RISK_ON", req.regime)
+        assertEquals("2026-12-07T10:15:00+07:00", req.priceTime)
+        assertTrue(req.signalTime!!.endsWith("+07:00"))
+
+        // Fallback entryPrice -> detail.price, fallbackPriceTime when asOf is blank, invalid <=0 filtered out
+        val partialDetail = detail(
+            ticker = "ASII",
+            verdict = " ",
+            powerScorePct = null,
+            price = 5000.0,
+            entryPullbackMa20 = null,
+            sl1xAtr = 0.0,
+            tp1 = Double.NaN,
+            asOf = "   "
+        )
+        val partialReq = MuseSignalDispatcher.buildRecordRequest(
+            detail = partialDetail,
+            regime = " ",
+            fallbackPriceTime = "2026-12-07",
+            nowMillis = t0
+        )
+        assertEquals("ASII", partialReq.ticker)
+        assertNull(partialReq.verdict)
+        assertNull(partialReq.powerScore)
+        assertEquals(5000.0, partialReq.currentPrice!!, 0.01)
+        assertEquals(5000.0, partialReq.entryPrice!!, 0.01)
+        assertNull(partialReq.stopLoss)
+        assertNull(partialReq.takeProfit1)
+        assertNull(partialReq.regime)
+        assertEquals("2026-12-07", partialReq.priceTime)
+    }
+
+    @Test
+    fun formatWibDisplay_formatsJakartaTimezoneHumanReadableLabel() {
+        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(2026, Calendar.DECEMBER, 7, 3, 15, 0) // 03:15 UTC == 10:15 WIB
+        }
+        assertEquals("07 Dec 10:15 WIB", MuseSignalDispatcher.formatWibDisplay(utcCal.timeInMillis))
     }
 }

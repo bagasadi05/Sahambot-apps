@@ -83,6 +83,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -125,6 +126,15 @@ data class PriceAlertCheckSummary(
     val checkedAtMillis: Long = System.currentTimeMillis()
 )
 
+sealed class MuseDispatchResult {
+    data class Sent(val entry: MuseSignalDispatcher.SentEntry, val message: String) : MuseDispatchResult()
+    data class AlreadySent(val entry: MuseSignalDispatcher.SentEntry, val message: String) : MuseDispatchResult()
+    data class StandaloneMode(val message: String) : MuseDispatchResult()
+    data class NeedsConfiguration(val message: String) : MuseDispatchResult()
+    data class Offline(val message: String) : MuseDispatchResult()
+    data class Error(val message: String) : MuseDispatchResult()
+}
+
 class StockRepository(
     private val context: Context,
     private val settingsDataStore: SettingsDataStore,
@@ -140,6 +150,10 @@ class StockRepository(
     private val database: SahamBotDatabase = SahamBotDatabase.getInstance(context)
 ) {
     val settingsFlow: Flow<UserSettings> = settingsDataStore.settingsFlow
+    val museSentLedgerFlow: Flow<Map<String, MuseSignalDispatcher.SentEntry>> =
+        settingsDataStore.museSentLedgerJsonFlow.map { raw ->
+            MuseSignalDispatcher.parseLedgerJson(raw)
+        }
     val watchlistFlow: Flow<List<WatchlistEntity>> = watchlistDao.observeAll()
     val portfolioFlow: Flow<List<PortfolioPositionEntity>> = portfolioDao.observeAll()
     val realizedTradesFlow: Flow<List<RealizedTradeEntity>> = realizedTradeDao.observeAll()
@@ -1275,17 +1289,10 @@ class StockRepository(
         return try {
             val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
             val nowMillis = System.currentTimeMillis()
-            val req = TrackerRecordRequest(
-                ticker = MuseSignalDispatcher.normalizeTicker(detail.ticker),
-                verdict = detail.cek?.verdict,
-                powerScore = detail.powerScore?.pct,
-                currentPrice = detail.price?.takeIf { it.isFinite() && it > 0.0 },
-                entryPrice = (detail.levels?.entryPullbackMa20 ?: detail.price)?.takeIf { it.isFinite() && it > 0.0 },
-                stopLoss = detail.levels?.sl1xAtr?.takeIf { it.isFinite() && it > 0.0 },
-                takeProfit1 = detail.levels?.tp1?.takeIf { it.isFinite() && it > 0.0 },
+            val req = MuseSignalDispatcher.buildRecordRequest(
+                detail = detail,
                 regime = regime,
-                signalTime = MuseSignalDispatcher.formatWibIso(nowMillis),
-                priceTime = detail.asOf?.trim()?.takeIf { it.isNotEmpty() }
+                nowMillis = nowMillis
             )
             val response = api.recordToTracker(req)
             val serverScope = serverCachePrefix(settings.baseUrl)
@@ -1304,6 +1311,86 @@ class StockRepository(
             throw e
         } catch (e: Throwable) {
             Result.failure(DynamicServerClient.toDiagnosticMessage(e))
+        }
+    }
+
+    /**
+     * Explicit single-stock dispatch from StockDetailScreen routed strictly through
+     * [MuseSignalDispatcher] dedup ledger so identical signals are never POSTed twice.
+     */
+    suspend fun dispatchDetailSignalToMuse(
+        detail: StockDetailResponse,
+        regime: String?
+    ): MuseDispatchResult = withContext(Dispatchers.IO) {
+        val cleanTicker = MuseSignalDispatcher.normalizeTicker(detail.ticker)
+        if (cleanTicker.isEmpty()) {
+            return@withContext MuseDispatchResult.Error("Kode ticker tidak valid.")
+        }
+        val settings = settingsDataStore.settingsFlow.first()
+        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
+            return@withContext MuseDispatchResult.StandaloneMode(
+                "Mode Standalone aktif. Kirim ke Muse membutuhkan Server saham-bot di Pengaturan."
+            )
+        }
+        if (settings.baseUrl.isBlank()) {
+            return@withContext MuseDispatchResult.NeedsConfiguration(
+                "Base URL server belum diatur di Pengaturan."
+            )
+        }
+
+        val serverScope = serverCachePrefix(settings.baseUrl)
+        museDispatchMutex.withLock {
+            val prevLedger = MuseSignalDispatcher.parseLedgerJson(settingsDataStore.getMuseSentLedgerJson())
+            when (val decision = MuseSignalDispatcher.evaluateDetailDispatch(detail, prevLedger, serverScope = serverScope)) {
+                is MuseSignalDispatcher.DetailDedupDecision.AlreadySent -> {
+                    val sentLabel = MuseSignalDispatcher.formatWibDisplay(decision.entry.sentAtMillis)
+                    return@withLock MuseDispatchResult.AlreadySent(
+                        entry = decision.entry,
+                        message = "$cleanTicker sudah dikirim ke Muse ($sentLabel)."
+                    )
+                }
+                is MuseSignalDispatcher.DetailDedupDecision.Dispatch -> Unit
+            }
+
+            if (!isNetworkAvailable()) {
+                return@withLock MuseDispatchResult.Offline(
+                    "Perangkat sedang offline. Periksa koneksi internet Anda lalu coba lagi."
+                )
+            }
+
+            try {
+                val nowMillis = System.currentTimeMillis()
+                val req = MuseSignalDispatcher.buildRecordRequest(
+                    detail = detail,
+                    regime = regime,
+                    nowMillis = nowMillis
+                )
+                val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
+                val response = api.recordToTracker(req)
+                val nextLedger = MuseSignalDispatcher.updateLedger(
+                    previous = prevLedger,
+                    sentItems = listOf(req),
+                    nowMillis = nowMillis,
+                    serverScope = serverScope
+                )
+                settingsDataStore.saveMuseSentLedgerJson(MuseSignalDispatcher.serializeLedgerJson(nextLedger))
+                val savedKey = MuseSignalDispatcher.ledgerKey(cleanTicker, serverScope)
+                val savedEntry = nextLedger[savedKey] ?: MuseSignalDispatcher.SentEntry(
+                    verdict = MuseSignalDispatcher.normalizeVerdict(req.verdict),
+                    priceDate = MuseSignalDispatcher.normalizePriceDate(req.priceTime),
+                    sentAtMillis = nowMillis
+                )
+                val msg = response.message?.takeIf { it.isNotBlank() }
+                    ?: "$cleanTicker berhasil dikirim ke Muse."
+                MuseDispatchResult.Sent(entry = savedEntry, message = msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                MuseDispatchResult.Error(
+                    DynamicServerClient.toDiagnosticMessage(e).message
+                        ?: "Gagal mengirim sinyal $cleanTicker ke Muse."
+                )
+            }
         }
     }
 

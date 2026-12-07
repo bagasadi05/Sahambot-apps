@@ -11,6 +11,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -23,10 +26,14 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.example.ai.AiUiState
 import com.example.data.local.AppThemeMode
+import com.example.data.local.DataSourceMode
+import com.example.data.local.UserSettings
 import com.example.data.local.DividendEntity
 import com.example.data.local.ExperienceMode
 import com.example.data.local.RealizedTradeEntity
 import com.example.data.remote.CandleDto
+import com.example.data.remote.CekDto
+import com.example.data.remote.StockDetailResponse
 import com.example.data.remote.LevelsDto
 import com.example.data.remote.RegimeResponse
 import com.example.data.remote.StockbitBandarDto
@@ -46,9 +53,13 @@ import com.example.ui.screens.MarketOverviewScreen
 import com.example.ui.screens.PortfolioSubTab
 import com.example.ui.screens.PortfolioTrackerScreen
 import com.example.ui.screens.ResearchHubScreen
+import com.example.ui.screens.StockDetailScreen
 import com.example.ui.theme.LocalTerminalColors
 import com.example.ui.theme.SahamBotTheme
+import com.example.ui.viewmodel.DetailUiState
+import com.example.ui.viewmodel.MuseSendUiState
 import com.example.ui.viewmodel.PortfolioSummary
+import com.example.ui.viewmodel.UiLoadState
 import com.example.ui.viewmodel.TrackerUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -517,5 +528,156 @@ class ComposeUiSmokeTest {
         composeRule.waitForIdle()
         assertEquals(true, observedIsDark)
         assertFalse(observedIsDark == false)
+    }
+
+    @Test
+    fun `stock detail screen Kirim ke Muse button renders ready sending alreadySent unavailable and error states`() {
+        var sendClicks = 0
+        var openSettingsClicks = 0
+
+        val sampleDetail = StockDetailResponse(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk.",
+            sector = "Financials",
+            board = "Main",
+            isSyariah = false,
+            asOf = "2026-12-07",
+            price = 9850.0,
+            changePercent = 1.55,
+            cek = CekDto(verdict = "BUY", points = 8),
+            levels = LevelsDto(
+                entryPullbackMa20 = 9750.0,
+                sl1xAtr = 9450.0,
+                tp1 = 10350.0,
+                netRiskRewardRatio = 2.0
+            )
+        )
+
+        val museState = mutableStateOf<MuseSendUiState>(MuseSendUiState.Ready)
+        val settingsState = mutableStateOf(
+            UserSettings(
+                dataSourceMode = DataSourceMode.SAHAM_BOT_SERVER,
+                baseUrl = "https://sahambot.example.com"
+            )
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "BBCA",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        ),
+                        museSendState = museState.value
+                    ),
+                    userSettings = settingsState.value,
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = { openSettingsClicks += 1 },
+                    onSendToMuse = { sendClicks += 1 }
+                )
+            }
+        }
+
+        // Scroll to dedicated Muse send card
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("muse_send_card"))
+        composeRule.onNodeWithTag("muse_send_card").assertIsDisplayed()
+
+        // 1. Ready state: enabled button triggers callback
+        composeRule.onNodeWithTag("kirim_ke_muse_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertTextContains("Kirim ke Muse")
+            .performClick()
+        assertEquals(1, sendClicks)
+
+        // 2. Sending state: disabled button with progress label
+        composeRule.runOnUiThread {
+            museState.value = MuseSendUiState.Sending
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("kirim_ke_muse_button")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assertTextContains("Mengirim ke Muse...")
+
+        // 3. AlreadySent state: disabled button + verdict, WIB timestamp & priceDate shown
+        composeRule.runOnUiThread {
+            museState.value = MuseSendUiState.AlreadySent(
+                verdict = "BUY",
+                priceDate = "2026-12-07",
+                sentAtMillis = 1_765_084_200_000L,
+                sentAtWibLabel = "07 Dec 14:30 WIB",
+                justSent = false
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("kirim_ke_muse_button")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assertTextContains("Sudah Dikirim ke Muse")
+        composeRule.onNodeWithTag("muse_send_status_text")
+            .assertIsDisplayed()
+            .assertTextContains("BUY", substring = true)
+            .assertTextContains("07 Dec 14:30 WIB", substring = true)
+            .assertTextContains("2026-12-07", substring = true)
+        assertEquals(1, sendClicks)
+
+        // 4. Unavailable state (Standalone mode): card stays visible, button disabled, Pengaturan shortcut works
+        composeRule.runOnUiThread {
+            settingsState.value = UserSettings(dataSourceMode = DataSourceMode.STANDALONE_YAHOO)
+            museState.value = MuseSendUiState.Unavailable(
+                message = "Mode Standalone aktif. Hubungkan Server SahamBot untuk kirim ke Muse.",
+                requiresServerSetup = true
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("muse_send_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("kirim_ke_muse_button")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assertTextContains("Kirim ke Muse")
+        composeRule.onNodeWithTag("muse_send_status_text")
+            .assertIsDisplayed()
+            .assertTextContains("Mode Standalone aktif", substring = true)
+        composeRule.onNodeWithTag("muse_send_settings_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertTextContains("Pengaturan")
+            .performClick()
+        assertEquals(1, openSettingsClicks)
+
+        // 5. Error state: retry button enabled + error message shown
+        composeRule.runOnUiThread {
+            settingsState.value = UserSettings(
+                dataSourceMode = DataSourceMode.SAHAM_BOT_SERVER,
+                baseUrl = "https://sahambot.example.com"
+            )
+            museState.value = MuseSendUiState.Error(message = "Server timeout — coba kirim ulang")
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("muse_send_status_text")
+            .assertIsDisplayed()
+            .assertTextContains("Server timeout — coba kirim ulang", substring = true)
+        composeRule.onNodeWithTag("kirim_ke_muse_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertTextContains("Kirim ke Muse")
+            .performClick()
+        assertEquals(2, sendClicks)
     }
 }

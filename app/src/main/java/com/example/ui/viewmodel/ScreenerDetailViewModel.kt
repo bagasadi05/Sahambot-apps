@@ -14,15 +14,18 @@ import com.example.data.local.PortfolioPositionEntity
 import com.example.data.local.PriceAlertEntity
 import com.example.data.local.TradingProfile
 import com.example.data.local.UserSettings
+import com.example.data.remote.DynamicServerClient
 import com.example.data.remote.RegimeResponse
 import com.example.data.remote.ScreenerItemDto
 import com.example.data.remote.ScreenerResponse
 import com.example.data.remote.StockDetailResponse
 import com.example.data.remote.StockbitEnrichmentDto
+import com.example.data.repository.MuseDispatchResult
 import com.example.data.repository.RepoResult
 import com.example.data.repository.ScreenerFetchEvent
 import com.example.data.repository.StockRepository
 import com.example.domain.BeiPricing
+import com.example.domain.MuseSignalDispatcher
 import com.google.firebase.ai.Chat
 import java.util.LinkedHashMap
 import java.util.UUID
@@ -115,6 +118,24 @@ data class ScreenerUiState(
 }
 
 @Immutable
+sealed interface MuseSendUiState {
+    data object Ready : MuseSendUiState
+    data object Sending : MuseSendUiState
+    data class AlreadySent(
+        val verdict: String,
+        val priceDate: String,
+        val sentAtMillis: Long,
+        val sentAtWibLabel: String,
+        val justSent: Boolean = false
+    ) : MuseSendUiState
+    data class Unavailable(
+        val message: String,
+        val requiresServerSetup: Boolean = false
+    ) : MuseSendUiState
+    data class Error(val message: String) : MuseSendUiState
+}
+
+@Immutable
 data class DetailUiState(
     val selectedTicker: String? = null,
     val timeframe: ChartTimeframe = ChartTimeframe.D1_1Y,
@@ -123,6 +144,7 @@ data class DetailUiState(
     val isRefreshing: Boolean = false,
     val isServerWarming: Boolean = false,
     val isTrackingSubmitting: Boolean = false,
+    val museSendState: MuseSendUiState = MuseSendUiState.Ready,
     val actionFeedback: String? = null,
     val aiDecisionState: AiUiState<AiStockDecision> = AiUiState.Idle,
     val aiChatMessages: List<AiChatMessage> = emptyList(),
@@ -204,6 +226,66 @@ class ScreenerDetailViewModel(
     }
 
     private var hasTriggeredInitialLoad = false
+    private var latestMuseLedger: Map<String, MuseSignalDispatcher.SentEntry> = emptyMap()
+    private var latestSettings: UserSettings = UserSettings()
+
+    private fun computeMuseSendState(
+        detail: StockDetailResponse?,
+        settings: UserSettings,
+        ledger: Map<String, MuseSignalDispatcher.SentEntry>,
+        preserveJustSent: Boolean = false,
+        currentState: MuseSendUiState? = null
+    ): MuseSendUiState {
+        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
+            return MuseSendUiState.Unavailable(
+                message = "Mode Standalone aktif. Aktifkan Mode Server di Pengaturan untuk mengirim sinyal ke Muse.",
+                requiresServerSetup = true
+            )
+        }
+        if (settings.baseUrl.isBlank()) {
+            return MuseSendUiState.Unavailable(
+                message = "Base URL server belum diatur di Pengaturan.",
+                requiresServerSetup = true
+            )
+        }
+        if (detail == null) {
+            return MuseSendUiState.Ready
+        }
+        val serverScope = DynamicServerClient.normalizeBaseUrl(settings.baseUrl) ?: settings.baseUrl.trim()
+        return when (val decision = MuseSignalDispatcher.evaluateDetailDispatch(detail, ledger, serverScope = serverScope)) {
+            is MuseSignalDispatcher.DetailDedupDecision.AlreadySent -> {
+                val entry = decision.entry
+                val keepJustSent = preserveJustSent &&
+                    (currentState as? MuseSendUiState.AlreadySent)?.let {
+                        it.justSent && it.sentAtMillis == entry.sentAtMillis
+                    } == true
+                MuseSendUiState.AlreadySent(
+                    verdict = entry.verdict,
+                    priceDate = entry.priceDate,
+                    sentAtMillis = entry.sentAtMillis,
+                    sentAtWibLabel = MuseSignalDispatcher.formatWibDisplay(entry.sentAtMillis),
+                    justSent = keepJustSent
+                )
+            }
+            is MuseSignalDispatcher.DetailDedupDecision.Dispatch -> MuseSendUiState.Ready
+        }
+    }
+
+    private fun syncMuseSendState(resetError: Boolean = false) {
+        _detailState.update { state ->
+            if (state.museSendState is MuseSendUiState.Sending) return@update state
+            if (!resetError && state.museSendState is MuseSendUiState.Error) return@update state
+            val detail = (state.detailState as? UiLoadState.Ready)?.data
+            val computed = computeMuseSendState(
+                detail = detail,
+                settings = latestSettings,
+                ledger = latestMuseLedger,
+                preserveJustSent = true,
+                currentState = state.museSendState
+            )
+            if (computed == state.museSendState) state else state.copy(museSendState = computed)
+        }
+    }
 
     private fun configureProxyIfChanged(settings: UserSettings) {
         val key = ProxyConfigKey(
@@ -226,8 +308,16 @@ class ScreenerDetailViewModel(
 
     init {
         viewModelScope.launch {
+            repository.museSentLedgerFlow.collect { ledger ->
+                latestMuseLedger = ledger
+                syncMuseSendState(resetError = false)
+            }
+        }
+        viewModelScope.launch {
             val prefs = repository.settingsFlow.first()
+            latestSettings = prefs
             configureProxyIfChanged(prefs)
+            syncMuseSendState(resetError = true)
             _screenerState.update {
                 it.copy(
                     syariahOnly = prefs.syariahOnlyDefault,
@@ -246,7 +336,9 @@ class ScreenerDetailViewModel(
             var lastApiKey = prefs.apiKey.trim()
             repository.settingsFlow
                 .collect { settings ->
+                    latestSettings = settings
                     configureProxyIfChanged(settings)
+                    syncMuseSendState(resetError = true)
                     val mode = settings.dataSourceMode
                     val profile = settings.tradingProfile
                     val syariahPref = settings.syariahOnlyDefault
@@ -556,6 +648,11 @@ class ScreenerDetailViewModel(
         _detailState.update {
             it.copy(
                 selectedTicker = clean,
+                museSendState = computeMuseSendState(
+                    detail = null,
+                    settings = latestSettings,
+                    ledger = latestMuseLedger
+                ),
                 actionFeedback = null,
                 aiDecisionState = cachedAi?.decisionState ?: AiUiState.Idle,
                 aiChatMessages = cachedAi?.chatMessages ?: emptyList(),
@@ -669,6 +766,7 @@ class ScreenerDetailViewModel(
                     }
                 )
             }
+            syncMuseSendState(resetError = true)
             if (autoRunAiAfterLoad) {
                 if (result is RepoResult.Success) {
                     analyzeCurrentStockWithAi(forceRefresh = true)
@@ -706,6 +804,71 @@ class ScreenerDetailViewModel(
                         onFailure = { err -> err.message ?: "Gagal mencatat ke Pelacak Akurasi" }
                     )
                 )
+            }
+        }
+    }
+
+    fun sendCurrentDetailToMuse() {
+        val current = _detailState.value
+        if (current.museSendState is MuseSendUiState.Sending) return
+        val detail = (current.detailState as? UiLoadState.Ready)?.data ?: return
+        val regime = (_screenerState.value.regimeState as? UiLoadState.Ready)?.data?.status
+        val targetTicker = MuseSignalDispatcher.normalizeTicker(detail.ticker)
+        viewModelScope.launch {
+            _detailState.update {
+                it.copy(
+                    museSendState = MuseSendUiState.Sending,
+                    actionFeedback = null
+                )
+            }
+            val result = repository.dispatchDetailSignalToMuse(detail, regime)
+            val stillSameTicker = _detailState.value.selectedTicker.equals(targetTicker, ignoreCase = true)
+            if (!stillSameTicker) return@launch
+            _detailState.update { state ->
+                when (result) {
+                    is MuseDispatchResult.Sent -> state.copy(
+                        museSendState = MuseSendUiState.AlreadySent(
+                            verdict = result.entry.verdict,
+                            priceDate = result.entry.priceDate,
+                            sentAtMillis = result.entry.sentAtMillis,
+                            sentAtWibLabel = MuseSignalDispatcher.formatWibDisplay(result.entry.sentAtMillis),
+                            justSent = true
+                        ),
+                        actionFeedback = result.message
+                    )
+                    is MuseDispatchResult.AlreadySent -> state.copy(
+                        museSendState = MuseSendUiState.AlreadySent(
+                            verdict = result.entry.verdict,
+                            priceDate = result.entry.priceDate,
+                            sentAtMillis = result.entry.sentAtMillis,
+                            sentAtWibLabel = MuseSignalDispatcher.formatWibDisplay(result.entry.sentAtMillis),
+                            justSent = false
+                        ),
+                        actionFeedback = result.message
+                    )
+                    is MuseDispatchResult.StandaloneMode -> state.copy(
+                        museSendState = MuseSendUiState.Unavailable(
+                            message = result.message,
+                            requiresServerSetup = true
+                        ),
+                        actionFeedback = result.message
+                    )
+                    is MuseDispatchResult.NeedsConfiguration -> state.copy(
+                        museSendState = MuseSendUiState.Unavailable(
+                            message = result.message,
+                            requiresServerSetup = true
+                        ),
+                        actionFeedback = result.message
+                    )
+                    is MuseDispatchResult.Offline -> state.copy(
+                        museSendState = MuseSendUiState.Error(result.message),
+                        actionFeedback = result.message
+                    )
+                    is MuseDispatchResult.Error -> state.copy(
+                        museSendState = MuseSendUiState.Error(result.message),
+                        actionFeedback = result.message
+                    )
+                }
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.example.domain
 
 import com.example.data.remote.ScreenerItemDto
+import com.example.data.remote.StockDetailResponse
 import com.example.data.remote.TrackerRecordRequest
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -42,6 +43,21 @@ object MuseSignalDispatcher {
         val sentAtMillis: Long
     )
 
+    enum class DispatchReason {
+        NEW_TICKER,
+        VERDICT_CHANGED,
+        NEW_PRICE_DATE
+    }
+
+    sealed class DetailDedupDecision {
+        data class Dispatch(
+            val reason: DispatchReason,
+            val previousEntry: SentEntry? = null
+        ) : DetailDedupDecision()
+
+        data class AlreadySent(val entry: SentEntry) : DetailDedupDecision()
+    }
+
     fun normalizeTicker(raw: String?): String =
         raw.orEmpty().trim().uppercase(Locale.US).removeSuffix(".JK")
 
@@ -74,6 +90,17 @@ object MuseSignalDispatcher {
             timeZone = TimeZone.getTimeZone("Asia/Jakarta")
         }
         return "${sdf.format(Date(epochMillis))}+07:00"
+    }
+
+    /**
+     * Format epoch milliseconds as compact WIB display string, e.g. "07 Dec 10:15 WIB".
+     * Compatible with Android API 24+.
+     */
+    fun formatWibDisplay(epochMillis: Long): String {
+        val sdf = SimpleDateFormat("dd MMM HH:mm 'WIB'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+        }
+        return sdf.format(Date(epochMillis))
     }
 
     /**
@@ -145,6 +172,30 @@ object MuseSignalDispatcher {
         }
     }
 
+    /**
+     * Evaluate whether a single [StockDetailResponse] should be dispatched to Muse or skipped
+     * because an identical signal (same ticker, verdict, and trading bar date) is already in [ledger].
+     */
+    fun evaluateDetailDispatch(
+        detail: StockDetailResponse,
+        ledger: Map<String, SentEntry>,
+        fallbackPriceTime: String? = null,
+        serverScope: String = ""
+    ): DetailDedupDecision {
+        val key = ledgerKey(detail.ticker, serverScope)
+        val prev = ledger[key]
+            ?: return DetailDedupDecision.Dispatch(DispatchReason.NEW_TICKER)
+        val currentVerdict = normalizeVerdict(detail.cek?.verdict)
+        if (currentVerdict != prev.verdict) {
+            return DetailDedupDecision.Dispatch(DispatchReason.VERDICT_CHANGED, prev)
+        }
+        val curDate = normalizePriceDate(detail.asOf ?: fallbackPriceTime)
+        if (curDate.isNotEmpty() && prev.priceDate.isNotEmpty() && curDate != prev.priceDate) {
+            return DetailDedupDecision.Dispatch(DispatchReason.NEW_PRICE_DATE, prev)
+        }
+        return DetailDedupDecision.AlreadySent(prev)
+    }
+
     fun buildRecordRequest(
         item: ScreenerItemDto,
         regime: String?,
@@ -162,6 +213,29 @@ object MuseSignalDispatcher {
             entryPrice = (item.entryPrice ?: item.price)?.takeIf { it.isFinite() && it > 0.0 },
             stopLoss = item.stopLoss?.takeIf { it.isFinite() && it > 0.0 },
             takeProfit1 = item.takeProfit1?.takeIf { it.isFinite() && it > 0.0 },
+            regime = regime?.trim()?.takeIf { it.isNotEmpty() },
+            signalTime = formatWibIso(nowMillis),
+            priceTime = priceTime
+        )
+    }
+
+    fun buildRecordRequest(
+        detail: StockDetailResponse,
+        regime: String?,
+        fallbackPriceTime: String? = null,
+        nowMillis: Long = System.currentTimeMillis()
+    ): TrackerRecordRequest {
+        val cleanTicker = normalizeTicker(detail.ticker)
+        val priceTime = detail.asOf?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackPriceTime?.trim()?.takeIf { it.isNotEmpty() }
+        return TrackerRecordRequest(
+            ticker = cleanTicker,
+            verdict = detail.cek?.verdict?.trim()?.takeIf { it.isNotEmpty() },
+            powerScore = detail.powerScore?.pct,
+            currentPrice = detail.price?.takeIf { it.isFinite() && it > 0.0 },
+            entryPrice = (detail.levels?.entryPullbackMa20 ?: detail.price)?.takeIf { it.isFinite() && it > 0.0 },
+            stopLoss = detail.levels?.sl1xAtr?.takeIf { it.isFinite() && it > 0.0 },
+            takeProfit1 = detail.levels?.tp1?.takeIf { it.isFinite() && it > 0.0 },
             regime = regime?.trim()?.takeIf { it.isNotEmpty() },
             signalTime = formatWibIso(nowMillis),
             priceTime = priceTime

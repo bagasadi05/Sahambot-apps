@@ -1297,6 +1297,7 @@ private fun AnalysisTabSlot(
             onRefresh = screenerDetailViewModel::refreshCurrentDetail,
             onToggleWatchlist = screenerDetailViewModel::toggleCurrentDetailWatchlist,
             onRecordToTracker = screenerDetailViewModel::recordCurrentToTracker,
+            onSendToMuse = screenerDetailViewModel::sendCurrentDetailToMuse,
             onSaveOrderToPortfolio = saveOrderHandler,
             onSavePositionWithStatus = savePositionWithStatusHandler,
             onAnalyzeWithAi = screenerDetailViewModel::analyzeCurrentStockWithAi,
