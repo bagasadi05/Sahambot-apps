@@ -5,6 +5,8 @@
 
 app = 'sahambot-apps'
 primary_region = 'sin'
+kill_signal = 'SIGTERM'
+kill_timeout = 10
 
 [build]
 
@@ -26,6 +28,19 @@ primary_region = 'sin'
   auto_start_machines = true
   min_machines_running = 0
   processes = ['app']
+
+  [http_service.concurrency]
+    type = 'requests'
+    soft_limit = 20
+    hard_limit = 25
+
+  [[http_service.checks]]
+    grace_period = '10s'
+    interval = '30s'
+    timeout = '5s'
+    method = 'get'
+    path = '/health'
+    protocol = 'http'
 
 [[vm]]
   memory = '1gb'
