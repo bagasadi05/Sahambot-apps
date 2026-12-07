@@ -140,6 +140,7 @@ class ScreenerItemDto(BaseModel):
     isIntradayBar: bool = False
     verdict: Optional[str] = None
     powerScore: Optional[int] = None
+    rawPower: Optional[int] = None
     vetoCapped: bool = False
     vetoReasons: List[str] = Field(default_factory=list)
     entryPrice: Optional[float] = None
@@ -158,6 +159,7 @@ class ScreenerResponse(BaseModel):
 
 class PowerScoreDto(BaseModel):
     pct: Optional[int] = None
+    rawPower: Optional[int] = None
     rating: Optional[str] = None
     vetoCapped: bool = False
     vetoReasons: List[str] = Field(default_factory=list)
@@ -364,6 +366,10 @@ class TrackerSignalRecordDto(BaseModel):
     status: str = "PENDING"
     signalTime: Optional[str] = None
     priceTime: Optional[str] = None
+    rawPower: Optional[int] = None
+    vetoReasons: Optional[List[str]] = None
+    appRegime: Optional[str] = None
+    schemaVersion: Optional[str] = None
 
 
 class TrackerRecordsResponse(BaseModel):
@@ -397,6 +403,10 @@ class TrackerRecordRequest(BaseModel):
     regime: Optional[str] = None
     signalTime: Optional[str] = Field(default=None, max_length=64)
     priceTime: Optional[str] = Field(default=None, max_length=64)
+    rawPower: Optional[int] = None
+    vetoReasons: Optional[List[str]] = None
+    appRegime: Optional[str] = Field(default=None, max_length=64)
+    schemaVersion: Optional[str] = Field(default="1.1", max_length=16)
 
 
 class TrackerActionResponse(BaseModel):
@@ -1197,8 +1207,37 @@ def create_app(
             if "current_price" not in cols:
                 conn.execute("ALTER TABLE signal_records ADD COLUMN current_price REAL")
                 changed = True
+            if "raw_power" not in cols:
+                conn.execute("ALTER TABLE signal_records ADD COLUMN raw_power INTEGER")
+                changed = True
+            if "veto_reasons" not in cols:
+                conn.execute("ALTER TABLE signal_records ADD COLUMN veto_reasons TEXT")
+                changed = True
+            if "app_regime" not in cols:
+                conn.execute("ALTER TABLE signal_records ADD COLUMN app_regime TEXT")
+                changed = True
+            if "schema_version" not in cols:
+                conn.execute("ALTER TABLE signal_records ADD COLUMN schema_version TEXT")
+                changed = True
             if changed:
                 conn.commit()
+
+    def _parse_veto_reasons_json(raw: object) -> Optional[List[str]]:
+        if raw is None:
+            return None
+        if isinstance(raw, list):
+            return [str(x) for x in raw]
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                return None
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, list):
+                    return [str(x) for x in parsed]
+            except Exception:
+                return None
+        return None
 
     def _record_tracker_signal_with_meta(
         tracker: object,
@@ -1225,6 +1264,28 @@ def create_app(
             else None
         )
         current_price = safe_float(payload.get("currentPrice"))
+        raw_power_val = payload.get("rawPower")
+        raw_power = int(raw_power_val) if raw_power_val is not None else None
+        raw_veto_reasons = payload.get("vetoReasons")
+        veto_reasons_json = (
+            json.dumps([str(x) for x in raw_veto_reasons], ensure_ascii=False)
+            if isinstance(raw_veto_reasons, list)
+            else None
+        )
+        raw_app_regime = payload.get("appRegime")
+        if not (isinstance(raw_app_regime, str) and raw_app_regime.strip()):
+            raw_app_regime = payload.get("regime")
+        app_regime = (
+            str(raw_app_regime).strip()
+            if isinstance(raw_app_regime, str) and raw_app_regime.strip()
+            else None
+        )
+        raw_schema_version = payload.get("schemaVersion")
+        schema_version = (
+            str(raw_schema_version).strip()
+            if isinstance(raw_schema_version, str) and raw_schema_version.strip()
+            else "1.1"
+        )
 
         conn = getattr(tracker, "_conn", None)
         lock = getattr(tracker, "_lock", None)
@@ -1249,10 +1310,25 @@ def create_app(
                 conn.execute(
                     """
                     UPDATE signal_records
-                    SET signal_time = ?, price_time = ?, current_price = ?
+                    SET signal_time = ?,
+                        price_time = ?,
+                        current_price = ?,
+                        raw_power = ?,
+                        veto_reasons = ?,
+                        app_regime = ?,
+                        schema_version = ?
                     WHERE id = ?
                     """,
-                    (signal_time, price_time, current_price, rec_id),
+                    (
+                        signal_time,
+                        price_time,
+                        current_price,
+                        raw_power,
+                        veto_reasons_json,
+                        app_regime,
+                        schema_version,
+                        rec_id,
+                    ),
                 )
                 conn.commit()
         return int(rec_id), False
@@ -1293,7 +1369,11 @@ def create_app(
                 regime,
                 status,
                 COALESCE(signal_time, created_at) AS signal_time,
-                price_time
+                price_time,
+                raw_power,
+                veto_reasons,
+                app_regime,
+                schema_version
             FROM signal_records
             {where_sql}
             ORDER BY id DESC
@@ -1317,6 +1397,10 @@ def create_app(
                 status=str(r[9] or "PENDING"),
                 signalTime=r[10],
                 priceTime=r[11],
+                rawPower=int(r[12]) if r[12] is not None else None,
+                vetoReasons=_parse_veto_reasons_json(r[13]),
+                appRegime=r[14],
+                schemaVersion=r[15],
             )
             for r in rows
         ]

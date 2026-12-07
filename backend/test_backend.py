@@ -376,6 +376,7 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
                 "isIntradayBar",
                 "verdict",
                 "powerScore",
+                "rawPower",
                 "vetoCapped",
                 "vetoReasons",
                 "entryPrice",
@@ -425,7 +426,7 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
         )
         self.assertEqual(
             set(data["powerScore"].keys()),
-            {"pct", "rating", "vetoCapped", "vetoReasons"},
+            {"pct", "rawPower", "rating", "vetoCapped", "vetoReasons"},
         )
         self.assertEqual(
             set(data["cek"].keys()),
@@ -606,7 +607,7 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
         self.assertEqual(rep_data["totalRecords"], 3)
         self.assertNotIn("records", rep_data)
 
-        # Dedicated /api/tracker/records returns newest-first records with exact 12 fields
+        # Dedicated /api/tracker/records returns newest-first records with exact 16 fields (12 base + 4 additive telemetry)
         recs_resp = self.client.get("/api/tracker/records", params={"limit": 10})
         self.assertEqual(recs_resp.status_code, 200)
         recs_data = recs_resp.json()
@@ -628,6 +629,10 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
                 "status",
                 "signalTime",
                 "priceTime",
+                "rawPower",
+                "vetoReasons",
+                "appRegime",
+                "schemaVersion",
             },
         )
         self.assertEqual(newest["ticker"], "BBCA")
@@ -635,6 +640,8 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
         self.assertEqual(newest["currentPrice"], 9450.0)
         self.assertEqual(newest["signalTime"], "2026-12-08T09:30:00+07:00")
         self.assertEqual(newest["priceTime"], "2026-12-08")
+        self.assertEqual(newest["appRegime"], "RISK_ON")
+        self.assertEqual(newest["schemaVersion"], "1.1")
 
         # Polling with ?since=&status=&limit= filters cleanly
         rep_since = self.client.get(
@@ -651,6 +658,69 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
 
         # Limit > 500 rejected cleanly with 422
         self.assertEqual(self.client.get("/api/tracker/records", params={"limit": 501}).status_code, 422)
+
+    def test_tracker_record_additive_telemetry_roundtrip_and_legacy_nulls(self) -> None:
+        # 1) Legacy row inserted directly via frozen SignalTrackerStore (pre-1.1 columns remain NULL)
+        legacy_id = self.service.tracker.record(
+            {
+                "ticker": "ASII",
+                "verdict": "WAIT",
+                "powerScore": 59,
+                "entryPrice": 4900.0,
+                "stopLoss": 4700.0,
+                "takeProfit1": 5200.0,
+                "regime": "BEARISH",
+            }
+        )
+        self.assertGreater(legacy_id, 0)
+
+        # 2) Schema 1.1 record with additive telemetry fields
+        reasons = [
+            "Regime IHSG BEARISH: mode defensif, tahan beli agresif",
+            "Harga di atas zona beli (>2% dari entry)",
+        ]
+        payload = {
+            "ticker": "KLBF",
+            "verdict": "WAIT",
+            "powerScore": 59,
+            "currentPrice": 1480.0,
+            "entryPrice": 1440.0,
+            "stopLoss": 1390.0,
+            "takeProfit1": 1560.0,
+            "regime": "BEARISH",
+            "signalTime": "2026-12-07T18:00:00+07:00",
+            "priceTime": "2026-12-07",
+            "rawPower": 76,
+            "vetoReasons": reasons,
+            "appRegime": "BEARISH",
+            "schemaVersion": "1.1",
+        }
+        post_resp = self.client.post("/api/tracker/record", json=payload)
+        self.assertEqual(post_resp.status_code, 200)
+        self.assertEqual(post_resp.json()["updatedCount"], 1)
+
+        recs_resp = self.client.get("/api/tracker/records", params={"limit": 10})
+        self.assertEqual(recs_resp.status_code, 200)
+        records = recs_resp.json()["records"]
+        self.assertEqual(len(records), 2)
+
+        klbf = records[0]
+        self.assertEqual(klbf["ticker"], "KLBF")
+        self.assertEqual(klbf["verdict"], "WAIT")
+        self.assertEqual(klbf["powerScore"], 59)
+        self.assertEqual(klbf["rawPower"], 76)
+        self.assertEqual(klbf["vetoReasons"], reasons)
+        self.assertEqual(klbf["regime"], "BEARISH")
+        self.assertEqual(klbf["appRegime"], "BEARISH")
+        self.assertEqual(klbf["schemaVersion"], "1.1")
+
+        legacy = records[1]
+        self.assertEqual(legacy["ticker"], "ASII")
+        self.assertEqual(legacy["powerScore"], 59)
+        self.assertIsNone(legacy["rawPower"])
+        self.assertIsNone(legacy["vetoReasons"])
+        self.assertIsNone(legacy["appRegime"])
+        self.assertIsNone(legacy["schemaVersion"])
 
     def test_v1_corporate_actions_and_multi_year_fundamentals(self) -> None:
         ca = self.client.get("/api/v1/corporate-actions/BBCA")

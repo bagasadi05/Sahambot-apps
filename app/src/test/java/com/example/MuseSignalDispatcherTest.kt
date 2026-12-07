@@ -342,4 +342,67 @@ class MuseSignalDispatcherTest {
         }
         assertEquals("07 Dec 10:15 WIB", MuseSignalDispatcher.formatWibDisplay(utcCal.timeInMillis))
     }
+
+    @Test
+    fun buildRecordRequest_forwardsRawPowerVetoReasonsAppRegimeAndSchemaVersionOnBothOverloads() {
+        val t0 = 1_796_613_300_000L
+        val bearReasons = listOf("Regime IHSG BEARISH: mode defensif, tahan beli agresif")
+
+        val listItem = ScreenerItemDto(
+            ticker = "KLBF.JK",
+            price = 1480.0,
+            asOf = "2026-12-07",
+            verdict = "WAIT",
+            powerScore = 59,
+            rawPower = 74,
+            vetoCapped = true,
+            vetoReasons = bearReasons,
+            entryPrice = 1450.0,
+            stopLoss = 1390.0,
+            takeProfit1 = 1560.0
+        )
+        val fromList = MuseSignalDispatcher.buildRecordRequest(
+            item = listItem,
+            regime = " BEARISH ",
+            nowMillis = t0
+        )
+        assertEquals("KLBF", fromList.ticker)
+        assertEquals(59, fromList.powerScore)
+        assertEquals(74, fromList.rawPower)
+        assertEquals(bearReasons, fromList.vetoReasons)
+        assertEquals("BEARISH", fromList.regime)
+        assertEquals("BEARISH", fromList.appRegime)
+        assertEquals("1.1", fromList.schemaVersion)
+
+        val detailResp = StockDetailResponse(
+            ticker = "KLBF.JK",
+            asOf = "2026-12-07",
+            price = 1480.0,
+            powerScore = PowerScoreDto(
+                pct = 59,
+                rawPower = 74,
+                rating = "NEUTRAL",
+                vetoCapped = true,
+                vetoReasons = bearReasons
+            ),
+            cek = CekDto(verdict = "WAIT"),
+            levels = LevelsDto(
+                entryPullbackMa20 = 1450.0,
+                sl1xAtr = 1390.0,
+                tp1 = 1560.0
+            )
+        )
+        val fromDetail = MuseSignalDispatcher.buildRecordRequest(
+            detail = detailResp,
+            regime = "BEARISH",
+            nowMillis = t0
+        )
+        assertEquals("KLBF", fromDetail.ticker)
+        assertEquals(59, fromDetail.powerScore)
+        assertEquals(74, fromDetail.rawPower)
+        assertEquals(bearReasons, fromDetail.vetoReasons)
+        assertEquals("BEARISH", fromDetail.regime)
+        assertEquals("BEARISH", fromDetail.appRegime)
+        assertEquals("1.1", fromDetail.schemaVersion)
+    }
 }

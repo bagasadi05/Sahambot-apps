@@ -1844,6 +1844,7 @@ class IDXMarketDataService:
             "changePercent": change_pct,
             "powerScore": {
                 "pct": final_power,
+                "rawPower": raw_power,
                 "rating": rating,
                 "vetoCapped": veto_capped,
                 "vetoReasons": veto_reasons,
@@ -2054,6 +2055,7 @@ class IDXMarketDataService:
                     "isIntradayBar": analyzed["isIntradayBar"],
                     "verdict": verdict,
                     "powerScore": (analyzed["powerScore"] or {}).get("pct"),
+                    "rawPower": (analyzed["powerScore"] or {}).get("rawPower"),
                     "vetoCapped": bool((analyzed["powerScore"] or {}).get("vetoCapped")),
                     "vetoReasons": (analyzed["powerScore"] or {}).get("vetoReasons") or [],
                     "entryPrice": (analyzed["levels"] or {}).get("entryPullbackMa20"),

@@ -195,6 +195,7 @@ data class ScreenerItemDto(
     val isIntradayBar: Boolean = false,
     val verdict: String? = null,
     val powerScore: Int? = null,
+    val rawPower: Int? = null,
     val vetoCapped: Boolean = false,
     val vetoReasons: List<String> = emptyList(),
     val entryPrice: Double? = null,
@@ -318,6 +319,7 @@ data class BacktestSummaryDto(
 @JsonClass(generateAdapter = true)
 data class PowerScoreDto(
     val pct: Int? = null,
+    val rawPower: Int? = null,
     val rating: String? = null,
     val vetoCapped: Boolean = false,
     val vetoReasons: List<String> = emptyList()
@@ -441,7 +443,11 @@ data class TrackerSignalRecordDto(
     val regime: String? = null,
     val status: String = "PENDING",
     val signalTime: String? = null,
-    val priceTime: String? = null
+    val priceTime: String? = null,
+    val rawPower: Int? = null,
+    val vetoReasons: List<String>? = null,
+    val appRegime: String? = null,
+    val schemaVersion: String? = null
 )
 
 @Immutable
@@ -489,7 +495,11 @@ data class TrackerRecordRequest(
     val takeProfit1: Double? = null,
     val regime: String? = null,
     val signalTime: String? = null,
-    val priceTime: String? = null
+    val priceTime: String? = null,
+    val rawPower: Int? = null,
+    val vetoReasons: List<String>? = null,
+    val appRegime: String? = null,
+    val schemaVersion: String = "1.1"
 )
 
 @Immutable

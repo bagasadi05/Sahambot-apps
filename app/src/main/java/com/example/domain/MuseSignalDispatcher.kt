@@ -196,6 +196,8 @@ object MuseSignalDispatcher {
         return DetailDedupDecision.AlreadySent(prev)
     }
 
+    const val TRACKER_SCHEMA_VERSION: String = "1.1"
+
     fun buildRecordRequest(
         item: ScreenerItemDto,
         regime: String?,
@@ -205,6 +207,10 @@ object MuseSignalDispatcher {
         val cleanTicker = normalizeTicker(item.ticker)
         val priceTime = item.asOf?.trim()?.takeIf { it.isNotEmpty() }
             ?: fallbackPriceTime?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanRegime = regime?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanVetoReasons = item.vetoReasons
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
         return TrackerRecordRequest(
             ticker = cleanTicker,
             verdict = item.verdict?.trim()?.takeIf { it.isNotEmpty() },
@@ -213,9 +219,13 @@ object MuseSignalDispatcher {
             entryPrice = (item.entryPrice ?: item.price)?.takeIf { it.isFinite() && it > 0.0 },
             stopLoss = item.stopLoss?.takeIf { it.isFinite() && it > 0.0 },
             takeProfit1 = item.takeProfit1?.takeIf { it.isFinite() && it > 0.0 },
-            regime = regime?.trim()?.takeIf { it.isNotEmpty() },
+            regime = cleanRegime,
             signalTime = formatWibIso(nowMillis),
-            priceTime = priceTime
+            priceTime = priceTime,
+            rawPower = item.rawPower,
+            vetoReasons = cleanVetoReasons,
+            appRegime = cleanRegime,
+            schemaVersion = TRACKER_SCHEMA_VERSION
         )
     }
 
@@ -228,6 +238,10 @@ object MuseSignalDispatcher {
         val cleanTicker = normalizeTicker(detail.ticker)
         val priceTime = detail.asOf?.trim()?.takeIf { it.isNotEmpty() }
             ?: fallbackPriceTime?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanRegime = regime?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanVetoReasons = detail.powerScore?.vetoReasons
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
         return TrackerRecordRequest(
             ticker = cleanTicker,
             verdict = detail.cek?.verdict?.trim()?.takeIf { it.isNotEmpty() },
@@ -236,9 +250,13 @@ object MuseSignalDispatcher {
             entryPrice = (detail.levels?.entryPullbackMa20 ?: detail.price)?.takeIf { it.isFinite() && it > 0.0 },
             stopLoss = detail.levels?.sl1xAtr?.takeIf { it.isFinite() && it > 0.0 },
             takeProfit1 = detail.levels?.tp1?.takeIf { it.isFinite() && it > 0.0 },
-            regime = regime?.trim()?.takeIf { it.isNotEmpty() },
+            regime = cleanRegime,
             signalTime = formatWibIso(nowMillis),
-            priceTime = priceTime
+            priceTime = priceTime,
+            rawPower = detail.powerScore?.rawPower,
+            vetoReasons = cleanVetoReasons,
+            appRegime = cleanRegime,
+            schemaVersion = TRACKER_SCHEMA_VERSION
         )
     }
 
