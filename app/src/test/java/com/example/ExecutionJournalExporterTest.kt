@@ -265,6 +265,57 @@ class ExecutionJournalExporterTest {
     }
 
     @Test
+    fun `exportToCsv neutralizes CWE-1236 formula injection on text columns while keeping numeric columns unprefixed`() {
+        val maliciousTrade = sampleTrade(
+            id = 99L,
+            ticker = "=HYPERLINK(\"http://evil.example\")",
+            name = "  +cmd|' /C calc'!A0",
+            realizedPnlIdr = -250_000.0,
+            realizedPnlPct = -2.5,
+            maePct = -3.75,
+            rMultiple = -1.25,
+            alphaVsIhsgPct = -4.1,
+            thesisSummary = "@SUM(1+1)",
+            notes = "\t-2+3"
+        )
+        val crTrade = sampleTrade(
+            id = 100L,
+            ticker = "-BBCA",
+            name = "\r=1+1",
+            thesisSummary = "   \t=IMPORTXML()",
+            notes = "Normal note"
+        )
+
+        val csv = ExecutionJournalExporter.exportToCsv(listOf(maliciousTrade, crTrade), includeBom = false)
+        assertTrue(csv.contains("\"'=HYPERLINK(\"\"http://evil.example\"\")\""))
+        assertTrue(csv.contains("'  +cmd|' /C calc'!A0"))
+        assertTrue(csv.contains("'@SUM(1+1)"))
+        assertTrue(csv.contains("'\t-2+3"))
+        assertTrue(csv.contains("'-BBCA"))
+        assertTrue(csv.contains("\"'\r=1+1\""))
+        assertTrue(csv.contains("'   \t=IMPORTXML()"))
+        // Negative numeric columns must remain unprefixed so spreadsheets keep numeric typing
+        assertTrue(csv.contains(",-250000.00,-2.5000,"))
+        assertTrue(csv.contains(",-3.7500,"))
+        assertTrue(csv.contains(",-1.2500,-4.1000,"))
+        assertFalse(csv.contains("'-250000.00"))
+        assertFalse(csv.contains("'-3.7500"))
+    }
+
+    @Test
+    fun `filterTradesForMonth returns only trades matching active monthLabel`() {
+        val trades = listOf(
+            sampleTrade(id = 1L, ticker = "BBCA", sellDateWib = "2026-12-03"),
+            sampleTrade(id = 2L, ticker = "TLKM", sellDateWib = "2026-11-18"),
+            sampleTrade(id = 3L, ticker = "BRIS", sellDateWib = "", buyDateWib = "2026-12-01")
+        )
+        val decTrades = ExecutionJournalExporter.filterTradesForMonth(trades, "2026-12")
+        assertEquals(listOf(1L, 3L), decTrades.map { it.id })
+        val novTrades = ExecutionJournalExporter.filterTradesForMonth(trades, "2026-11")
+        assertEquals(listOf(2L), novTrades.map { it.id })
+    }
+
+    @Test
     fun `formatMonthLabelId formats YYYY-MM into Indonesian short month label`() {
         assertEquals("Des 2026", ExecutionJournalExporter.formatMonthLabelId("2026-12"))
         assertEquals("Mei 2026", ExecutionJournalExporter.formatMonthLabelId("2026-05"))

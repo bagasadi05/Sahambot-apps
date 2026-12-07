@@ -15,8 +15,11 @@ import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
 
 data class CloudSyncSnapshot(
@@ -27,7 +30,15 @@ data class CloudSyncSnapshot(
     val priceAlerts: List<PriceAlertEntity> = emptyList(),
     val syariahOverrides: List<SyariahOverrideEntity> = emptyList(),
     val positionUpdatedAtMillis: Map<String, Long> = emptyMap(),
-    val alertUpdatedAtMillis: Map<String, Long> = emptyMap()
+    val alertUpdatedAtMillis: Map<String, Long> = emptyMap(),
+    val remoteDocsByCollection: Map<String, Map<String, Map<String, Any?>>> = emptyMap()
+)
+
+internal data class PendingCloudWrite(
+    val collection: String,
+    val docId: String,
+    val payload: Map<String, Any>,
+    val merge: Boolean
 )
 
 data class CloudSyncResult(
@@ -45,6 +56,141 @@ class CloudSyncRepository(
             context.applicationContext.getString(R.string.firestore_database_id)
         )
     )
+
+    companion object {
+        internal const val MAX_BATCH_OPS = 450
+        internal const val COL_WATCHLIST = "watchlist"
+        internal const val COL_POSITIONS = "positions"
+        internal const val COL_REALIZED_TRADES = "realized_trades"
+        internal const val COL_DIVIDENDS = "dividends"
+        internal const val COL_PRICE_ALERTS = "price_alerts"
+        internal const val COL_SYARIAH_OVERRIDES = "syariah_overrides"
+
+        internal fun planPushWrites(
+            uid: String,
+            local: CloudSyncSnapshot,
+            remoteDocs: Map<String, Map<String, Map<String, Any?>>>
+        ): List<PendingCloudWrite> {
+            val writes = mutableListOf<PendingCloudWrite>()
+
+            fun enqueueIfChanged(
+                collection: String,
+                docId: String,
+                createMap: Map<String, Any>,
+                updateMap: Map<String, Any>
+            ) {
+                val existingRemote = remoteDocs[collection]?.get(docId)
+                if (existingRemote == null) {
+                    writes.add(
+                        PendingCloudWrite(
+                            collection = collection,
+                            docId = docId,
+                            payload = createMap,
+                            merge = false
+                        )
+                    )
+                } else if (CloudPayloadBuilder.hasRemoteDiff(existingRemote, updateMap)) {
+                    writes.add(
+                        PendingCloudWrite(
+                            collection = collection,
+                            docId = docId,
+                            payload = updateMap,
+                            merge = true
+                        )
+                    )
+                }
+            }
+
+            for (item in local.watchlist) {
+                enqueueIfChanged(
+                    collection = COL_WATCHLIST,
+                    docId = CloudPayloadBuilder.sanitizeDocId(item.ticker),
+                    createMap = CloudPayloadBuilder.watchlistCreateMap(uid, item),
+                    updateMap = CloudPayloadBuilder.watchlistUpdateMap(item)
+                )
+            }
+            for (item in local.positions) {
+                enqueueIfChanged(
+                    collection = COL_POSITIONS,
+                    docId = CloudPayloadBuilder.sanitizeDocId("pos_${item.ticker}_${item.createdAt}"),
+                    createMap = CloudPayloadBuilder.positionCreateMap(uid, item),
+                    updateMap = CloudPayloadBuilder.positionUpdateMap(item)
+                )
+            }
+            for (item in local.realizedTrades) {
+                enqueueIfChanged(
+                    collection = COL_REALIZED_TRADES,
+                    docId = CloudPayloadBuilder.sanitizeDocId("tr_${item.ticker}_${item.closedAt}"),
+                    createMap = CloudPayloadBuilder.realizedTradeCreateMap(uid, item),
+                    updateMap = CloudPayloadBuilder.realizedTradeUpdateMap(item)
+                )
+            }
+            for (item in local.dividends) {
+                enqueueIfChanged(
+                    collection = COL_DIVIDENDS,
+                    docId = CloudPayloadBuilder.sanitizeDocId("div_${item.ticker}_${item.recordedAt}"),
+                    createMap = CloudPayloadBuilder.dividendCreateMap(uid, item),
+                    updateMap = CloudPayloadBuilder.dividendUpdateMap(item)
+                )
+            }
+            for (item in local.priceAlerts) {
+                enqueueIfChanged(
+                    collection = COL_PRICE_ALERTS,
+                    docId = CloudPayloadBuilder.sanitizeDocId("al_${item.ticker}_${item.createdAt}"),
+                    createMap = CloudPayloadBuilder.priceAlertCreateMap(uid, item),
+                    updateMap = CloudPayloadBuilder.priceAlertUpdateMap(item)
+                )
+            }
+            for (item in local.syariahOverrides) {
+                enqueueIfChanged(
+                    collection = COL_SYARIAH_OVERRIDES,
+                    docId = CloudPayloadBuilder.sanitizeDocId(item.ticker),
+                    createMap = CloudPayloadBuilder.syariahOverrideCreateMap(uid, item),
+                    updateMap = CloudPayloadBuilder.syariahOverrideUpdateMap(item)
+                )
+            }
+            return writes
+        }
+
+        internal fun chunkWrites(
+            writes: List<PendingCloudWrite>,
+            maxOpsPerBatch: Int = MAX_BATCH_OPS
+        ): List<List<PendingCloudWrite>> {
+            if (writes.isEmpty()) return emptyList()
+            val safeLimit = maxOpsPerBatch.coerceIn(1, MAX_BATCH_OPS)
+            return writes.chunked(safeLimit)
+        }
+    }
+
+    private data class PulledQuerySnapshots(
+        val watchlist: QuerySnapshot,
+        val positions: QuerySnapshot,
+        val realized: QuerySnapshot,
+        val dividends: QuerySnapshot,
+        val alerts: QuerySnapshot,
+        val overrides: QuerySnapshot
+    )
+
+    private suspend fun fetchAllSubcollectionsParallel(userDoc: DocumentReference): PulledQuerySnapshots =
+        coroutineScope {
+            val watchlistDeferred = async { userDoc.collection(COL_WATCHLIST).get().await() }
+            val positionsDeferred = async { userDoc.collection(COL_POSITIONS).get().await() }
+            val realizedDeferred = async { userDoc.collection(COL_REALIZED_TRADES).get().await() }
+            val dividendsDeferred = async { userDoc.collection(COL_DIVIDENDS).get().await() }
+            val alertsDeferred = async { userDoc.collection(COL_PRICE_ALERTS).get().await() }
+            val overridesDeferred = async { userDoc.collection(COL_SYARIAH_OVERRIDES).get().await() }
+            PulledQuerySnapshots(
+                watchlist = watchlistDeferred.await(),
+                positions = positionsDeferred.await(),
+                realized = realizedDeferred.await(),
+                dividends = dividendsDeferred.await(),
+                alerts = alertsDeferred.await(),
+                overrides = overridesDeferred.await()
+            )
+        }
+
+    private fun extractRemoteDocMap(snapshot: QuerySnapshot): Map<String, Map<String, Any?>> =
+        snapshot.documents.associate { doc -> doc.id to (doc.data ?: emptyMap()) }
 
     private fun requireUserId(): String {
         val uid = auth.currentUser?.uid
@@ -122,14 +268,15 @@ class CloudSyncRepository(
         return try {
             val uid = requireUserId()
             val userDoc = db.collection("users").document(uid)
+            currentPath = "users/$uid/*"
 
-            currentPath = "users/$uid/watchlist"
-            val watchlist = userDoc.collection("watchlist").get().await()
+            val snaps = fetchAllSubcollectionsParallel(userDoc)
+
+            val watchlist = snaps.watchlist
                 .toObjects(CloudWatchlistItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 .map { it.toEntity() }
 
-            currentPath = "users/$uid/positions"
-            val cloudPositions = userDoc.collection("positions").get().await()
+            val cloudPositions = snaps.positions
                 .toObjects(CloudPositionItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             val positionUpdatedAtMillis = HashMap<String, Long>(cloudPositions.size)
             val positions = cloudPositions.map { cloudItem ->
@@ -143,18 +290,15 @@ class CloudSyncRepository(
                 entity
             }
 
-            currentPath = "users/$uid/realized_trades"
-            val realized = userDoc.collection("realized_trades").get().await()
+            val realized = snaps.realized
                 .toObjects(CloudRealizedTradeItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 .map { it.toEntity() }
 
-            currentPath = "users/$uid/dividends"
-            val dividends = userDoc.collection("dividends").get().await()
+            val dividends = snaps.dividends
                 .toObjects(CloudDividendItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 .map { it.toEntity() }
 
-            currentPath = "users/$uid/price_alerts"
-            val cloudAlerts = userDoc.collection("price_alerts").get().await()
+            val cloudAlerts = snaps.alerts
                 .toObjects(CloudPriceAlertItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             val alertUpdatedAtMillis = HashMap<String, Long>(cloudAlerts.size)
             val alerts = cloudAlerts.map { cloudItem ->
@@ -168,10 +312,18 @@ class CloudSyncRepository(
                 entity
             }
 
-            currentPath = "users/$uid/syariah_overrides"
-            val overrides = userDoc.collection("syariah_overrides").get().await()
+            val overrides = snaps.overrides
                 .toObjects(CloudSyariahOverrideItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 .map { it.toEntity() }
+
+            val remoteDocsByCollection = mapOf(
+                COL_WATCHLIST to extractRemoteDocMap(snaps.watchlist),
+                COL_POSITIONS to extractRemoteDocMap(snaps.positions),
+                COL_REALIZED_TRADES to extractRemoteDocMap(snaps.realized),
+                COL_DIVIDENDS to extractRemoteDocMap(snaps.dividends),
+                COL_PRICE_ALERTS to extractRemoteDocMap(snaps.alerts),
+                COL_SYARIAH_OVERRIDES to extractRemoteDocMap(snaps.overrides)
+            )
 
             Result.success(
                 CloudSyncSnapshot(
@@ -182,7 +334,8 @@ class CloudSyncRepository(
                     priceAlerts = alerts,
                     syariahOverrides = overrides,
                     positionUpdatedAtMillis = positionUpdatedAtMillis,
-                    alertUpdatedAtMillis = alertUpdatedAtMillis
+                    alertUpdatedAtMillis = alertUpdatedAtMillis,
+                    remoteDocsByCollection = remoteDocsByCollection
                 )
             )
         } catch (e: CancellationException) {
@@ -193,99 +346,50 @@ class CloudSyncRepository(
         }
     }
 
-    suspend fun pushAll(local: CloudSyncSnapshot): Result<Int> {
+    suspend fun pushAll(
+        local: CloudSyncSnapshot,
+        pulledRemoteDocs: Map<String, Map<String, Map<String, Any?>>>? = null
+    ): Result<Int> {
         var currentPath = "users/unauthenticated"
         return try {
             val uid = requireUserId()
-            ensureUserProfile().getOrThrow()
             val userDoc = db.collection("users").document(uid)
-            var count = 0
+            currentPath = "users/$uid/*"
 
-            for (item in local.watchlist) {
-                val docId = CloudPayloadBuilder.sanitizeDocId(item.ticker)
-                val ref = userDoc.collection("watchlist").document(docId)
-                currentPath = ref.path
-                if (upsertIfChanged(
-                        ref = ref,
-                        createMap = CloudPayloadBuilder.watchlistCreateMap(uid, item),
-                        updateMap = CloudPayloadBuilder.watchlistUpdateMap(item)
-                    )
-                ) {
-                    count++
-                }
+            val remoteDocs = pulledRemoteDocs ?: run {
+                val snaps = fetchAllSubcollectionsParallel(userDoc)
+                mapOf(
+                    COL_WATCHLIST to extractRemoteDocMap(snaps.watchlist),
+                    COL_POSITIONS to extractRemoteDocMap(snaps.positions),
+                    COL_REALIZED_TRADES to extractRemoteDocMap(snaps.realized),
+                    COL_DIVIDENDS to extractRemoteDocMap(snaps.dividends),
+                    COL_PRICE_ALERTS to extractRemoteDocMap(snaps.alerts),
+                    COL_SYARIAH_OVERRIDES to extractRemoteDocMap(snaps.overrides)
+                )
             }
 
-            for (item in local.positions) {
-                val docId = CloudPayloadBuilder.sanitizeDocId("pos_${item.ticker}_${item.createdAt}")
-                val ref = userDoc.collection("positions").document(docId)
-                currentPath = ref.path
-                if (upsertIfChanged(
-                        ref = ref,
-                        createMap = CloudPayloadBuilder.positionCreateMap(uid, item),
-                        updateMap = CloudPayloadBuilder.positionUpdateMap(item)
-                    )
-                ) {
-                    count++
-                }
+            val pendingWrites = planPushWrites(uid, local, remoteDocs)
+            if (pendingWrites.isEmpty()) {
+                return Result.success(0)
             }
 
-            for (item in local.realizedTrades) {
-                val docId = CloudPayloadBuilder.sanitizeDocId("tr_${item.ticker}_${item.closedAt}")
-                val ref = userDoc.collection("realized_trades").document(docId)
-                currentPath = ref.path
-                if (upsertIfChanged(
-                        ref = ref,
-                        createMap = CloudPayloadBuilder.realizedTradeCreateMap(uid, item),
-                        updateMap = CloudPayloadBuilder.realizedTradeUpdateMap(item)
-                    )
-                ) {
-                    count++
+            ensureUserProfile().getOrThrow()
+
+            for (chunk in chunkWrites(pendingWrites, MAX_BATCH_OPS)) {
+                val batch = db.batch()
+                for (op in chunk) {
+                    val ref = userDoc.collection(op.collection).document(op.docId)
+                    currentPath = ref.path
+                    if (op.merge) {
+                        batch.set(ref, op.payload, SetOptions.merge())
+                    } else {
+                        batch.set(ref, op.payload)
+                    }
                 }
+                batch.commit().await()
             }
 
-            for (item in local.dividends) {
-                val docId = CloudPayloadBuilder.sanitizeDocId("div_${item.ticker}_${item.recordedAt}")
-                val ref = userDoc.collection("dividends").document(docId)
-                currentPath = ref.path
-                if (upsertIfChanged(
-                        ref = ref,
-                        createMap = CloudPayloadBuilder.dividendCreateMap(uid, item),
-                        updateMap = CloudPayloadBuilder.dividendUpdateMap(item)
-                    )
-                ) {
-                    count++
-                }
-            }
-
-            for (item in local.priceAlerts) {
-                val docId = CloudPayloadBuilder.sanitizeDocId("al_${item.ticker}_${item.createdAt}")
-                val ref = userDoc.collection("price_alerts").document(docId)
-                currentPath = ref.path
-                if (upsertIfChanged(
-                        ref = ref,
-                        createMap = CloudPayloadBuilder.priceAlertCreateMap(uid, item),
-                        updateMap = CloudPayloadBuilder.priceAlertUpdateMap(item)
-                    )
-                ) {
-                    count++
-                }
-            }
-
-            for (item in local.syariahOverrides) {
-                val docId = CloudPayloadBuilder.sanitizeDocId(item.ticker)
-                val ref = userDoc.collection("syariah_overrides").document(docId)
-                currentPath = ref.path
-                if (upsertIfChanged(
-                        ref = ref,
-                        createMap = CloudPayloadBuilder.syariahOverrideCreateMap(uid, item),
-                        updateMap = CloudPayloadBuilder.syariahOverrideUpdateMap(item)
-                    )
-                ) {
-                    count++
-                }
-            }
-
-            Result.success(count)
+            Result.success(pendingWrites.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

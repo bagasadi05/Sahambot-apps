@@ -154,8 +154,12 @@ def create_admin_router(
 
         tickers = _validate_admin_tickers(req.tickers) if req.tickers else _default_syariah_core_tickers(60)
         lock = _acquire_admin_job(admin_job_locks, "backfill")
-        engine = SahamBotEngine(svc)
-        bg.add_task(_run_locked_admin_job, lock, replay_history, tickers, engine, req.months, req.stepBars)
+        try:
+            engine = SahamBotEngine(svc)
+            bg.add_task(_run_locked_admin_job, lock, replay_history, tickers, engine, req.months, req.stepBars)
+        except Exception:
+            lock.release()
+            raise
         return {
             "status": "backfill_started",
             "n_tickers": len(tickers),
@@ -214,10 +218,14 @@ def create_admin_router(
         tickers = _validate_admin_tickers(req.tickers) if req.tickers else _default_syariah_core_tickers(scan_lim)
         lock = _acquire_admin_job(admin_job_locks, "live-scan")
         job_id = f"live-scan-{uuid.uuid4().hex[:12]}"
-        effective_sb = sb or StockbitProvider()
+        try:
+            effective_sb = sb or StockbitProvider()
+        except Exception:
+            lock.release()
+            raise
 
         if sync:
-            ev_q: queue.Queue[Optional[dict[str, Any]]] = queue.Queue()
+            ev_q: queue.Queue[Optional[dict[str, Any]]] = queue.Queue(maxsize=256)
             heartbeat_sec = float(safe_int_env("LIVE_SCAN_HEARTBEAT_SECONDS", 15, minimum=1, maximum=45))
             supports_cb = False
             try:
@@ -228,13 +236,32 @@ def create_admin_router(
             except (TypeError, ValueError):
                 supports_cb = False
 
+            def _put_progress_nonblocking(ev: dict[str, Any]) -> None:
+                try:
+                    ev_q.put_nowait(ev)
+                except queue.Full:
+                    pass
+
+            def _put_terminal_nonblocking(item: Optional[dict[str, Any]]) -> None:
+                try:
+                    ev_q.put_nowait(item)
+                except queue.Full:
+                    try:
+                        ev_q.get_nowait()
+                    except queue.Empty:
+                        pass
+                    try:
+                        ev_q.put_nowait(item)
+                    except queue.Full:
+                        pass
+
             def _sync_worker() -> None:
                 try:
                     kwargs: Dict[str, Any] = {"stockbit_provider": effective_sb}
                     if supports_cb:
-                        kwargs["progress_callback"] = lambda ev: ev_q.put(ev)
+                        kwargs["progress_callback"] = _put_progress_nonblocking
                     res = run_daily_live_scan(tickers, svc, **kwargs)
-                    ev_q.put(
+                    _put_terminal_nonblocking(
                         {
                             "event": "completed",
                             "status": "live_scan_completed",
@@ -244,7 +271,7 @@ def create_admin_router(
                         }
                     )
                 except Exception as exc:
-                    ev_q.put(
+                    _put_terminal_nonblocking(
                         {
                             "event": "error",
                             "status": "live_scan_error",
@@ -253,12 +280,17 @@ def create_admin_router(
                         }
                     )
                 finally:
-                    ev_q.put(None)
+                    _put_terminal_nonblocking(None)
+                    lock.release()
 
             worker_thread = threading.Thread(
                 target=_sync_worker, name=f"sahambot-{job_id}", daemon=True
             )
-            worker_thread.start()
+            try:
+                worker_thread.start()
+            except Exception:
+                lock.release()
+                raise
 
             def _ndjson_stream():
                 try:
@@ -289,7 +321,6 @@ def create_admin_router(
                         yield json.dumps(item, ensure_ascii=False) + "\n"
                 finally:
                     worker_thread.join(timeout=5.0)
-                    lock.release()
 
             return StreamingResponse(
                 _ndjson_stream(),
@@ -297,14 +328,18 @@ def create_admin_router(
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
 
-        bg.add_task(
-            _run_locked_admin_job,
-            lock,
-            run_daily_live_scan,
-            tickers,
-            svc,
-            stockbit_provider=effective_sb,
-        )
+        try:
+            bg.add_task(
+                _run_locked_admin_job,
+                lock,
+                run_daily_live_scan,
+                tickers,
+                svc,
+                stockbit_provider=effective_sb,
+            )
+        except Exception:
+            lock.release()
+            raise
         return JSONResponse(
             status_code=status.HTTP_202_ACCEPTED,
             content={

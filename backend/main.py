@@ -392,21 +392,36 @@ class TrackerReportResponse(BaseModel):
     byRegime: Dict[str, RegimeBreakdownDto] = Field(default_factory=dict)
 
 
+_MAX_VETO_REASONS = 32
+_MAX_VETO_REASON_LEN = 160
+
+
 class TrackerRecordRequest(BaseModel):
     ticker: str
-    verdict: Optional[str] = None
+    verdict: Optional[str] = Field(default=None, max_length=64)
     powerScore: Optional[int] = None
     currentPrice: Optional[float] = None
     entryPrice: Optional[float] = None
     stopLoss: Optional[float] = None
     takeProfit1: Optional[float] = None
-    regime: Optional[str] = None
+    regime: Optional[str] = Field(default=None, max_length=64)
     signalTime: Optional[str] = Field(default=None, max_length=64)
     priceTime: Optional[str] = Field(default=None, max_length=64)
     rawPower: Optional[int] = None
     vetoReasons: Optional[List[str]] = None
     appRegime: Optional[str] = Field(default=None, max_length=64)
     schemaVersion: Optional[str] = Field(default="1.1", max_length=16)
+
+    @pydantic.validator("vetoReasons")
+    def _validate_veto_reasons(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+        if v is None:
+            return None
+        if len(v) > _MAX_VETO_REASONS:
+            raise ValueError(f"vetoReasons maksimal {_MAX_VETO_REASONS} item")
+        for item in v:
+            if len(item) > _MAX_VETO_REASON_LEN:
+                raise ValueError(f"Setiap item vetoReasons maksimal {_MAX_VETO_REASON_LEN} karakter")
+        return v
 
 
 class TrackerActionResponse(BaseModel):
@@ -1187,40 +1202,43 @@ def create_app(
                 detail=f"Gagal mengambil detail saham {norm}: {_sanitize_error_detail(exc)}",
             )
 
+    _tracker_muse_lock = threading.Lock()
+    _migrated_tracker_conn_ids: set[int] = set()
+
     def _ensure_tracker_muse_columns(tracker: object) -> None:
         conn = getattr(tracker, "_conn", None)
         lock = getattr(tracker, "_lock", None)
         if conn is None or lock is None:
             return
+        conn_id = id(conn)
+        if conn_id in _migrated_tracker_conn_ids:
+            return
         with lock:
+            if conn_id in _migrated_tracker_conn_ids:
+                return
             cols = {
                 row[1]
                 for row in conn.execute("PRAGMA table_info(signal_records)").fetchall()
             }
-            changed = False
             if "signal_time" not in cols:
                 conn.execute("ALTER TABLE signal_records ADD COLUMN signal_time TEXT")
-                changed = True
             if "price_time" not in cols:
                 conn.execute("ALTER TABLE signal_records ADD COLUMN price_time TEXT")
-                changed = True
             if "current_price" not in cols:
                 conn.execute("ALTER TABLE signal_records ADD COLUMN current_price REAL")
-                changed = True
             if "raw_power" not in cols:
                 conn.execute("ALTER TABLE signal_records ADD COLUMN raw_power INTEGER")
-                changed = True
             if "veto_reasons" not in cols:
                 conn.execute("ALTER TABLE signal_records ADD COLUMN veto_reasons TEXT")
-                changed = True
             if "app_regime" not in cols:
                 conn.execute("ALTER TABLE signal_records ADD COLUMN app_regime TEXT")
-                changed = True
             if "schema_version" not in cols:
                 conn.execute("ALTER TABLE signal_records ADD COLUMN schema_version TEXT")
-                changed = True
-            if changed:
-                conn.commit()
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_signal_records_ticker_id ON signal_records(ticker, id DESC)"
+            )
+            conn.commit()
+            _migrated_tracker_conn_ids.add(conn_id)
 
     def _parse_veto_reasons_json(raw: object) -> Optional[List[str]]:
         if raw is None:
@@ -1247,19 +1265,18 @@ def create_app(
 
         Returns (record_id, deduped). Never modifies providers.py.
         """
-        _ensure_tracker_muse_columns(tracker)
         ticker = normalize_ticker(payload["ticker"])
         raw_verdict = payload.get("verdict")
-        verdict_norm = str(raw_verdict).strip().upper() if raw_verdict is not None else ""
+        verdict_norm = str(raw_verdict).strip().upper()[:64] if raw_verdict is not None else ""
         raw_sig_time = payload.get("signalTime")
         signal_time = (
-            str(raw_sig_time).strip()
+            str(raw_sig_time).strip()[:64]
             if isinstance(raw_sig_time, str) and raw_sig_time.strip()
             else now_wib_iso()
         )
         raw_price_time = payload.get("priceTime")
         price_time = (
-            str(raw_price_time).strip()
+            str(raw_price_time).strip()[:64]
             if isinstance(raw_price_time, str) and raw_price_time.strip()
             else None
         )
@@ -1268,7 +1285,10 @@ def create_app(
         raw_power = int(raw_power_val) if raw_power_val is not None else None
         raw_veto_reasons = payload.get("vetoReasons")
         veto_reasons_json = (
-            json.dumps([str(x) for x in raw_veto_reasons], ensure_ascii=False)
+            json.dumps(
+                [str(x)[:_MAX_VETO_REASON_LEN] for x in raw_veto_reasons[:_MAX_VETO_REASONS]],
+                ensure_ascii=False,
+            )
             if isinstance(raw_veto_reasons, list)
             else None
         )
@@ -1276,62 +1296,64 @@ def create_app(
         if not (isinstance(raw_app_regime, str) and raw_app_regime.strip()):
             raw_app_regime = payload.get("regime")
         app_regime = (
-            str(raw_app_regime).strip()
+            str(raw_app_regime).strip()[:64]
             if isinstance(raw_app_regime, str) and raw_app_regime.strip()
             else None
         )
         raw_schema_version = payload.get("schemaVersion")
         schema_version = (
-            str(raw_schema_version).strip()
+            str(raw_schema_version).strip()[:16]
             if isinstance(raw_schema_version, str) and raw_schema_version.strip()
             else "1.1"
         )
 
         conn = getattr(tracker, "_conn", None)
         lock = getattr(tracker, "_lock", None)
-        if conn is not None and lock is not None and price_time is not None:
-            with lock:
-                latest = conn.execute(
-                    """
-                    SELECT id, COALESCE(UPPER(TRIM(verdict)), ''), COALESCE(price_time, '')
-                    FROM signal_records
-                    WHERE ticker = ?
-                    ORDER BY id DESC
-                    LIMIT 1
-                    """,
-                    (ticker,),
-                ).fetchone()
-                if latest is not None and latest[1] == verdict_norm and latest[2] == price_time:
-                    return int(latest[0]), True
+        with _tracker_muse_lock:
+            _ensure_tracker_muse_columns(tracker)
+            if conn is not None and lock is not None and price_time is not None:
+                with lock:
+                    latest = conn.execute(
+                        """
+                        SELECT id, COALESCE(UPPER(TRIM(verdict)), ''), COALESCE(price_time, '')
+                        FROM signal_records
+                        WHERE ticker = ?
+                        ORDER BY id DESC
+                        LIMIT 1
+                        """,
+                        (ticker,),
+                    ).fetchone()
+                    if latest is not None and latest[1] == verdict_norm and latest[2] == price_time:
+                        return int(latest[0]), True
 
-        rec_id = tracker.record(payload)  # type: ignore[attr-defined]
-        if conn is not None and lock is not None:
-            with lock:
-                conn.execute(
-                    """
-                    UPDATE signal_records
-                    SET signal_time = ?,
-                        price_time = ?,
-                        current_price = ?,
-                        raw_power = ?,
-                        veto_reasons = ?,
-                        app_regime = ?,
-                        schema_version = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        signal_time,
-                        price_time,
-                        current_price,
-                        raw_power,
-                        veto_reasons_json,
-                        app_regime,
-                        schema_version,
-                        rec_id,
-                    ),
-                )
-                conn.commit()
-        return int(rec_id), False
+            rec_id = tracker.record(payload)  # type: ignore[attr-defined]
+            if conn is not None and lock is not None:
+                with lock:
+                    conn.execute(
+                        """
+                        UPDATE signal_records
+                        SET signal_time = ?,
+                            price_time = ?,
+                            current_price = ?,
+                            raw_power = ?,
+                            veto_reasons = ?,
+                            app_regime = ?,
+                            schema_version = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            signal_time,
+                            price_time,
+                            current_price,
+                            raw_power,
+                            veto_reasons_json,
+                            app_regime,
+                            schema_version,
+                            rec_id,
+                        ),
+                    )
+                    conn.commit()
+            return int(rec_id), False
 
     def _list_tracker_signal_records(
         tracker: object,
@@ -1340,7 +1362,6 @@ def create_app(
         since: Optional[str] = None,
         status_filter: Optional[str] = None,
     ) -> List[TrackerSignalRecordDto]:
-        _ensure_tracker_muse_columns(tracker)
         conn = getattr(tracker, "_conn", None)
         lock = getattr(tracker, "_lock", None)
         if conn is None or lock is None:
@@ -1380,8 +1401,10 @@ def create_app(
             LIMIT ?
         """
         params.append(limit)
-        with lock:
-            rows = conn.execute(sql, tuple(params)).fetchall()
+        with _tracker_muse_lock:
+            _ensure_tracker_muse_columns(tracker)
+            with lock:
+                rows = conn.execute(sql, tuple(params)).fetchall()
 
         return [
             TrackerSignalRecordDto(
@@ -1697,7 +1720,7 @@ def create_app(
     def report_alpha_calibrate_weights(engine_version: Optional[str] = Query(default=None)) -> dict:
         from alpha.reports import get_weight_calibration_report
 
-        return get_weight_calibration_report(log_proposal=True, engine_version=engine_version)
+        return get_weight_calibration_report(log_proposal=False, engine_version=engine_version)
 
     return app
 

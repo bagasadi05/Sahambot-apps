@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import java.io.ByteArrayInputStream
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -143,5 +144,30 @@ class LocalBackupSettingsTest {
             alertsCount = 0
         )
         assertFalse(defaultSummary.settingsRestored)
+    }
+
+    @Test
+    fun readBoundedUtf8Text_acceptsWithinLimitAndRejectsOversizedStream() {
+        assertEquals(10 * 1024 * 1024, LocalBackupManager.MAX_BACKUP_FILE_BYTES)
+
+        val validText = "{\"schemaVersion\":3,\"ok\":true}"
+        val readOk = LocalBackupManager.readBoundedUtf8Text(
+            stream = ByteArrayInputStream(validText.toByteArray(Charsets.UTF_8)),
+            maxBytes = 1024
+        )
+        assertEquals(validText, readOk)
+
+        val oversized = ByteArray(1025) { 'a'.code.toByte() }
+        var rejected = false
+        try {
+            LocalBackupManager.readBoundedUtf8Text(
+                stream = ByteArrayInputStream(oversized),
+                maxBytes = 1024
+            )
+        } catch (e: IllegalArgumentException) {
+            rejected = true
+            assertTrue(e.message.orEmpty().contains("melebihi batas maksimum"))
+        }
+        assertTrue("Oversized backup stream must fail cleanly", rejected)
     }
 }

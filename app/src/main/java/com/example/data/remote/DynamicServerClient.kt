@@ -84,9 +84,13 @@ object DynamicServerClient {
         val originalRequest = chain.request()
         val isIdempotentMethod = originalRequest.method.equals("GET", ignoreCase = true) ||
             originalRequest.method.equals("HEAD", ignoreCase = true)
+        val hasStockbitCredentialHeaders =
+            originalRequest.header("X-Stockbit-Token") != null ||
+                originalRequest.header("X-Stockbit-Refresh-Token") != null
         val backupNormalized = backupUrlProvider()?.let { normalizeBaseUrl(it) }
         val backupHttpUrl = backupNormalized?.toHttpUrlOrNull()
         val canFailover = isIdempotentMethod &&
+            !hasStockbitCredentialHeaders &&
             backupHttpUrl != null &&
             (backupHttpUrl.host != originalRequest.url.host ||
                 backupHttpUrl.port != originalRequest.url.port ||
@@ -126,6 +130,8 @@ object DynamicServerClient {
             val bKey = backupKeyProvider().trim()
             if (bKey.isNotEmpty()) {
                 reqBuilder.header("X-API-Key", bKey)
+            } else {
+                reqBuilder.removeHeader("X-API-Key")
             }
             return reqBuilder.build()
         }

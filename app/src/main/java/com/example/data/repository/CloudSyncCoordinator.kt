@@ -105,7 +105,7 @@ internal class CloudSyncCoordinator(
                 priceAlerts = priceAlertDao.getAllOnce(),
                 syariahOverrides = syariahOverrideDao.getAllOnce()
             )
-            val pushedCount = cloud.pushAll(mergedLocal).getOrElse { return@withLock Result.failure(it) }
+            val pushedCount = cloud.pushAll(mergedLocal, remoteSnapshot.remoteDocsByCollection).getOrElse { return@withLock Result.failure(it) }
             val syncedAtMillis = System.currentTimeMillis()
             setLastCloudSyncAtMillis(syncedAtMillis)
             SahamBotWidgetProvider.requestUpdate(context)

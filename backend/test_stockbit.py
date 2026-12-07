@@ -1444,5 +1444,69 @@ class TestStockbitV18SessionIsolation(unittest.TestCase):
                 provider.close()
 
 
+
+    def test_v22_2_stockbit_token_request_max_length_and_device_session_lru_cap(self) -> None:
+        """[P2 #14] StockbitTokenRequest caps length at 4096, _DeviceSessionStore caps at 500 LRU, and tightens WAL/SHM perms."""
+        import stat
+        import tempfile
+        from stockbit_provider import _DeviceSessionStore
+
+        # 1. Request length bounds (4096)
+        os.environ["STOCKBIT_SERVER_SESSION_MODE"] = "true"
+        provider = StockbitProvider(cache=TTLCache(default_ttl=900.0), min_interval_sec=0.0)
+        try:
+            app = create_app(stockbit_provider=provider, api_key="sb-len-key")
+            client = TestClient(app)
+            hdrs = {"X-API-Key": "sb-len-key", "X-Device-Id": "dev-1"}
+
+            r_big_acc = client.post("/api/stockbit/token", headers=hdrs, json={"accessToken": "a" * 4097})
+            self.assertEqual(r_big_acc.status_code, 422)
+
+            r_big_ref = client.post(
+                "/api/stockbit/token",
+                headers=hdrs,
+                json={"accessToken": "valid-token", "refreshToken": "r" * 4097},
+            )
+            self.assertEqual(r_big_ref.status_code, 422)
+        finally:
+            provider.close()
+
+        # 2. Default cap is 500
+        self.assertEqual(_DeviceSessionStore.DEFAULT_MAX_SESSIONS, 500)
+
+        # 3. RAM mode LRU eviction
+        ram_store = _DeviceSessionStore(max_sessions=3)
+        ram_store.save("d1", access_token="t1", now=1.0)
+        ram_store.save("d2", access_token="t2", now=2.0)
+        ram_store.save("d3", access_token="t3", now=3.0)
+        # Touch d1 so d2 becomes LRU
+        self.assertIsNotNone(ram_store.get("d1"))
+        ram_store.save("d4", access_token="t4", now=4.0)
+        self.assertIsNotNone(ram_store.get("d1"))
+        self.assertIsNone(ram_store.get("d2"))
+        self.assertIsNotNone(ram_store.get("d3"))
+        self.assertIsNotNone(ram_store.get("d4"))
+
+        # 4. SQLite mode LRU eviction + 0600 permissions on db/-wal/-shm
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "sb_lru.db")
+            sql_store = _DeviceSessionStore(sqlite_path=db_path, max_sessions=3)
+            try:
+                for idx in range(5):
+                    sql_store.save(f"dev-{idx}", access_token=f"tok-{idx}", now=float(idx + 1))
+                self.assertIsNone(sql_store.get("dev-0"))
+                self.assertIsNone(sql_store.get("dev-1"))
+                self.assertIsNotNone(sql_store.get("dev-2"))
+                self.assertIsNotNone(sql_store.get("dev-3"))
+                self.assertIsNotNone(sql_store.get("dev-4"))
+
+                for suffix in ("", "-wal", "-shm"):
+                    p = f"{db_path}{suffix}"
+                    if os.path.exists(p):
+                        mode = stat.S_IMODE(os.stat(p).st_mode)
+                        self.assertEqual(mode, 0o600, f"Expected 0600 on {p}, got {oct(mode)}")
+            finally:
+                sql_store.close()
+
 if __name__ == "__main__":
     unittest.main()

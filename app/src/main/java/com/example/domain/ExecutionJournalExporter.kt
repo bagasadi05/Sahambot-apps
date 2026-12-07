@@ -36,6 +36,7 @@ object ExecutionJournalExporter {
     private const val MAX_PROFIT_FACTOR: Double = 99.99
     private val MONTH_PREFIX_REGEX = Regex("^(\\d{4}-\\d{2})")
     private val WIB_TIMEZONE: TimeZone = TimeZone.getTimeZone("Asia/Jakarta")
+    private val FORMULA_PREFIX_CHARS = charArrayOf('=', '+', '-', '@', '\t', '\r')
 
     val CSV_HEADERS: List<String> = listOf(
         "id",
@@ -157,8 +158,8 @@ object ExecutionJournalExporter {
         for (trade in trades) {
             val row = listOf(
                 trade.id.toString(),
-                trade.ticker,
-                trade.name,
+                sanitizeCsvFormula(trade.ticker),
+                sanitizeCsvFormula(trade.name),
                 trade.isSyariah.toString(),
                 trade.lots.toString(),
                 formatFiniteDecimal(trade.entryPrice, 2),
@@ -176,8 +177,8 @@ object ExecutionJournalExporter {
                 formatNullableFiniteDecimal(trade.rMultiple, 4),
                 formatNullableFiniteDecimal(trade.alphaVsIhsgPct, 4),
                 formatNullableFiniteDecimal(trade.initialStopLoss, 2),
-                trade.thesisSummary,
-                trade.notes
+                sanitizeCsvFormula(trade.thesisSummary),
+                sanitizeCsvFormula(trade.notes)
             )
             sb.append(row.joinToString(",") { escapeCsvField(it) })
             sb.append(CRLF)
@@ -208,6 +209,31 @@ object ExecutionJournalExporter {
             else -> return monthKey
         }
         return "$monthName $year"
+    }
+
+    /**
+     * Memfilter daftar transaksi terealisasi agar hanya menyertakan transaksi pada bulan [monthLabel],
+     * konsisten dengan pengelompokan pada [computeMonthlySummaries].
+     */
+    fun filterTradesForMonth(
+        trades: List<RealizedTradeEntity>,
+        monthLabel: String
+    ): List<RealizedTradeEntity> = trades.filter { resolveMonthKey(it) == monthLabel }
+
+    /**
+     * Netralisasi CSV Formula Injection (CWE-1236) untuk kolom teks bebas.
+     * Menambahkan awalan single-quote (`'`) jika karakter pertama atau karakter pertama setelah
+     * whitespace adalah `=`, `+`, `-`, `@`, `\t`, atau `\r`.
+     */
+    fun sanitizeCsvFormula(value: String): String {
+        if (value.isEmpty()) return value
+        val first = value[0]
+        val afterSpaces = value.trimStart(' ').firstOrNull()
+        val firstNonWhitespace = value.firstOrNull { !it.isWhitespace() }
+        val isDangerous = first in FORMULA_PREFIX_CHARS ||
+            (afterSpaces != null && afterSpaces in FORMULA_PREFIX_CHARS) ||
+            (firstNonWhitespace != null && firstNonWhitespace in FORMULA_PREFIX_CHARS)
+        return if (isDangerous) "'$value" else value
     }
 
     /**

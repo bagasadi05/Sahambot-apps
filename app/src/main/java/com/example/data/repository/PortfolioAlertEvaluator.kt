@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.example.data.local.AlertStatusLogEntity
 import com.example.data.local.PortfolioDao
 import com.example.data.local.PortfolioPositionEntity
@@ -20,7 +21,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
@@ -38,6 +41,8 @@ internal class PortfolioAlertEvaluator(
     private val isNetworkAvailable: () -> Boolean,
     private val onAlertsTriggered: (List<PriceAlertEntity>) -> Unit
 ) {
+    private val alertEvaluationMutex = Mutex()
+
     companion object {
         private const val PREFS_EXIT_BINDING_DEDUP = "sahambot_exit_binding_dedup"
     }
@@ -63,47 +68,49 @@ internal class PortfolioAlertEvaluator(
         }
     }
 
-    suspend fun evaluatePriceAlertsWithSnapshots(priceMap: Map<String, Double>): List<PriceAlertEntity> {
-        if (priceMap.isEmpty()) return emptyList()
-        val activeAlerts = priceAlertDao.getActiveAlerts()
-        if (activeAlerts.isEmpty()) return emptyList()
+    suspend fun evaluatePriceAlertsWithSnapshots(priceMap: Map<String, Double>): List<PriceAlertEntity> =
+        alertEvaluationMutex.withLock {
+            if (priceMap.isEmpty()) return@withLock emptyList()
+            val activeAlerts = priceAlertDao.getActiveAlerts()
+            if (activeAlerts.isEmpty()) return@withLock emptyList()
 
-        val now = System.currentTimeMillis()
-        val triggered = mutableListOf<PriceAlertEntity>()
+            val now = System.currentTimeMillis()
+            val triggered = mutableListOf<PriceAlertEntity>()
 
-        activeAlerts.forEach { alert ->
-            val currentPrice = priceMap[alert.ticker.uppercase().trim()] ?: return@forEach
-            if (!currentPrice.isFinite() || currentPrice <= 0.0) return@forEach
+            activeAlerts.forEach { alert ->
+                val cleanTicker = alert.ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
+                val currentPrice = priceMap[cleanTicker] ?: return@forEach
+                if (!currentPrice.isFinite() || currentPrice <= 0.0) return@forEach
 
-            val isHit = when (alert.condition.uppercase(Locale.US)) {
-                "BELOW" -> currentPrice <= alert.targetPrice
-                else -> currentPrice >= alert.targetPrice
+                val isHit = when (alert.condition.uppercase(Locale.US)) {
+                    "BELOW" -> currentPrice <= alert.targetPrice
+                    else -> currentPrice >= alert.targetPrice
+                }
+                if (isHit) {
+                    priceAlertDao.markTriggered(
+                        id = alert.id,
+                        triggeredAt = now,
+                        triggeredPrice = currentPrice
+                    )
+                    val updated = alert.copy(
+                        isActive = false,
+                        triggeredAt = now,
+                        triggeredPrice = currentPrice
+                    )
+                    triggered.add(updated)
+                    PriceAlertNotifier.notifyAlertTriggered(
+                        context = context,
+                        alert = updated,
+                        currentPrice = currentPrice
+                    )
+                }
             }
-            if (isHit) {
-                priceAlertDao.markTriggered(
-                    id = alert.id,
-                    triggeredAt = now,
-                    triggeredPrice = currentPrice
-                )
-                val updated = alert.copy(
-                    isActive = false,
-                    triggeredAt = now,
-                    triggeredPrice = currentPrice
-                )
-                triggered.add(updated)
-                PriceAlertNotifier.notifyAlertTriggered(
-                    context = context,
-                    alert = updated,
-                    currentPrice = currentPrice
-                )
-            }
-        }
 
-        if (triggered.isNotEmpty()) {
-            onAlertsTriggered(triggered)
+            if (triggered.isNotEmpty()) {
+                onAlertsTriggered(triggered)
+            }
+            triggered
         }
-        return triggered
-    }
 
     suspend fun checkAllActivePriceAlertsNow(): Result<PriceAlertCheckSummary> = withContext(Dispatchers.IO) {
         val activeAlerts = priceAlertDao.getActiveAlerts()
@@ -162,6 +169,7 @@ internal class PortfolioAlertEvaluator(
 
     private suspend fun fetchAndPersistLivePrices(distinctTickers: List<String>): Map<String, Double> {
         val priceMap = mutableMapOf<String, Double>()
+        val pendingUpdates = mutableListOf<Triple<String, Double, Double?>>()
         // Fast batch spark quote call first, then fallback to per-ticker real-time quote for any missing ticker
         val sparkQuotes = runSuspendCatching {
             YahooFinanceClient.fetchBatchSparkQuotes(distinctTickers)
@@ -169,8 +177,7 @@ internal class PortfolioAlertEvaluator(
         sparkQuotes.forEach { (ticker, quote) ->
             if (quote.lastPrice.isFinite() && quote.lastPrice > 0.0) {
                 priceMap[ticker] = quote.lastPrice
-                portfolioDao.updateTickerPrice(ticker, quote.lastPrice)
-                watchlistDao.updateLastPrice(ticker, quote.lastPrice, quote.changePercent)
+                pendingUpdates.add(Triple(ticker, quote.lastPrice, quote.changePercent))
             }
         }
 
@@ -193,6 +200,14 @@ internal class PortfolioAlertEvaluator(
                     }
                 }.awaitAll().filterNotNull().forEach { (ticker, price, changePct) ->
                     priceMap[ticker] = price
+                    pendingUpdates.add(Triple(ticker, price, changePct))
+                }
+            }
+        }
+
+        if (pendingUpdates.isNotEmpty()) {
+            database.withTransaction {
+                pendingUpdates.forEach { (ticker, price, changePct) ->
                     portfolioDao.updateTickerPrice(ticker, price)
                     watchlistDao.updateLastPrice(ticker, price, changePct)
                 }
@@ -257,7 +272,7 @@ internal class PortfolioAlertEvaluator(
         val todayWib = IdxMarketHours.formatDateWib()
 
         activePositions.forEach { pos ->
-            val ticker = pos.ticker.uppercase().trim()
+            val ticker = pos.ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
             val livePrice = priceMap[ticker] ?: pos.lastPrice ?: return@forEach
             if (!livePrice.isFinite() || livePrice <= 0.0 || !pos.entryPrice.isFinite() || pos.entryPrice <= 0.0) {
                 return@forEach

@@ -11,7 +11,10 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.backup.BackupAppSettings
+import com.example.data.remote.DynamicServerClient
 import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -140,6 +143,30 @@ class SettingsDataStore(private val context: Context) {
         val MUSE_SENT_LEDGER_JSON = stringPreferencesKey("muse_sent_ledger_json")
     }
 
+    private val decryptedSecretCache = ConcurrentHashMap<String, Pair<String, String>>()
+
+    private fun decryptCached(keyName: String, ciphertext: String): String {
+        if (ciphertext.isEmpty()) {
+            decryptedSecretCache.remove(keyName)
+            return ""
+        }
+        val cached = decryptedSecretCache[keyName]
+        if (cached != null && cached.first == ciphertext) {
+            return cached.second
+        }
+        val plaintext = CryptoHelper.decrypt(ciphertext)
+        if (plaintext.isNotEmpty()) {
+            decryptedSecretCache[keyName] = ciphertext to plaintext
+        }
+        return plaintext
+    }
+
+    private fun normalizeServerUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        val normalized = DynamicServerClient.normalizeBaseUrl(trimmed) ?: trimmed
+        return normalized.trim().trimEnd('/').lowercase(Locale.US)
+    }
+
     val settingsFlow: Flow<UserSettings> = context.dataStore.data
         .catch { exception ->
             if (exception is IOException) emit(emptyPreferences()) else throw exception
@@ -174,11 +201,11 @@ class SettingsDataStore(private val context: Context) {
                 dataSourceMode = mode,
                 experienceMode = expMode,
                 baseUrl = prefs[Keys.BASE_URL] ?: "",
-                apiKey = CryptoHelper.decrypt(prefs[Keys.API_KEY_ENC] ?: ""),
+                apiKey = decryptCached(Keys.API_KEY_ENC.name, prefs[Keys.API_KEY_ENC] ?: ""),
                 backupBaseUrl = prefs[Keys.BACKUP_BASE_URL] ?: "",
-                backupApiKey = CryptoHelper.decrypt(prefs[Keys.BACKUP_API_KEY_ENC] ?: ""),
-                stockbitAccessToken = CryptoHelper.decrypt(prefs[Keys.STOCKBIT_ACCESS_TOKEN_ENC] ?: ""),
-                stockbitRefreshToken = CryptoHelper.decrypt(prefs[Keys.STOCKBIT_REFRESH_TOKEN_ENC] ?: ""),
+                backupApiKey = decryptCached(Keys.BACKUP_API_KEY_ENC.name, prefs[Keys.BACKUP_API_KEY_ENC] ?: ""),
+                stockbitAccessToken = decryptCached(Keys.STOCKBIT_ACCESS_TOKEN_ENC.name, prefs[Keys.STOCKBIT_ACCESS_TOKEN_ENC] ?: ""),
+                stockbitRefreshToken = decryptCached(Keys.STOCKBIT_REFRESH_TOKEN_ENC.name, prefs[Keys.STOCKBIT_REFRESH_TOKEN_ENC] ?: ""),
                 defaultCapitalIdr = prefs[Keys.DEFAULT_CAPITAL_IDR] ?: 2_500_000.0,
                 defaultRiskPct = prefs[Keys.DEFAULT_RISK_PCT] ?: 1.0,
                 syariahOnlyDefault = prefs[Keys.SYARIAH_ONLY_DEFAULT] ?: true,
@@ -198,6 +225,7 @@ class SettingsDataStore(private val context: Context) {
                 freeBalanceIdr = prefs[Keys.FREE_BALANCE_IDR] ?: 0.0
             )
         }
+        .distinctUntilChanged()
         .flowOn(Dispatchers.IO)
 
     suspend fun saveDataSourceMode(mode: DataSourceMode) {
@@ -288,7 +316,7 @@ class SettingsDataStore(private val context: Context) {
         val cleanUrl = baseUrl.trim()
         context.dataStore.edit { prefs ->
             val prevUrl = prefs[Keys.BASE_URL]?.trim().orEmpty()
-            if (prevUrl.trimEnd('/').lowercase() != cleanUrl.trimEnd('/').lowercase()) {
+            if (normalizeServerUrl(prevUrl) != normalizeServerUrl(cleanUrl)) {
                 prefs.remove(Keys.MUSE_SENT_LEDGER_JSON)
             }
             prefs[Keys.BASE_URL] = cleanUrl
@@ -410,10 +438,15 @@ class SettingsDataStore(private val context: Context) {
         val safeRisk = backup.defaultRiskPct.takeIf { it.isFinite() }?.coerceIn(0.25, 10.0) ?: 1.0
         val safeFreeBalance = backup.freeBalanceIdr.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
 
+        val restoredBaseUrl = backup.baseUrl.trim()
         context.dataStore.edit { prefs ->
+            val prevUrl = prefs[Keys.BASE_URL]?.trim().orEmpty()
+            if (normalizeServerUrl(prevUrl) != normalizeServerUrl(restoredBaseUrl)) {
+                prefs.remove(Keys.MUSE_SENT_LEDGER_JSON)
+            }
             prefs[Keys.DATA_SOURCE_MODE] = dataSourceMode.name
             prefs[Keys.EXPERIENCE_MODE] = experienceMode.name
-            prefs[Keys.BASE_URL] = backup.baseUrl.trim()
+            prefs[Keys.BASE_URL] = restoredBaseUrl
             prefs[Keys.BACKUP_BASE_URL] = backup.backupBaseUrl.trim()
             if (encryptedBackupApiKey != null) {
                 prefs[Keys.API_KEY_ENC] = encryptedBackupApiKey

@@ -1,8 +1,15 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.core.content.FileProvider
+import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -2276,6 +2283,8 @@ private fun MonthlyExecutionSummaryCard(
     if (summaries.isEmpty()) return
 
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var isExportingCsv by remember { mutableStateOf(false) }
     var selectedMonthIndex by remember(summaries) { mutableIntStateOf(0) }
     val active = summaries[selectedMonthIndex.coerceIn(0, summaries.lastIndex)]
     val netPnlColor = when {
@@ -2332,31 +2341,67 @@ private fun MonthlyExecutionSummaryCard(
                     )
                 }
                 FilledTonalButton(
+                    enabled = !isExportingCsv,
                     onClick = {
-                        val csvPayload = ExecutionJournalExporter.exportToCsv(realizedTrades)
-                        val subject = "SahamBot_Execution_Journal_${active.monthLabel}.csv"
-                        val csvIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/csv"
-                            putExtra(Intent.EXTRA_SUBJECT, subject)
-                            putExtra(Intent.EXTRA_TEXT, csvPayload)
-                        }
-                        val launched = runCatching {
-                            val chooser = Intent.createChooser(csvIntent, "Export CSV Jurnal Eksekusi").apply {
-                                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(chooser)
-                        }.isSuccess
-                        if (!launched) {
-                            val fallbackIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, subject)
-                                putExtra(Intent.EXTRA_TEXT, csvPayload)
-                            }
-                            runCatching {
-                                val chooser = Intent.createChooser(fallbackIntent, "Export CSV Jurnal Eksekusi").apply {
-                                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (isExportingCsv) return@FilledTonalButton
+                        val monthLabel = active.monthLabel
+                        val tradesSnapshot = realizedTrades.toList()
+                        isExportingCsv = true
+                        coroutineScope.launch {
+                            try {
+                                val safeMonthSlug = monthLabel.replace(Regex("[^A-Za-z0-9_-]"), "_")
+                                val fileName = "SahamBot_Execution_Journal_${safeMonthSlug}.csv"
+                                val (csvPayload, fileUri) = withContext(Dispatchers.IO) {
+                                    val filteredTrades = ExecutionJournalExporter.filterTradesForMonth(
+                                        trades = tradesSnapshot,
+                                        monthLabel = monthLabel
+                                    )
+                                    val payload = ExecutionJournalExporter.exportToCsv(filteredTrades)
+                                    val uri = runCatching {
+                                        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                        val exportFile = File(exportDir, fileName)
+                                        exportFile.writeText(payload, Charsets.UTF_8)
+                                        FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            exportFile
+                                        )
+                                    }.getOrNull()
+                                    payload to uri
                                 }
-                                context.startActivity(chooser)
+                                val launchedStream = if (fileUri != null) {
+                                    val streamIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/csv"
+                                        putExtra(Intent.EXTRA_SUBJECT, fileName)
+                                        putExtra(Intent.EXTRA_STREAM, fileUri)
+                                        clipData = ClipData.newUri(context.contentResolver, fileName, fileUri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    runCatching {
+                                        val chooser = Intent.createChooser(streamIntent, "Export CSV Jurnal Eksekusi").apply {
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(chooser)
+                                    }.isSuccess
+                                } else {
+                                    false
+                                }
+                                if (!launchedStream) {
+                                    val fallbackIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, fileName)
+                                        putExtra(Intent.EXTRA_TEXT, csvPayload)
+                                    }
+                                    runCatching {
+                                        val chooser = Intent.createChooser(fallbackIntent, "Export CSV Jurnal Eksekusi").apply {
+                                            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(chooser)
+                                    }
+                                }
+                            } finally {
+                                isExportingCsv = false
                             }
                         }
                     },

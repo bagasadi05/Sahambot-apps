@@ -23,12 +23,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class SahamBotWidgetProvider : AppWidgetProvider() {
 
@@ -38,9 +41,11 @@ class SahamBotWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         val pendingResult = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        widgetScope.launch {
             try {
-                updateAllWidgetsInternal(context, appWidgetManager, appWidgetIds)
+                withTimeoutOrNull(ON_UPDATE_TIMEOUT_MS) {
+                    updateAllWidgetsInternal(context, appWidgetManager, appWidgetIds)
+                }
             } finally {
                 pendingResult.finish()
             }
@@ -70,8 +75,11 @@ class SahamBotWidgetProvider : AppWidgetProvider() {
         private const val PREFS_WIDGET_THROTTLE = "sahambot_widget_throttle"
         private const val KEY_LAST_REFRESH_MS = "last_refresh_ms"
         private const val REFRESH_COOLDOWN_MS = 60_000L
+        private const val ON_UPDATE_TIMEOUT_MS = 8_000L
         private const val MASKED_AMOUNT = "Rp •••••"
         private val throttleLock = Any()
+        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val latestUpdateJob = AtomicReference<Job?>(null)
 
         private fun shouldThrottleRefresh(
             context: Context,
@@ -104,19 +112,21 @@ class SahamBotWidgetProvider : AppWidgetProvider() {
         }
 
         fun requestUpdate(context: Context) {
-            val manager = AppWidgetManager.getInstance(context)
-            val component = ComponentName(context, SahamBotWidgetProvider::class.java)
+            val appContext = context.applicationContext
+            val manager = AppWidgetManager.getInstance(appContext)
+            val component = ComponentName(appContext, SahamBotWidgetProvider::class.java)
             val ids = manager.getAppWidgetIds(component)
             if (ids.isEmpty()) return
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            val newJob = widgetScope.launch {
                 try {
-                    updateAllWidgetsInternal(context, manager, ids)
+                    updateAllWidgetsInternal(appContext, manager, ids)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
                     // Best-effort widget refresh
                 }
             }
+            latestUpdateJob.getAndSet(newJob)?.cancel()
         }
 
         private fun <T> prioritizePinned(

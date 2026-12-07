@@ -151,9 +151,9 @@ class StockRepository(
 ) {
     val settingsFlow: Flow<UserSettings> = settingsDataStore.settingsFlow
     val museSentLedgerFlow: Flow<Map<String, MuseSignalDispatcher.SentEntry>> =
-        settingsDataStore.museSentLedgerJsonFlow.map { raw ->
-            MuseSignalDispatcher.parseLedgerJson(raw)
-        }
+        settingsDataStore.museSentLedgerJsonFlow
+            .map { raw -> MuseSignalDispatcher.parseLedgerJson(raw) }
+            .flowOn(Dispatchers.IO)
     val watchlistFlow: Flow<List<WatchlistEntity>> = watchlistDao.observeAll()
     val portfolioFlow: Flow<List<PortfolioPositionEntity>> = portfolioDao.observeAll()
     val realizedTradesFlow: Flow<List<RealizedTradeEntity>> = realizedTradeDao.observeAll()
@@ -215,6 +215,11 @@ class StockRepository(
         private const val STOCKBIT_SERVER_REQUIRED_MSG =
             "Aktifkan mode Server Pribadi & isi URL Server untuk menggunakan Stockbit."
         private const val SERVER_DETAIL_CACHE_TTL_MS = 2L * 60L * 1000L
+
+        fun museServerScope(baseUrl: String): String {
+            val normalized = DynamicServerClient.normalizeBaseUrl(baseUrl) ?: baseUrl
+            return MuseSignalDispatcher.normalizeServerScope(normalized)
+        }
     }
 
     private inline fun <T> runSuspendCatching(block: () -> T): Result<T> =
@@ -1295,7 +1300,7 @@ class StockRepository(
                 nowMillis = nowMillis
             )
             val response = api.recordToTracker(req)
-            val serverScope = serverCachePrefix(settings.baseUrl)
+            val serverScope = museServerScope(settings.baseUrl)
             museDispatchMutex.withLock {
                 val prev = MuseSignalDispatcher.parseLedgerJson(settingsDataStore.getMuseSentLedgerJson())
                 val updated = MuseSignalDispatcher.updateLedger(
@@ -1338,7 +1343,7 @@ class StockRepository(
             )
         }
 
-        val serverScope = serverCachePrefix(settings.baseUrl)
+        val serverScope = museServerScope(settings.baseUrl)
         museDispatchMutex.withLock {
             val prevLedger = MuseSignalDispatcher.parseLedgerJson(settingsDataStore.getMuseSentLedgerJson())
             when (val decision = MuseSignalDispatcher.evaluateDetailDispatch(detail, prevLedger, serverScope = serverScope)) {
@@ -1411,7 +1416,7 @@ class StockRepository(
         }
         if (!isNetworkAvailable()) return@withContext 0
 
-        val serverScope = serverCachePrefix(settings.baseUrl)
+        val serverScope = museServerScope(settings.baseUrl)
         museDispatchMutex.withLock {
             val candidates = MuseSignalDispatcher.selectCandidates(
                 items = response.items,

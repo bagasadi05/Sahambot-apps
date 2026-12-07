@@ -919,11 +919,18 @@ def normalize_device_id(raw_device_id: Optional[str]) -> str:
 
 
 class _DeviceSessionStore:
-    """Thread-safe per-device Stockbit session store (RAM or optional SQLite)."""
+    """Thread-safe per-device Stockbit session store (RAM or optional SQLite) with LRU cap."""
 
-    def __init__(self, sqlite_path: Optional[str] = None) -> None:
+    DEFAULT_MAX_SESSIONS = 500
+
+    def __init__(
+        self,
+        sqlite_path: Optional[str] = None,
+        max_sessions: int = DEFAULT_MAX_SESSIONS,
+    ) -> None:
         self._lock = threading.Lock()
-        self._sessions: dict[str, dict[str, Any]] = {}
+        self._max_sessions = max(1, int(max_sessions))
+        self._sessions: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._sqlite_path = (sqlite_path or "").strip() or None
         self._conn: Optional[sqlite3.Connection] = None
         if self._sqlite_path:
@@ -946,9 +953,16 @@ class _DeviceSessionStore:
                 """
             )
             self._conn.commit()
-            if self._sqlite_path != ":memory:":
+            self._tighten_sqlite_permissions()
+
+    def _tighten_sqlite_permissions(self) -> None:
+        if not self._sqlite_path or self._sqlite_path == ":memory:":
+            return
+        for suffix in ("", "-wal", "-shm"):
+            path = f"{self._sqlite_path}{suffix}"
+            if os.path.exists(path):
                 try:
-                    os.chmod(self._sqlite_path, 0o600)
+                    os.chmod(path, 0o600)
                 except OSError:
                     pass
 
@@ -971,7 +985,10 @@ class _DeviceSessionStore:
                     "updatedAt": row[3],
                 }
             entry = self._sessions.get(dev_id)
-            return dict(entry) if entry is not None else None
+            if entry is not None:
+                self._sessions.move_to_end(dev_id)
+                return dict(entry)
+            return None
 
     def save(
         self,
@@ -1022,9 +1039,24 @@ class _DeviceSessionStore:
                     """,
                     (dev_id, final_acc, final_ref, final_exp, ts),
                 )
+                self._conn.execute(
+                    """
+                    DELETE FROM stockbit_device_sessions
+                    WHERE device_id IN (
+                        SELECT device_id FROM stockbit_device_sessions
+                        ORDER BY updated_at DESC, rowid DESC
+                        LIMIT -1 OFFSET ?
+                    )
+                    """,
+                    (self._max_sessions,),
+                )
                 self._conn.commit()
+                self._tighten_sqlite_permissions()
             else:
                 self._sessions[dev_id] = record
+                self._sessions.move_to_end(dev_id)
+                while len(self._sessions) > self._max_sessions:
+                    self._sessions.popitem(last=False)
             return dict(record)
 
     def delete(self, device_id: str) -> None:

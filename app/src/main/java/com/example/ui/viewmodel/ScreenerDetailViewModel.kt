@@ -14,7 +14,6 @@ import com.example.data.local.PortfolioPositionEntity
 import com.example.data.local.PriceAlertEntity
 import com.example.data.local.TradingProfile
 import com.example.data.local.UserSettings
-import com.example.data.remote.DynamicServerClient
 import com.example.data.remote.RegimeResponse
 import com.example.data.remote.ScreenerItemDto
 import com.example.data.remote.ScreenerResponse
@@ -251,7 +250,7 @@ class ScreenerDetailViewModel(
         if (detail == null) {
             return MuseSendUiState.Ready
         }
-        val serverScope = DynamicServerClient.normalizeBaseUrl(settings.baseUrl) ?: settings.baseUrl.trim()
+        val serverScope = StockRepository.museServerScope(settings.baseUrl)
         return when (val decision = MuseSignalDispatcher.evaluateDetailDispatch(detail, ledger, serverScope = serverScope)) {
             is MuseSignalDispatcher.DetailDedupDecision.AlreadySent -> {
                 val entry = decision.entry

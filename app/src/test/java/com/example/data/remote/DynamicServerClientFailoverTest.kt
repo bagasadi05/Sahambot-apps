@@ -11,6 +11,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DynamicServerClientFailoverTest {
@@ -88,14 +90,14 @@ class DynamicServerClientFailoverTest {
     }
 
     @Test
-    fun primaryCloudflare530_failsOverAndKeepsPrimaryKeyWhenBackupKeyBlank() {
+    fun primaryCloudflare530_failsOverAndStripsPrimaryKeyWhenBackupKeyBlank() {
         val interceptor = DynamicServerClient.buildFailoverInterceptor(
             backupUrlProvider = { "https://backup.onrender.com" },
             backupKeyProvider = { "" }
         )
         val req = Request.Builder()
             .url("https://primary.trycloudflare.com/api/health")
-            .header("X-API-Key", "shared-key")
+            .header("X-API-Key", "primary-only-secret-key")
             .build()
         val chain = FakeChain(req) { r ->
             if (r.url.host == "primary.trycloudflare.com") fakeResponse(r, 530) else fakeResponse(r, 200)
@@ -104,7 +106,51 @@ class DynamicServerClientFailoverTest {
         assertEquals(200, res.code)
         assertEquals(2, chain.seenRequests.size)
         assertEquals("backup.onrender.com", chain.seenRequests[1].url.host)
-        assertEquals("shared-key", chain.seenRequests[1].header("X-API-Key"))
+        assertNull(
+            "Primary X-API-Key must be stripped when backupApiKey is blank",
+            chain.seenRequests[1].header("X-API-Key")
+        )
+    }
+
+    @Test
+    fun primaryFailover_disabledWhenStockbitTokenHeaderPresent() {
+        val interceptor = DynamicServerClient.buildFailoverInterceptor(
+            backupUrlProvider = { "https://backup.onrender.com" },
+            backupKeyProvider = { "backup-key" }
+        )
+        val req = Request.Builder()
+            .url("https://primary.trycloudflare.com/api/stockbit/status")
+            .header("X-API-Key", "primary-key")
+            .header("X-Stockbit-Token", "sb-access-secret")
+            .build()
+        val chain = FakeChain(req) { r -> fakeResponse(r, 503) }
+        val res = interceptor.intercept(chain)
+        assertEquals(503, res.code)
+        assertEquals(1, chain.seenRequests.size)
+        assertEquals("primary.trycloudflare.com", chain.seenRequests[0].url.host)
+    }
+
+    @Test
+    fun primaryFailover_disabledWhenStockbitRefreshTokenHeaderPresent() {
+        val interceptor = DynamicServerClient.buildFailoverInterceptor(
+            backupUrlProvider = { "https://backup.onrender.com" },
+            backupKeyProvider = { "backup-key" }
+        )
+        val req = Request.Builder()
+            .url("https://primary.trycloudflare.com/api/stockbit/enrichment?ticker=BBCA")
+            .header("X-API-Key", "primary-key")
+            .header("X-Stockbit-Refresh-Token", "sb-refresh-secret")
+            .build()
+        val chain = FakeChain(req) { _ -> throw IOException("Primary down") }
+        var threwIo = false
+        try {
+            interceptor.intercept(chain)
+        } catch (_: IOException) {
+            threwIo = true
+        }
+        assertTrue("Expected IOException to propagate without failover", threwIo)
+        assertEquals(1, chain.seenRequests.size)
+        assertEquals("primary.trycloudflare.com", chain.seenRequests[0].url.host)
     }
 
     @Test

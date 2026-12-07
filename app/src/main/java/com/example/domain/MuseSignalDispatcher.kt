@@ -35,6 +35,13 @@ object MuseSignalDispatcher {
     )
 
     private val moshi: Moshi = Moshi.Builder().build()
+    private val ledgerAdapter by lazy {
+        val mapType = Types.newParameterizedType(Map::class.java, String::class.java, SentEntry::class.java)
+        moshi.adapter<Map<String, SentEntry>>(mapType)
+    }
+
+    private fun isNewerPriceDate(prevDate: String, curDate: String): Boolean =
+        (prevDate.isEmpty() && curDate.isNotEmpty()) || (curDate.isNotEmpty() && curDate > prevDate)
 
     @JsonClass(generateAdapter = true)
     data class SentEntry(
@@ -165,7 +172,7 @@ object MuseSignalDispatcher {
             val currentVerdict = normalizeVerdict(item.verdict)
             if (currentVerdict != prev.verdict) return@filter true
             val currentPriceDate = normalizePriceDate(item.asOf ?: fallbackPriceTime)
-            if (currentPriceDate.isNotEmpty() && prev.priceDate.isNotEmpty() && currentPriceDate != prev.priceDate) {
+            if (isNewerPriceDate(prev.priceDate, currentPriceDate)) {
                 return@filter true
             }
             false
@@ -190,7 +197,7 @@ object MuseSignalDispatcher {
             return DetailDedupDecision.Dispatch(DispatchReason.VERDICT_CHANGED, prev)
         }
         val curDate = normalizePriceDate(detail.asOf ?: fallbackPriceTime)
-        if (curDate.isNotEmpty() && prev.priceDate.isNotEmpty() && curDate != prev.priceDate) {
+        if (isNewerPriceDate(prev.priceDate, curDate)) {
             return DetailDedupDecision.Dispatch(DispatchReason.NEW_PRICE_DATE, prev)
         }
         return DetailDedupDecision.AlreadySent(prev)
@@ -292,15 +299,11 @@ object MuseSignalDispatcher {
     fun parseLedgerJson(rawJson: String?): Map<String, SentEntry> {
         if (rawJson.isNullOrBlank()) return emptyMap()
         return runCatching {
-            val mapType = Types.newParameterizedType(Map::class.java, String::class.java, SentEntry::class.java)
-            val adapter = moshi.adapter<Map<String, SentEntry>>(mapType)
-            adapter.fromJson(rawJson).orEmpty()
+            ledgerAdapter.fromJson(rawJson).orEmpty()
         }.getOrDefault(emptyMap())
     }
 
     fun serializeLedgerJson(ledger: Map<String, SentEntry>): String {
-        val mapType = Types.newParameterizedType(Map::class.java, String::class.java, SentEntry::class.java)
-        val adapter = moshi.adapter<Map<String, SentEntry>>(mapType)
-        return adapter.toJson(ledger)
+        return ledgerAdapter.toJson(ledger)
     }
 }

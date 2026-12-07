@@ -16,8 +16,8 @@ import com.example.data.local.WatchlistEntity
 import com.example.data.local.WidgetDisplayMode
 import com.example.data.remote.DynamicServerClient
 import com.squareup.moshi.JsonClass
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.OutputStreamWriter
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -203,6 +203,8 @@ data class BackupRestoreSummary(
 )
 
 object LocalBackupManager {
+    internal const val MAX_BACKUP_FILE_BYTES: Int = 10 * 1024 * 1024 // 10 MB
+
     private val adapter = DynamicServerClient.moshi.adapter(SahamBotBackupPayload::class.java).indent("  ")
 
     fun buildJsonBackup(
@@ -404,10 +406,32 @@ object LocalBackupManager {
         withContext(Dispatchers.IO) {
             runCatching {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+                    readBoundedUtf8Text(stream, MAX_BACKUP_FILE_BYTES)
                 } ?: error("Tidak dapat membaca file backup.")
             }
         }
+
+    internal fun readBoundedUtf8Text(
+        stream: InputStream,
+        maxBytes: Int = MAX_BACKUP_FILE_BYTES
+    ): String {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var totalBytes = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read == -1) break
+            totalBytes += read
+            if (totalBytes > maxBytes) {
+                val maxMb = (maxBytes / (1024 * 1024)).coerceAtLeast(1)
+                throw IllegalArgumentException(
+                    "Ukuran file backup melebihi batas maksimum $maxMb MB."
+                )
+            }
+            output.write(buffer, 0, read)
+        }
+        return String(output.toByteArray(), Charsets.UTF_8)
+    }
 
     internal fun csvCell(raw: String): String {
         val trimmedFirst = raw.trimStart().firstOrNull()

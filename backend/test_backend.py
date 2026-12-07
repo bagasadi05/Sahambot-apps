@@ -2745,6 +2745,182 @@ class TestV21BackendHardening(unittest.TestCase):
             sql_store.close()
 
 
+
+    def test_v22_2_admin_live_scan_lock_owned_by_worker_and_bounded_queue(self) -> None:
+        """[P1 #2] Lock released only when _sync_worker finishes; bounded queue drops on full; setup error releases lock."""
+        import threading as _th
+        from unittest.mock import patch
+
+        os.environ["SAHAMBOT_ADMIN_API_KEY"] = "adm-v22-2"
+        app = create_app(api_key="reg-v22-2")
+        client = TestClient(app, raise_server_exceptions=False)
+        hdrs = {"X-Admin-Key": "adm-v22-2"}
+
+        # 1. Backfill releases lock if SahamBotEngine(svc) raises
+        with patch("alpha.engine_adapter.SahamBotEngine", side_effect=RuntimeError("boom-engine")):
+            r_err = client.post("/admin/backfill", headers=hdrs, json={"tickers": ["BBCA"]})
+            self.assertEqual(r_err.status_code, 500)
+        # Lock must NOT stay stuck (subsequent call succeeds or does not 409)
+        with patch("alpha.backfiller.replay_history", return_value=None):
+            r_ok = client.post("/admin/backfill", headers=hdrs, json={"tickers": ["BBCA"]})
+            self.assertEqual(r_ok.status_code, 200)
+
+        # 2. Live-scan sync with >300 progress events never blocks (bounded queue=256 drop-on-full)
+        worker_release = _th.Event()
+        worker_started = _th.Event()
+
+        def fake_live_scan(tickers, svc, stockbit_provider=None, progress_callback=None):
+            worker_started.set()
+            if progress_callback:
+                for i in range(320):
+                    progress_callback({"event": "progress", "idx": i})
+            worker_release.wait(timeout=3.0)
+            return {"scanned": len(tickers)}
+
+        with patch("alpha.daily_live_scan.run_daily_live_scan", side_effect=fake_live_scan):
+            worker_release.set()
+            r_sync = client.post(
+                "/admin/live-scan?sync=true",
+                headers=hdrs,
+                json={"tickers": ["BBCA"]},
+            )
+            self.assertEqual(r_sync.status_code, 200)
+            lines = [json.loads(line) for line in r_sync.text.strip().splitlines() if line.strip()]
+            self.assertEqual(lines[0]["event"], "accepted")
+            self.assertEqual(lines[-1]["event"], "completed")
+            # Lock released after worker completes -> next call must not 409
+            r_next = client.post(
+                "/admin/live-scan?sync=true",
+                headers=hdrs,
+                json={"tickers": ["BBCA"]},
+            )
+            self.assertEqual(r_next.status_code, 200)
+
+    def test_v22_2_tracker_concurrent_dedup_index_and_bounds(self) -> None:
+        """[P1 #3 & P1 #6] Outer lock prevents concurrent duplicate inserts, creates index, and enforces payload bounds."""
+        import concurrent.futures
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os.environ["CACHE_BACKEND"] = "sqlite"
+            os.environ["TRACKER_SQLITE_PATH"] = os.path.join(tmpdir, "tracker_v22_2.db")
+            svc = IDXMarketDataService()
+            app = create_app(service=svc, api_key="trk-v22-2")
+            client = TestClient(app)
+            hdrs = {"X-API-Key": "trk-v22-2"}
+
+            # [P1 #6] Bounds validation -> 422 on oversized verdict, regime, vetoReasons count/length
+            r_bad_verdict = client.post(
+                "/api/tracker/record",
+                headers=hdrs,
+                json={"ticker": "BBCA", "verdict": "A" * 65},
+            )
+            self.assertEqual(r_bad_verdict.status_code, 422)
+
+            r_bad_regime = client.post(
+                "/api/tracker/record",
+                headers=hdrs,
+                json={"ticker": "BBCA", "verdict": "BUY", "regime": "R" * 65},
+            )
+            self.assertEqual(r_bad_regime.status_code, 422)
+
+            r_too_many_vetos = client.post(
+                "/api/tracker/record",
+                headers=hdrs,
+                json={"ticker": "BBCA", "verdict": "WAIT", "vetoReasons": [f"r{i}" for i in range(33)]},
+            )
+            self.assertEqual(r_too_many_vetos.status_code, 422)
+
+            r_long_veto = client.post(
+                "/api/tracker/record",
+                headers=hdrs,
+                json={"ticker": "BBCA", "verdict": "WAIT", "vetoReasons": ["x" * 161]},
+            )
+            self.assertEqual(r_long_veto.status_code, 422)
+
+            # [P1 #3] Concurrent identical POST /api/tracker/record produces only 1 row
+            payload = {
+                "ticker": "BBCA",
+                "verdict": "BUY",
+                "powerScore": 82,
+                "currentPrice": 9200.0,
+                "entryPrice": 9150.0,
+                "stopLoss": 8800.0,
+                "takeProfit1": 9800.0,
+                "regime": "BULLISH",
+                "priceTime": "2026-12-08",
+                "vetoReasons": ["ok-reason"],
+            }
+
+            def _send_one(_: int):
+                return client.post("/api/tracker/record", headers=hdrs, json=payload)
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                responses = list(pool.map(_send_one, range(6)))
+
+            for r in responses:
+                self.assertEqual(r.status_code, 200)
+            inserted_counts = [r.json()["updatedCount"] for r in responses]
+            self.assertEqual(sum(inserted_counts), 1)
+
+            r_list = client.get("/api/tracker/records", headers=hdrs)
+            self.assertEqual(r_list.status_code, 200)
+            self.assertEqual(len(r_list.json()["records"]), 1)
+
+            # Verify idx_signal_records_ticker_id exists in tracker DB
+            conn = svc.tracker._conn
+            idx_names = {
+                row[1]
+                for row in conn.execute("PRAGMA index_list(signal_records)").fetchall()
+            }
+            self.assertIn("idx_signal_records_ticker_id", idx_names)
+            conn.close()
+
+    def test_v22_2_calibrate_weights_get_is_read_only(self) -> None:
+        """[P2 #15] GET /report/calibrate-weights must pass log_proposal=False."""
+        from unittest.mock import patch
+
+        app = create_app(api_key="cal-v22-2")
+        client = TestClient(app)
+        captured: dict = {}
+
+        def fake_calibrate(*, log_proposal=True, engine_version=None):
+            captured["log_proposal"] = log_proposal
+            captured["engine_version"] = engine_version
+            return {"status": "ok", "logged": log_proposal}
+
+        with patch("alpha.reports.get_weight_calibration_report", side_effect=fake_calibrate):
+            r = client.get("/report/calibrate-weights", headers={"X-API-Key": "cal-v22-2"})
+            self.assertEqual(r.status_code, 200)
+            self.assertFalse(captured["log_proposal"])
+
+    def test_v22_2_fcm_caches_service_account_info(self) -> None:
+        """[P3 #22] FcmPushClient caches parsed service account info across repeated probes."""
+        from unittest.mock import patch
+        import fcm as fcm_mod
+
+        sa_json = json.dumps({"project_id": "demo-proj", "client_email": "a@b.iam.gserviceaccount.com"})
+        client = FcmPushClient(
+            token_store=DeviceTokenStore(backend="memory"),
+            service_account_json=sa_json,
+        )
+        with patch.object(fcm_mod, "_parse_service_account_json", wraps=fcm_mod._parse_service_account_json) as spy:
+            self.assertTrue(client.is_configured())
+            self.assertTrue(client.is_configured())
+            self.assertTrue(client.is_configured())
+            self.assertEqual(spy.call_count, 1)
+
+    def test_v22_2_dockerfile_uses_setpriv_for_sigterm(self) -> None:
+        """[P2 #12] Dockerfile uses exec setpriv instead of su so SIGTERM reaches uvicorn."""
+        dockerfile_path = os.path.join(os.path.dirname(__file__), "Dockerfile")
+        with open(dockerfile_path, "r", encoding="utf-8") as fh:
+            content = fh.read()
+        self.assertIn(
+            "exec setpriv --reuid=appuser --regid=appuser --init-groups uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}",
+            content,
+        )
+        self.assertNotIn("su -s /bin/sh appuser", content)
+
 if __name__ == "__main__":
     unittest.main()
 

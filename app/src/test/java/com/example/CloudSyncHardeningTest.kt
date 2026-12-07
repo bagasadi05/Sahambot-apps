@@ -3,6 +3,9 @@ package com.example
 import com.example.data.cloud.CloudPayloadBuilder
 import com.example.data.cloud.CloudPriceAlertItem
 import com.example.data.cloud.CloudRealizedTradeItem
+import com.example.data.cloud.CloudSyncRepository
+import com.example.data.cloud.CloudSyncSnapshot
+import com.example.data.cloud.PendingCloudWrite
 import com.example.data.local.PriceAlertEntity
 import com.example.data.local.RealizedTradeEntity
 import com.example.data.local.WatchlistEntity
@@ -182,5 +185,108 @@ class CloudSyncHardeningTest {
         // Remote still has triggeredAt while local cleared it (FieldValue.delete()) -> must write
         val staleTriggeredRemote = unchangedRemote + ("triggeredAt" to 1_765_000_999L)
         assertTrue(CloudPayloadBuilder.hasRemoteDiff(staleTriggeredRemote, updateMap))
+    }
+
+    @Test
+    fun planPushWrites_skipsUnchangedDocsAndPreservesCreatedAtOnMergeUpdates() {
+        val unchangedItem = WatchlistEntity(
+            ticker = "BBCA",
+            name = "Bank Central Asia",
+            isSyariah = false,
+            lastPrice = 9600.0,
+            changePercent = 1.25,
+            verdict = "BUY",
+            powerScore = 82,
+            asOf = "2026-12-08",
+            addedAt = 1_765_000_000L
+        )
+        val modifiedItem = WatchlistEntity(
+            ticker = "ADRO",
+            name = "Alamtri Resources",
+            isSyariah = true,
+            lastPrice = 2450.0,
+            changePercent = 2.5,
+            verdict = "BUY",
+            powerScore = 88,
+            asOf = "2026-12-08",
+            addedAt = 1_765_000_100L
+        )
+        val newItem = WatchlistEntity(
+            ticker = "TLKM",
+            name = "Telkom Indonesia",
+            isSyariah = true,
+            lastPrice = 3100.0,
+            changePercent = 0.5,
+            verdict = "WAIT",
+            powerScore = 64,
+            asOf = "2026-12-08",
+            addedAt = 1_765_000_200L
+        )
+
+        val remoteDocs = mapOf(
+            CloudSyncRepository.COL_WATCHLIST to mapOf(
+                "BBCA" to mapOf<String, Any?>(
+                    "name" to "Bank Central Asia",
+                    "syariah" to false,
+                    "lastPrice" to 9600L,
+                    "changePercent" to 1.25,
+                    "verdict" to "BUY",
+                    "powerScore" to 82L,
+                    "asOf" to "2026-12-08",
+                    "addedAt" to 1_765_000_000L
+                ),
+                "ADRO" to mapOf<String, Any?>(
+                    "name" to "Alamtri Resources",
+                    "syariah" to true,
+                    "lastPrice" to 2300.0,
+                    "changePercent" to 0.0,
+                    "verdict" to "WAIT",
+                    "powerScore" to 70L,
+                    "asOf" to "2026-12-07",
+                    "addedAt" to 1_765_000_100L
+                )
+            )
+        )
+
+        val snapshot = CloudSyncSnapshot(watchlist = listOf(unchangedItem, modifiedItem, newItem))
+        val planned = CloudSyncRepository.planPushWrites("uid_1", snapshot, remoteDocs)
+
+        // BBCA unchanged -> skipped; ADRO modified -> merge=true without createdAt; TLKM new -> merge=false with createdAt
+        assertEquals(2, planned.size)
+        val adroOp = planned.first { it.docId == "ADRO" }
+        assertTrue(adroOp.merge)
+        assertFalse(adroOp.payload.containsKey("createdAt"))
+        assertEquals(2450.0, adroOp.payload["lastPrice"])
+
+        val tlkmOp = planned.first { it.docId == "TLKM" }
+        assertFalse(tlkmOp.merge)
+        assertTrue(tlkmOp.payload.containsKey("createdAt"))
+        assertEquals("uid_1", tlkmOp.payload["userId"])
+
+        // All unchanged -> 0 writes
+        val zeroWrites = CloudSyncRepository.planPushWrites(
+            "uid_1",
+            CloudSyncSnapshot(watchlist = listOf(unchangedItem)),
+            remoteDocs
+        )
+        assertTrue(zeroWrites.isEmpty())
+    }
+
+    @Test
+    fun chunkWrites_splitsBatchesAt450OpsLimit() {
+        val writes = (1..901).map { idx ->
+            PendingCloudWrite(
+                collection = CloudSyncRepository.COL_WATCHLIST,
+                docId = "T$idx",
+                payload = mapOf("ticker" to "T$idx"),
+                merge = false
+            )
+        }
+        val chunks = CloudSyncRepository.chunkWrites(writes)
+        assertEquals(3, chunks.size)
+        assertEquals(450, chunks[0].size)
+        assertEquals(450, chunks[1].size)
+        assertEquals(1, chunks[2].size)
+        assertTrue(CloudSyncRepository.chunkWrites(emptyList()).isEmpty())
     }
 }

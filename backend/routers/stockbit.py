@@ -46,12 +46,12 @@ class StockbitStatusResponse(BaseModel):
 
 
 class StockbitTokenRequest(BaseModel):
-    accessToken: str
-    refreshToken: Optional[str] = None
+    accessToken: str = Field(..., max_length=4096)
+    refreshToken: Optional[str] = Field(default=None, max_length=4096)
 
 
 class StockbitRefreshRequest(BaseModel):
-    refreshToken: Optional[str] = None
+    refreshToken: Optional[str] = Field(default=None, max_length=4096)
 
 
 class StockbitRefreshResponse(BaseModel):

@@ -5,6 +5,7 @@ import com.example.data.remote.LevelsDto
 import com.example.data.remote.PowerScoreDto
 import com.example.data.remote.ScreenerItemDto
 import com.example.data.remote.StockDetailResponse
+import com.example.data.repository.StockRepository
 import com.example.domain.MuseSignalDispatcher
 import java.util.Calendar
 import java.util.TimeZone
@@ -404,5 +405,101 @@ class MuseSignalDispatcherTest {
         assertEquals("BEARISH", fromDetail.regime)
         assertEquals("BEARISH", fromDetail.appRegime)
         assertEquals("1.1", fromDetail.schemaVersion)
+    }
+
+    @Test
+    fun canonicalServerScope_matchesAcrossUrlVariantsSoAlreadySentIsNeverOverwritten() {
+        val t0 = 1_796_700_000_000L
+        val scopeFromRaw = StockRepository.museServerScope("sahambot-apps.fly.dev")
+        val scopeFromHttpsSlash = StockRepository.museServerScope("https://sahambot-apps.fly.dev/")
+        val scopeFromUpper = StockRepository.museServerScope("  HTTPS://SAHAMBOT-APPS.FLY.DEV/  ")
+
+        assertEquals("https://sahambot-apps.fly.dev", scopeFromRaw)
+        assertEquals(scopeFromRaw, scopeFromHttpsSlash)
+        assertEquals(scopeFromRaw, scopeFromUpper)
+
+        val d = detail(ticker = "BBCA.JK", verdict = "BUY", asOf = "2026-12-08")
+        val req = MuseSignalDispatcher.buildRecordRequest(d, regime = "RISK_ON", nowMillis = t0)
+        val ledger = MuseSignalDispatcher.updateLedger(
+            previous = emptyMap(),
+            sentItems = listOf(req),
+            nowMillis = t0,
+            serverScope = scopeFromRaw
+        )
+
+        val decision = MuseSignalDispatcher.evaluateDetailDispatch(
+            detail = d,
+            ledger = ledger,
+            serverScope = scopeFromHttpsSlash
+        )
+        assertTrue(decision is MuseSignalDispatcher.DetailDedupDecision.AlreadySent)
+        assertEquals(t0, (decision as MuseSignalDispatcher.DetailDedupDecision.AlreadySent).entry.sentAtMillis)
+
+        val listFiltered = MuseSignalDispatcher.filterNewOrChanged(
+            candidates = listOf(item("BBCA", 84, "BUY", asOf = "2026-12-08")),
+            ledger = ledger,
+            serverScope = scopeFromUpper
+        )
+        assertTrue(listFiltered.isEmpty())
+    }
+
+    @Test
+    fun priceDateComparison_skipsStaleOlderBarsAndDispatchesEmptyToDatedTransition() {
+        val t0 = 1_796_700_000_000L
+        val scope = StockRepository.museServerScope("https://sahambot-apps.fly.dev")
+
+        // 1) Ledger has 2026-12-08 -> stale older bar 2026-12-07 must NOT re-dispatch
+        val latestDetail = detail(ticker = "BBCA", verdict = "WAIT", asOf = "2026-12-08")
+        val latestReq = MuseSignalDispatcher.buildRecordRequest(latestDetail, regime = "RISK_ON", nowMillis = t0)
+        val ledgerWithDate = MuseSignalDispatcher.updateLedger(
+            previous = emptyMap(),
+            sentItems = listOf(latestReq),
+            nowMillis = t0,
+            serverScope = scope
+        )
+
+        val staleDetail = detail(ticker = "BBCA", verdict = "WAIT", asOf = "2026-12-07")
+        val staleDetailDecision = MuseSignalDispatcher.evaluateDetailDispatch(staleDetail, ledgerWithDate, serverScope = scope)
+        assertTrue(staleDetailDecision is MuseSignalDispatcher.DetailDedupDecision.AlreadySent)
+
+        val staleList = MuseSignalDispatcher.filterNewOrChanged(
+            candidates = listOf(item("BBCA", 80, "WAIT", asOf = "2026-12-07")),
+            ledger = ledgerWithDate,
+            serverScope = scope
+        )
+        assertTrue(staleList.isEmpty())
+
+        // Dated -> empty priceDate must NOT re-dispatch either
+        val emptyDateDetail = detail(ticker = "BBCA", verdict = "WAIT", asOf = "")
+        val emptyDateDecision = MuseSignalDispatcher.evaluateDetailDispatch(emptyDateDetail, ledgerWithDate, serverScope = scope)
+        assertTrue(emptyDateDecision is MuseSignalDispatcher.DetailDedupDecision.AlreadySent)
+
+        // 2) Ledger has empty priceDate -> dated bar 2026-12-08 MUST dispatch
+        val undatedReq = MuseSignalDispatcher.buildRecordRequest(
+            detail = detail(ticker = "ADRO", verdict = "BUY", asOf = ""),
+            regime = "RISK_ON",
+            nowMillis = t0
+        )
+        val ledgerUndated = MuseSignalDispatcher.updateLedger(
+            previous = emptyMap(),
+            sentItems = listOf(undatedReq),
+            nowMillis = t0,
+            serverScope = scope
+        )
+
+        val datedDetail = detail(ticker = "ADRO", verdict = "BUY", asOf = "2026-12-08")
+        val emptyToDatedDetail = MuseSignalDispatcher.evaluateDetailDispatch(datedDetail, ledgerUndated, serverScope = scope)
+        assertTrue(emptyToDatedDetail is MuseSignalDispatcher.DetailDedupDecision.Dispatch)
+        assertEquals(
+            MuseSignalDispatcher.DispatchReason.NEW_PRICE_DATE,
+            (emptyToDatedDetail as MuseSignalDispatcher.DetailDedupDecision.Dispatch).reason
+        )
+
+        val emptyToDatedList = MuseSignalDispatcher.filterNewOrChanged(
+            candidates = listOf(item("ADRO", 85, "BUY", asOf = "2026-12-08")),
+            ledger = ledgerUndated,
+            serverScope = scope
+        )
+        assertEquals(listOf("ADRO"), emptyToDatedList.map { it.ticker })
     }
 }

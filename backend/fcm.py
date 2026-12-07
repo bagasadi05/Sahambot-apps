@@ -268,6 +268,9 @@ class FcmPushClient:
         self._lock = threading.RLock()
         self._cached_source_key: Optional[str] = None
         self._cached_creds: Any = None
+        self._sa_info_cached: bool = False
+        self._sa_info_cache_key: Optional[tuple[str, Optional[tuple[str, int, int]]]] = None
+        self._cached_sa_info: Optional[dict[str, Any]] = None
 
     def _load_service_account_info(self) -> Optional[dict[str, Any]]:
         raw_json = (
@@ -275,29 +278,49 @@ class FcmPushClient:
             if self._explicit_json is not None
             else os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "")
         ).strip()
-        if raw_json:
-            info = _parse_service_account_json(raw_json)
-            if info and info.get("project_id"):
-                return info
-            logger.warning(
-                "FIREBASE_SERVICE_ACCOUNT_JSON tidak valid atau tanpa project_id; "
-                "mencoba fallback ke FIREBASE_SERVICE_ACCOUNT_PATH"
-            )
-
         sa_path = (
             self._explicit_path
             if self._explicit_path is not None
             else os.getenv("FIREBASE_SERVICE_ACCOUNT_PATH", "")
         ).strip()
-        if sa_path and os.path.isfile(sa_path):
+        path_sig: Optional[tuple[str, int, int]] = None
+        if sa_path:
             try:
-                with open(sa_path, "r", encoding="utf-8") as fh:
-                    info = json.load(fh)
-                if isinstance(info, dict) and info.get("project_id"):
-                    return info
-            except Exception as exc:
-                logger.warning("Gagal membaca FIREBASE_SERVICE_ACCOUNT_PATH (%s): %s", sa_path, exc)
-        return None
+                st = os.stat(sa_path)
+                if os.path.isfile(sa_path):
+                    path_sig = (sa_path, st.st_mtime_ns, st.st_size)
+            except OSError:
+                path_sig = None
+        cache_key = (raw_json, path_sig)
+
+        with self._lock:
+            if self._sa_info_cached and self._sa_info_cache_key == cache_key:
+                return self._cached_sa_info
+
+            resolved: Optional[dict[str, Any]] = None
+            if raw_json:
+                info = _parse_service_account_json(raw_json)
+                if info and info.get("project_id"):
+                    resolved = info
+                else:
+                    logger.warning(
+                        "FIREBASE_SERVICE_ACCOUNT_JSON tidak valid atau tanpa project_id; "
+                        "mencoba fallback ke FIREBASE_SERVICE_ACCOUNT_PATH"
+                    )
+
+            if resolved is None and path_sig is not None:
+                try:
+                    with open(sa_path, "r", encoding="utf-8") as fh:
+                        info = json.load(fh)
+                    if isinstance(info, dict) and info.get("project_id"):
+                        resolved = info
+                except Exception as exc:
+                    logger.warning("Gagal membaca FIREBASE_SERVICE_ACCOUNT_PATH (%s): %s", sa_path, exc)
+
+            self._cached_sa_info = resolved
+            self._sa_info_cache_key = cache_key
+            self._sa_info_cached = True
+            return resolved
 
     def is_configured(self) -> bool:
         return self._load_service_account_info() is not None
