@@ -36,6 +36,8 @@ import com.example.data.remote.CekDto
 import com.example.data.remote.StockDetailResponse
 import com.example.data.remote.LevelsDto
 import com.example.data.remote.RegimeResponse
+import com.example.data.remote.ScreenerItemDto
+import com.example.data.remote.ScreenerResponse
 import com.example.data.remote.StockbitBandarDto
 import com.example.data.remote.StockbitBrokerRowDto
 import com.example.data.remote.StockbitEnrichmentDto
@@ -45,6 +47,8 @@ import com.example.data.remote.StockbitStatusDto
 import com.example.domain.IdxIcSector
 import com.example.domain.IdxMarketHours
 import com.example.domain.InverseVolAllocation
+import com.example.domain.TacticalCandidate
+import com.example.domain.TacticalEvaluationSummary
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.ExperienceModeSwitchStrip
 import com.example.ui.components.FourPanelProChart
@@ -53,12 +57,14 @@ import com.example.ui.screens.MarketOverviewScreen
 import com.example.ui.screens.PortfolioSubTab
 import com.example.ui.screens.PortfolioTrackerScreen
 import com.example.ui.screens.ResearchHubScreen
+import com.example.ui.screens.ScreenerScreen
 import com.example.ui.screens.StockDetailScreen
 import com.example.ui.theme.LocalTerminalColors
 import com.example.ui.theme.SahamBotTheme
 import com.example.ui.viewmodel.DetailUiState
 import com.example.ui.viewmodel.MuseSendUiState
 import com.example.ui.viewmodel.PortfolioSummary
+import com.example.ui.viewmodel.ScreenerUiState
 import com.example.ui.viewmodel.UiLoadState
 import com.example.ui.viewmodel.TrackerUiState
 import org.junit.Assert.assertEquals
@@ -679,5 +685,411 @@ class ComposeUiSmokeTest {
             .assertTextContains("Kirim ke Muse")
             .performClick()
         assertEquals(2, sendClicks)
+    }
+
+    @Test
+    fun `screener screen renders smart zero layak risk-off explanation with tactical candidates disclaimer and quick jump`() {
+        var openedTicker: String? = null
+        val regimeVeto = "Regime IHSG BEARISH: mode defensif, tahan beli agresif"
+
+        val bbcaWait = ScreenerItemDto(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk.",
+            sector = "Financials",
+            isSyariah = false,
+            price = 9750.0,
+            changePercent = 1.56,
+            verdict = "WAIT",
+            powerScore = 54,
+            rawPower = 78,
+            vetoCapped = true,
+            vetoReasons = listOf(regimeVeto),
+            entryPrice = 9700.0,
+            stopLoss = 9450.0,
+            takeProfit1 = 10300.0,
+            rsIhsg20d = 6.2,
+            netRiskReward = 2.1
+        )
+        val brisWait = ScreenerItemDto(
+            ticker = "BRIS",
+            name = "Bank Syariah Indonesia Tbk.",
+            sector = "Financials",
+            isSyariah = true,
+            price = 2980.0,
+            changePercent = 2.05,
+            verdict = "WAIT",
+            powerScore = 52,
+            rawPower = 71,
+            vetoCapped = true,
+            vetoReasons = listOf(regimeVeto),
+            entryPrice = 2950.0,
+            stopLoss = 2860.0,
+            takeProfit1 = 3200.0,
+            rsIhsg20d = 4.1,
+            netRiskReward = 1.9
+        )
+        val tlkmNearValid = ScreenerItemDto(
+            ticker = "TLKM",
+            name = "Telkom Indonesia Tbk.",
+            sector = "Infrastructure",
+            isSyariah = true,
+            price = 3240.0,
+            changePercent = 0.62,
+            verdict = "WAIT",
+            powerScore = 50,
+            rawPower = 62,
+            vetoCapped = true,
+            vetoReasons = listOf(regimeVeto),
+            entryPrice = 3200.0,
+            stopLoss = 3080.0,
+            takeProfit1 = 3500.0,
+            rsIhsg20d = 1.4,
+            netRiskReward = 1.8
+        )
+        val asiiFar = ScreenerItemDto(
+            ticker = "ASII",
+            name = "Astra International Tbk.",
+            sector = "Industrials",
+            isSyariah = true,
+            price = 5200.0,
+            changePercent = -0.95,
+            verdict = "WAIT",
+            powerScore = 44,
+            rawPower = 55,
+            vetoCapped = true,
+            vetoReasons = listOf(regimeVeto),
+            entryPrice = 4500.0,
+            stopLoss = 4350.0,
+            takeProfit1 = 5400.0,
+            rsIhsg20d = -1.2,
+            netRiskReward = 1.3
+        )
+        val allItems = listOf(bbcaWait, brisWait, tlkmNearValid, asiiFar)
+
+        val tacticalSummary = TacticalEvaluationSummary(
+            isRiskOffRegime = true,
+            regimeStatus = "BEARISH",
+            regimeLabel = "RISK-OFF",
+            regimeExposureScale = 0.25,
+            primaryRegimeVetoReason = regimeVeto,
+            totalUniverseCount = allItems.size,
+            regularBuyCount = 0,
+            regimeVetoedHighPowerCount = 4,
+            regimeOnlyVetoedHighPowerCount = 2,
+            candidates = listOf(
+                TacticalCandidate(
+                    item = bbcaWait,
+                    recommendedLotScale = 0.35,
+                    lotScaleLabel = "35% LOT",
+                    tightStopLossNote = "SL ketat Rp 9.450 (-3.1%)",
+                    regimeVetoReason = regimeVeto,
+                    effectiveRawPower = 78,
+                    rsIhsg20d = 6.2
+                ),
+                TacticalCandidate(
+                    item = brisWait,
+                    recommendedLotScale = 0.25,
+                    lotScaleLabel = "25% LOT",
+                    tightStopLossNote = "SL ketat Rp 2.860 (-4.0%)",
+                    regimeVetoReason = regimeVeto,
+                    effectiveRawPower = 71,
+                    rsIhsg20d = 4.1
+                )
+            )
+        )
+
+        val riskOffRegime = RegimeResponse(
+            status = "BEARISH",
+            label = "RISK-OFF",
+            exposureScale = 0.25,
+            close = 6850.0,
+            sma50 = 7120.0,
+            sma200 = 7200.0,
+            gapPct = -3.8,
+            asOf = "2026-12-08",
+            reason = regimeVeto
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                var verdictFilter by remember { mutableStateOf("LAYAK") }
+                var searchQuery by remember { mutableStateOf("") }
+                val filteredItems = when (verdictFilter) {
+                    "LAYAK" -> emptyList()
+                    "TACTICAL" -> listOf(bbcaWait, brisWait)
+                    else -> allItems
+                }
+                ScreenerScreen(
+                    uiState = ScreenerUiState(
+                        syariahOnly = false,
+                        verdictFilter = verdictFilter,
+                        searchQuery = searchQuery,
+                        regimeState = UiLoadState.Ready(data = riskOffRegime),
+                        screenerState = UiLoadState.Ready(
+                            data = ScreenerResponse(
+                                updatedAt = "2026-12-08 14:00 WIB",
+                                regime = "BEARISH",
+                                items = allItems
+                            )
+                        ),
+                        sortedItems = filteredItems,
+                        universeCount = allItems.size,
+                        tacticalSummary = tacticalSummary
+                    ),
+                    selectedTicker = null,
+                    watchlistedTickers = emptySet(),
+                    onRefreshAll = {},
+                    onToggleSyariah = {},
+                    onSelectVerdict = { verdictFilter = it },
+                    onQueryChanged = { searchQuery = it },
+                    onSelectSort = {},
+                    onOpenTicker = { openedTicker = it },
+                    onToggleWatchlist = {},
+                    onAnalyzeScreenerWithAi = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        // Non-0/0 universe counter must display 0/4 emiten
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_emiten_count"))
+        composeRule.onNodeWithTag("screener_emiten_count")
+            .assertIsDisplayed()
+            .assertTextContains("0/4 emiten")
+
+        // Smart '0 Layak' Risk-Off header card + server veto reason + count
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("smart_zero_layak_risk_off_card"))
+        composeRule.onNodeWithTag("smart_zero_layak_risk_off_card").assertIsDisplayed()
+        composeRule.onNodeWithText("0 Sinyal Layak — Mode Defensif IHSG").assertIsDisplayed()
+        composeRule.onNodeWithText(regimeVeto).assertIsDisplayed()
+        composeRule.onNodeWithText("4 saham ber-RawPower ≥65 tertahan veto rezim IHSG").assertIsDisplayed()
+
+        // Tactical candidates section: disclaimer + amber badge + preserved WAIT verdict + click
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("tactical_candidates_section"))
+        composeRule.onNodeWithTag("tactical_disclaimer_banner")
+            .assertIsDisplayed()
+            .assertTextContains(TacticalEvaluationSummary.DEFAULT_DISCLAIMER, substring = true)
+        composeRule.onNodeWithTag("tactical_card_BBCA")
+            .assertIsDisplayed()
+            .assertTextContains("TAKTIS · 25-50% LOT", substring = true)
+            .assertTextContains("35% LOT", substring = true)
+            .assertTextContains("Verdict Asli: WAIT", substring = true)
+            .assertTextContains("RawPower 78", substring = true)
+            .assertTextContains("SL ketat Rp 9.450 (-3.1%)", substring = true)
+            .performClick()
+        assertEquals("BBCA", openedTicker)
+
+        // Quick jump CTA switches to Hampir Valid <=3% & clears LAYAK to ALL
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("zero_layak_jump_near_valid"))
+        composeRule.onNodeWithTag("zero_layak_jump_near_valid")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_emiten_count"))
+        composeRule.onNodeWithTag("screener_emiten_count")
+            .assertIsDisplayed()
+            .assertTextContains("3/4 emiten")
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_card_TLKM"))
+        composeRule.onNodeWithTag("screener_card_TLKM").assertIsDisplayed()
+    }
+
+    @Test
+    fun `screener screen resolves layak and hampir valid filter conflict without 0 of 0 counter`() {
+        val bbcaBuy = ScreenerItemDto(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk.",
+            isSyariah = false,
+            price = 9800.0,
+            changePercent = 1.25,
+            verdict = "BUY",
+            powerScore = 76,
+            rawPower = 76,
+            entryPrice = 9750.0,
+            rsIhsg20d = 5.4
+        )
+        val tlkmNear = ScreenerItemDto(
+            ticker = "TLKM",
+            name = "Telkom Indonesia Tbk.",
+            isSyariah = true,
+            price = 3240.0,
+            changePercent = 0.50,
+            verdict = "WAIT",
+            powerScore = 58,
+            rawPower = 62,
+            entryPrice = 3200.0,
+            rsIhsg20d = 1.2
+        )
+        val asiiFar = ScreenerItemDto(
+            ticker = "ASII",
+            name = "Astra International Tbk.",
+            isSyariah = true,
+            price = 5200.0,
+            changePercent = -0.80,
+            verdict = "WAIT",
+            powerScore = 48,
+            rawPower = 48,
+            entryPrice = 4500.0,
+            rsIhsg20d = -2.1
+        )
+        val allItems = listOf(bbcaBuy, tlkmNear, asiiFar)
+
+        composeRule.setContent {
+            SahamBotTheme {
+                var verdictFilter by remember { mutableStateOf("ALL") }
+                val filtered = when (verdictFilter) {
+                    "LAYAK" -> allItems.filter { it.verdict == "BUY" }
+                    "TUNGGU" -> allItems.filter { it.verdict == "WAIT" }
+                    else -> allItems
+                }
+                ScreenerScreen(
+                    uiState = ScreenerUiState(
+                        syariahOnly = false,
+                        verdictFilter = verdictFilter,
+                        screenerState = UiLoadState.Ready(
+                            data = ScreenerResponse(
+                                updatedAt = "2026-12-08 14:05 WIB",
+                                regime = "RISK_ON",
+                                items = allItems
+                            )
+                        ),
+                        sortedItems = filtered,
+                        universeCount = allItems.size
+                    ),
+                    selectedTicker = null,
+                    watchlistedTickers = emptySet(),
+                    onRefreshAll = {},
+                    onToggleSyariah = {},
+                    onSelectVerdict = { verdictFilter = it },
+                    onQueryChanged = {},
+                    onSelectSort = {},
+                    onOpenTicker = {},
+                    onToggleWatchlist = {},
+                    onAnalyzeScreenerWithAi = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        // 1. Activate Hampir Valid <=3% -> shows TLKM (1/3 emiten)
+        composeRule.onNodeWithTag("screener_filter_row")
+            .performScrollToNode(hasTestTag("filter_near_valid"))
+        composeRule.onNodeWithTag("filter_near_valid").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_emiten_count"))
+        composeRule.onNodeWithTag("screener_emiten_count")
+            .assertIsDisplayed()
+            .assertTextContains("1/3 emiten")
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_card_TLKM"))
+        composeRule.onNodeWithTag("screener_card_TLKM").assertIsDisplayed()
+
+        // 2. Tap Layak -> must clear nearValidOnly so BBCA shows (1/3 emiten, not 0/0)
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_filter_row"))
+        composeRule.onNodeWithTag("screener_filter_row")
+            .performScrollToNode(hasTestTag("verdict_filter_layak"))
+        composeRule.onNodeWithTag("verdict_filter_layak").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_emiten_count"))
+        composeRule.onNodeWithTag("screener_emiten_count")
+            .assertIsDisplayed()
+            .assertTextContains("1/3 emiten")
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_card_BBCA"))
+        composeRule.onNodeWithTag("screener_card_BBCA").assertIsDisplayed()
+
+        // 3. Tap Hampir Valid <=3% again -> must clear LAYAK back to ALL so TLKM shows (1/3 emiten)
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_filter_row"))
+        composeRule.onNodeWithTag("screener_filter_row")
+            .performScrollToNode(hasTestTag("filter_near_valid"))
+        composeRule.onNodeWithTag("filter_near_valid").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_emiten_count"))
+        composeRule.onNodeWithTag("screener_emiten_count")
+            .assertIsDisplayed()
+            .assertTextContains("1/3 emiten")
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_card_TLKM"))
+        composeRule.onNodeWithTag("screener_card_TLKM").assertIsDisplayed()
+    }
+
+    @Test
+    fun `screener screen empty state reset filter button is visible and clickable`() {
+        val sampleItems = listOf(
+            ScreenerItemDto(
+                ticker = "BBCA",
+                name = "Bank Central Asia Tbk.",
+                price = 9800.0,
+                verdict = "BUY",
+                powerScore = 76
+            )
+        )
+        var lastQuery = "ZZZZ"
+        var lastVerdict = "LAYAK"
+
+        composeRule.setContent {
+            SahamBotTheme {
+                var query by remember { mutableStateOf(lastQuery) }
+                var verdict by remember { mutableStateOf(lastVerdict) }
+                ScreenerScreen(
+                    uiState = ScreenerUiState(
+                        syariahOnly = false,
+                        verdictFilter = verdict,
+                        searchQuery = query,
+                        screenerState = UiLoadState.Ready(
+                            data = ScreenerResponse(
+                                updatedAt = "2026-12-08 14:10 WIB",
+                                items = sampleItems
+                            )
+                        ),
+                        sortedItems = if (query.isBlank() && verdict == "ALL") sampleItems else emptyList(),
+                        universeCount = sampleItems.size
+                    ),
+                    selectedTicker = null,
+                    watchlistedTickers = emptySet(),
+                    onRefreshAll = {},
+                    onToggleSyariah = {},
+                    onSelectVerdict = {
+                        verdict = it
+                        lastVerdict = it
+                    },
+                    onQueryChanged = {
+                        query = it
+                        lastQuery = it
+                    },
+                    onSelectSort = {},
+                    onOpenTicker = {},
+                    onToggleWatchlist = {},
+                    onAnalyzeScreenerWithAi = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_reset_filter_button"))
+        composeRule.onNodeWithTag("screener_reset_filter_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertTextContains("Reset Filter")
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("", lastQuery)
+        assertEquals("ALL", lastVerdict)
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_card_BBCA"))
+        composeRule.onNodeWithTag("screener_card_BBCA").assertIsDisplayed()
     }
 }

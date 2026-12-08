@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.sahambot.kxmpzq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 35
-    versionName = "22.2"
+    versionCode = 36
+    versionName = "22.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -47,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -100,6 +101,8 @@ import com.example.data.local.TradingProfile
 import com.example.data.remote.ScreenerItemDto
 import com.example.domain.BeiPricing
 import com.example.domain.RelativeTwelveFactorRank
+import com.example.domain.TacticalCandidate
+import com.example.domain.TacticalEvaluationSummary
 import com.example.ui.components.AiScreenerBriefingCard
 import com.example.ui.components.CompactRegimePillCard
 import com.example.ui.components.EmptyStateCard
@@ -129,6 +132,7 @@ import com.example.ui.theme.SubtleSurface
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.AmberSurface
 import com.example.ui.theme.WarmAmber
 import com.example.ui.viewmodel.ScreenerSort
 import com.example.ui.viewmodel.ScreenerUiState
@@ -365,9 +369,16 @@ fun ScreenerScreen(
         },
         modifier = modifier.fillMaxSize()
     ) {
+        val showSmartZeroLayak = displayedItems.isEmpty() &&
+            uiState.verdictFilter.equals("LAYAK", ignoreCase = true) &&
+            uiState.searchQuery.isBlank() &&
+            uiState.tacticalSummary.isRiskOffRegime
+
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("screener_list"),
+            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Compact IHSG Regime Pill (tap to expand full Gap MA / Vol / Reason)
@@ -386,7 +397,7 @@ fun ScreenerScreen(
                                 regimeKey.contains("RISK_OFF") ||
                                 regimeKey.contains("CRASH") ||
                                 (rState.data.exposureScale ?: 1.0) <= 0.35
-                            if (isRiskOff) {
+                            if (isRiskOff && !showSmartZeroLayak) {
                                 Surface(
                                     color = CoralSurface.copy(alpha = 0.55f),
                                     shape = RoundedCornerShape(14.dp),
@@ -626,7 +637,9 @@ fun ScreenerScreen(
             // Single-Row Thumb-Friendly Scrollable Filter & Sort Pill Bar
             item(key = "screener_filter_bar", contentType = "filter_bar") {
                 LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("screener_filter_row"),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -637,7 +650,8 @@ fun ScreenerScreen(
                                 val next = !nearValidOnly
                                 nearValidOnly = next
                                 if (next && (uiState.verdictFilter.equals("LAYAK", ignoreCase = true) ||
-                                        uiState.verdictFilter.equals("HINDARI", ignoreCase = true))
+                                        uiState.verdictFilter.equals("HINDARI", ignoreCase = true) ||
+                                        uiState.verdictFilter.equals("TACTICAL", ignoreCase = true))
                                 ) {
                                     onSelectVerdict("ALL")
                                 }
@@ -709,10 +723,18 @@ fun ScreenerScreen(
                         key = { "verdict_${it.first}" },
                         contentType = { "filter_chip" }
                     ) { (key, label) ->
-                        val selected = uiState.verdictFilter == key
+                        val selected = uiState.verdictFilter.equals(key, ignoreCase = true)
                         FilterChip(
                             selected = selected,
-                            onClick = { onSelectVerdict(key) },
+                            onClick = {
+                                if (key.equals("LAYAK", ignoreCase = true) ||
+                                    key.equals("HINDARI", ignoreCase = true) ||
+                                    key.equals("TACTICAL", ignoreCase = true)
+                                ) {
+                                    nearValidOnly = false
+                                }
+                                onSelectVerdict(key)
+                            },
                             shape = CircleShape,
                             label = {
                                 Text(
@@ -735,8 +757,51 @@ fun ScreenerScreen(
                                 borderColor = HairlineBorder,
                                 selectedBorderColor = Color.Transparent
                             ),
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("verdict_filter_${key.lowercase()}")
                         )
+                    }
+
+                    if (uiState.tacticalSummary.candidates.isNotEmpty() ||
+                        uiState.verdictFilter.equals("TACTICAL", ignoreCase = true)
+                    ) {
+                        item(key = "verdict_TACTICAL", contentType = "filter_chip") {
+                            val selected = uiState.verdictFilter.equals("TACTICAL", ignoreCase = true)
+                            val tacticalCount = uiState.tacticalSummary.candidates.size
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    nearValidOnly = false
+                                    onSelectVerdict("TACTICAL")
+                                },
+                                shape = CircleShape,
+                                label = {
+                                    Text(
+                                        text = if (tacticalCount > 0) "Taktis ($tacticalCount)" else "Taktis",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = AmberSurface.copy(alpha = 0.45f),
+                                    labelColor = WarmAmber,
+                                    selectedContainerColor = WarmAmber,
+                                    selectedLabelColor = if (LocalTerminalColors.current.isDark) ObsidianBg else TextPrimary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = WarmAmber.copy(alpha = 0.45f),
+                                    selectedBorderColor = Color.Transparent
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("verdict_filter_tactical")
+                            )
+                        }
                     }
 
                     item(key = "filter_liquidity_5b", contentType = "filter_chip") {
@@ -961,7 +1026,24 @@ fun ScreenerScreen(
                             OfflineCacheBanner(message = sState.notice)
                         }
                     }
-                    if (!sState.data.updatedAt.isNullOrBlank()) {
+                    val totalUniverse = maxOf(
+                        uiState.universeCount,
+                        sState.data.items.size,
+                        uiState.sortedItems.size
+                    )
+                    val hasAnyFilter = !uiState.verdictFilter.equals("ALL", ignoreCase = true) ||
+                        uiState.searchQuery.isNotBlank() ||
+                        nearValidOnly ||
+                        activeProFilter != ProQuickFilter.ALL ||
+                        liquidityFilterEnabled ||
+                        bandarAccumFilterEnabled
+                    val emitenCounterText = if (hasAnyFilter && totalUniverse > 0) {
+                        "${displayedItems.size}/$totalUniverse emiten"
+                    } else {
+                        "${displayedItems.size} emiten"
+                    }
+
+                    if (!sState.data.updatedAt.isNullOrBlank() || totalUniverse > 0) {
                         item(key = "screener_updated_meta", contentType = "meta_row") {
                             Row(
                                 modifier = Modifier
@@ -971,7 +1053,11 @@ fun ScreenerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Update ${sState.data.updatedAt}",
+                                    text = if (!sState.data.updatedAt.isNullOrBlank()) {
+                                        "Update ${sState.data.updatedAt}"
+                                    } else {
+                                        "Screener IDX"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextMuted,
                                     maxLines = 1,
@@ -981,49 +1067,81 @@ fun ScreenerScreen(
                                         .padding(end = 8.dp)
                                 )
                                 Text(
-                                    text = if (activeProFilter == ProQuickFilter.ALL && !liquidityFilterEnabled && !bandarAccumFilterEnabled && !nearValidOnly) {
-                                        "${displayedItems.size} emiten"
-                                    } else {
-                                        "${displayedItems.size}/${uiState.sortedItems.size} emiten"
-                                    },
+                                    text = emitenCounterText,
                                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                     fontWeight = FontWeight.SemiBold,
                                     color = TextSecondary,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    modifier = Modifier.testTag("screener_emiten_count")
                                 )
                             }
                         }
                     }
 
                     if (displayedItems.isEmpty()) {
-                        val hasActiveFilters = uiState.searchQuery.isNotBlank() ||
-                            uiState.verdictFilter != "ALL" ||
-                            uiState.syariahOnly ||
-                            activeProFilter != ProQuickFilter.ALL ||
-                            liquidityFilterEnabled ||
-                            bandarAccumFilterEnabled ||
-                            nearValidOnly
-                        item(key = "screener_editorial_empty", contentType = "empty_state") {
-                            ScreenerEditorialEmptyState(
-                                title = "Emiten Tidak Ditemukan",
-                                subtitle = "Ubah filter atau cari kode lain.",
-                                actionLabel = if (hasActiveFilters) "Reset Filter" else "Segarkan Data",
-                                onAction = if (hasActiveFilters) {
-                                    {
+                        if (showSmartZeroLayak) {
+                            item(key = "smart_zero_layak_risk_off", contentType = "smart_zero_layak_header") {
+                                SmartZeroLayakRiskOffHeaderCard(
+                                    summary = uiState.tacticalSummary,
+                                    onJumpNearValid = {
+                                        nearValidOnly = true
+                                        onSelectVerdict("ALL")
+                                    },
+                                    onResetFilter = {
                                         onQueryChanged("")
                                         onSelectVerdict("ALL")
-                                        if (uiState.syariahOnly) onToggleSyariah(false)
                                         selectedProFilterName = ProQuickFilter.ALL.name
                                         liquidityFilterEnabled = false
                                         bandarAccumFilterEnabled = false
                                         nearValidOnly = false
                                     }
-                                } else {
-                                    onRefreshAll
+                                )
+                            }
+                            if (uiState.tacticalSummary.candidates.isNotEmpty()) {
+                                item(key = "smart_zero_layak_tactical", contentType = "tactical_candidates") {
+                                    SmartZeroLayakTacticalSection(
+                                        summary = uiState.tacticalSummary,
+                                        onOpenTicker = onOpenTicker
+                                    )
                                 }
-                            )
+                            }
+                        } else {
+                            val hasActiveFilters = uiState.searchQuery.isNotBlank() ||
+                                uiState.verdictFilter != "ALL" ||
+                                uiState.syariahOnly ||
+                                activeProFilter != ProQuickFilter.ALL ||
+                                liquidityFilterEnabled ||
+                                bandarAccumFilterEnabled ||
+                                nearValidOnly
+                            item(key = "screener_editorial_empty", contentType = "empty_state") {
+                                ScreenerEditorialEmptyState(
+                                    title = "Emiten Tidak Ditemukan",
+                                    subtitle = "Ubah filter atau cari kode lain.",
+                                    actionLabel = if (hasActiveFilters) "Reset Filter" else "Segarkan Data",
+                                    onAction = if (hasActiveFilters) {
+                                        {
+                                            onQueryChanged("")
+                                            onSelectVerdict("ALL")
+                                            if (uiState.syariahOnly) onToggleSyariah(false)
+                                            selectedProFilterName = ProQuickFilter.ALL.name
+                                            liquidityFilterEnabled = false
+                                            bandarAccumFilterEnabled = false
+                                            nearValidOnly = false
+                                        }
+                                    } else {
+                                        onRefreshAll
+                                    }
+                                )
+                            }
                         }
                     } else {
+                        if (uiState.verdictFilter.equals("TACTICAL", ignoreCase = true) &&
+                            uiState.tacticalSummary.disclaimer.isNotBlank()
+                        ) {
+                            item(key = "tactical_tab_disclaimer", contentType = "tactical_disclaimer") {
+                                TacticalDisclaimerBanner(disclaimer = uiState.tacticalSummary.disclaimer)
+                            }
+                        }
                         items(
                             items = displayedItems,
                             key = { it.ticker },
@@ -1080,6 +1198,361 @@ fun ScreenerScreen(
                 }
                 UiLoadState.Idle -> Unit
             }
+        }
+    }
+}
+
+
+@Composable
+private fun SmartZeroLayakRiskOffHeaderCard(
+    summary: TacticalEvaluationSummary,
+    onJumpNearValid: () -> Unit,
+    onResetFilter: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalTerminalColors.current.isDark
+    val vetoReasonText = summary.primaryRegimeVetoReason?.takeIf { it.isNotBlank() }
+        ?: "Regime IHSG defensif: sinyal BUY reguler ditahan untuk melindungi modal dari drawdown."
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("smart_zero_layak_risk_off_card"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, CoralBearish.copy(alpha = 0.42f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "0 Sinyal Layak — Mode Defensif IHSG",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                )
+                Surface(
+                    color = CoralSurface.copy(alpha = 0.75f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, CoralBearish.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = summary.regimeLabel?.takeIf { it.isNotBlank() } ?: "RISK-OFF",
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = CoralBearish,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Surface(
+                color = CoralSurface.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.5.dp, CoralBearish.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = vetoReasonText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "${summary.regimeVetoedHighPowerCount} saham ber-RawPower ≥65 tertahan veto rezim IHSG",
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WarmAmber
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onJumpNearValid,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = WarmAmber,
+                        contentColor = if (isDark) ObsidianBg else TextPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("zero_layak_jump_near_valid")
+                ) {
+                    Text(
+                        text = "Pantau Hampir Valid (≤3%)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = onResetFilter,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("zero_layak_reset_filter")
+                ) {
+                    Text(
+                        text = "Reset Filter",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TacticalDisclaimerBanner(
+    disclaimer: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
+            .testTag("tactical_disclaimer_banner"),
+        color = AmberSurface.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "DISCLAIMER MODE TAKTIS RISK-OFF",
+                style = MonoLabelSmallStyle,
+                fontWeight = FontWeight.Bold,
+                color = WarmAmber
+            )
+            Text(
+                text = disclaimer,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmartZeroLayakTacticalSection(
+    summary: TacticalEvaluationSummary,
+    onOpenTicker: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("tactical_candidates_section"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        TacticalDisclaimerBanner(disclaimer = summary.disclaimer)
+
+        Text(
+            text = "Kandidat Taktis Teratas (${summary.candidates.size})",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = WarmAmber,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+
+        summary.candidates.forEach { candidate ->
+            TacticalCandidateCard(
+                candidate = candidate,
+                onClick = { onOpenTicker(candidate.item.ticker) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TacticalCandidateCard(
+    candidate: TacticalCandidate,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalTerminalColors.current.isDark
+    val item = candidate.item
+    val changePct = item.changePercent
+    val changeColor = when {
+        changePct == null -> TextSecondary
+        changePct > 0.0 -> EmeraldBullish
+        changePct < 0.0 -> CoralBearish
+        else -> TextSecondary
+    }
+    val originalVerdict = item.verdict?.takeIf { it.isNotBlank() } ?: "WAIT"
+
+    Card(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("tactical_card_${item.ticker}"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.42f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        color = WarmAmber,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = "TAKTIS · 25-50% LOT",
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDark) ObsidianBg else TextPrimary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Surface(
+                        color = AmberSurface.copy(alpha = 0.65f),
+                        shape = CircleShape,
+                        border = BorderStroke(0.5.dp, WarmAmber.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = candidate.lotScaleLabel,
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = WarmAmber,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "Verdict Asli: $originalVerdict",
+                    style = MonoLabelSmallStyle,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextMuted,
+                    maxLines = 1
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = item.ticker,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = item.name ?: item.sector ?: "—",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = BeiPricing.formatPriceIdr(item.price),
+                        style = PriceLargeStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = BeiPricing.formatPercent(changePct),
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.SemiBold,
+                        color = changeColor,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "RawPower ${candidate.effectiveRawPower}",
+                    style = MonoLabelSmallStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = EmeraldBullish,
+                    maxLines = 1
+                )
+                Text(
+                    text = "RS20D ${BeiPricing.formatPercent(candidate.rsIhsg20d)}",
+                    style = MonoLabelSmallStyle,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ElectricCyan,
+                    maxLines = 1
+                )
+            }
+
+            Text(
+                text = candidate.tightStopLossNote,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -1146,7 +1619,9 @@ private fun ScreenerEditorialEmptyState(
                     contentColor = if (LocalTerminalColors.current.isDark) ObsidianBg else MaterialTheme.colorScheme.onPrimary
                 ),
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                modifier = Modifier.heightIn(min = 48.dp)
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("screener_reset_filter_button")
             ) {
                 Text(
                     text = actionLabel,

@@ -25,6 +25,8 @@ import com.example.data.repository.ScreenerFetchEvent
 import com.example.data.repository.StockRepository
 import com.example.domain.BeiPricing
 import com.example.domain.MuseSignalDispatcher
+import com.example.domain.TacticalCandidateEvaluator
+import com.example.domain.TacticalEvaluationSummary
 import com.google.firebase.ai.Chat
 import java.util.LinkedHashMap
 import java.util.UUID
@@ -108,6 +110,8 @@ data class ScreenerUiState(
     val screenerState: UiLoadState<ScreenerResponse> = UiLoadState.Idle,
     val scanProgress: ScanProgress? = null,
     val sortedItems: List<ScreenerItemDto> = emptyList(),
+    val universeCount: Int = 0,
+    val tacticalSummary: TacticalEvaluationSummary = TacticalEvaluationSummary.EMPTY,
     val isRefreshing: Boolean = false,
     val isServerWarming: Boolean = false,
     val aiBriefingState: AiUiState<AiScreenerBriefing> = AiUiState.Idle
@@ -360,8 +364,7 @@ class ScreenerDetailViewModel(
                             if (!syariahPref && mode == DataSourceMode.STANDALONE_YAHOO && state.scanProgress == null && raw.isNotEmpty() && raw.none { !it.isSyariah }) {
                                 needsStandaloneReload = true
                             }
-                            val updated = state.copy(syariahOnly = syariahPref)
-                            updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
+                            enrichScreenerDerivedState(state.copy(syariahOnly = syariahPref))
                         }
                         if (!modeChanged && !profileChanged && !serverConfigChanged && hasTriggeredInitialLoad) {
                             if (mode == DataSourceMode.SAHAM_BOT_SERVER) {
@@ -430,7 +433,7 @@ class ScreenerDetailViewModel(
             }
             val result = repository.fetchRegime(forceRefresh = forceRefresh)
             _screenerState.update { state ->
-                state.copy(
+                val updatedRegime = state.copy(
                     regimeState = when (result) {
                         is RepoResult.Success -> UiLoadState.Ready(
                             data = result.data,
@@ -442,6 +445,7 @@ class ScreenerDetailViewModel(
                         is RepoResult.Error -> UiLoadState.Error(result.message)
                     }
                 )
+                enrichScreenerDerivedState(updatedRegime)
             }
         }
     }
@@ -473,8 +477,8 @@ class ScreenerDetailViewModel(
             try {
             repository.fetchScreenerFlow(
                 syariahOnly = snapshot.syariahOnly,
-                signal = snapshot.verdictFilter,
-                query = snapshot.searchQuery,
+                signal = "ALL",
+                query = "",
                 forceRefresh = forceRefresh
             ).collect { event ->
                 when (event) {
@@ -484,7 +488,7 @@ class ScreenerDetailViewModel(
                                 updatedAt = "Memindai...",
                                 items = event.partialItems
                             )
-                            state.copy(
+                            val updated = state.copy(
                                 scanProgress = ScanProgress(
                                     scanned = event.scanned,
                                     total = event.total,
@@ -494,9 +498,9 @@ class ScreenerDetailViewModel(
                                     UiLoadState.Ready(data = partialResponse)
                                 } else {
                                     state.screenerState
-                                },
-                                sortedItems = applyLocalFilterAndSort(event.partialItems, state)
+                                }
                             )
+                            enrichScreenerDerivedState(updated)
                         }
                     }
                     is ScreenerFetchEvent.Completed -> {
@@ -512,21 +516,17 @@ class ScreenerDetailViewModel(
                                 is RepoResult.NeedsConfiguration -> UiLoadState.NeedsConfig(res.message)
                                 is RepoResult.Error -> UiLoadState.Error(res.message)
                             }
-                            val rawItems = (newState as? UiLoadState.Ready)?.data?.items ?: emptyList()
                             warmingHintJob?.cancel()
-                            state.copy(
+                            val updated = state.copy(
                                 scanProgress = null,
                                 isRefreshing = false,
                                 isServerWarming = false,
-                                screenerState = newState,
-                                sortedItems = applyLocalFilterAndSort(rawItems, state)
+                                screenerState = newState
                             )
+                            enrichScreenerDerivedState(updated)
                         }
                         if (completedResult is RepoResult.Success &&
                             !completedResult.isFromCache &&
-                            snapshot.searchQuery.isBlank() &&
-                            (snapshot.verdictFilter.isBlank() ||
-                                snapshot.verdictFilter.equals("ALL", ignoreCase = true)) &&
                             completedResult.data.items.isNotEmpty()
                         ) {
                             val fallbackRegime = (_screenerState.value.regimeState as? UiLoadState.Ready)?.data?.status
@@ -561,8 +561,7 @@ class ScreenerDetailViewModel(
             ) {
                 needsStandaloneReload = true
             }
-            val updated = state.copy(syariahOnly = enabled)
-            updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
+            enrichScreenerDerivedState(state.copy(syariahOnly = enabled))
         }
         viewModelScope.launch {
             repository.setSyariahOnlyDefault(enabled)
@@ -575,12 +574,14 @@ class ScreenerDetailViewModel(
     }
 
     fun setVerdictFilter(verdict: String) {
+        var needsFetch = false
         _screenerState.update { state ->
+            needsFetch = state.screenerState !is UiLoadState.Ready && !state.isRefreshing
             val raw = (state.screenerState as? UiLoadState.Ready)?.data?.items ?: emptyList()
             val updated = state.copy(verdictFilter = verdict)
             updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
         }
-        if (_screenerState.value.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+        if (needsFetch) {
             refreshScreener(forceRefresh = false)
         }
     }
@@ -588,16 +589,19 @@ class ScreenerDetailViewModel(
     fun setSearchQuery(query: String) {
         val clean = query.uppercase().replace(Regex("[^A-Z0-9.]"), "").take(10)
         val previousQuery = _screenerState.value.searchQuery
+        var needsFetch = false
         _screenerState.update { state ->
+            needsFetch = state.screenerState !is UiLoadState.Ready && !state.isRefreshing
             val raw = (state.screenerState as? UiLoadState.Ready)?.data?.items ?: emptyList()
             val updated = state.copy(searchQuery = clean)
             updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
         }
-        if (clean != previousQuery && _screenerState.value.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+        if (clean != previousQuery && needsFetch) {
             searchDebounceJob?.cancel()
             searchDebounceJob = viewModelScope.launch {
                 delay(350L)
-                if (_screenerState.value.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+                val current = _screenerState.value
+                if (current.screenerState !is UiLoadState.Ready && !current.isRefreshing) {
                     refreshScreener(forceRefresh = false)
                 }
             }
@@ -612,16 +616,45 @@ class ScreenerDetailViewModel(
         }
     }
 
+    private fun enrichScreenerDerivedState(state: ScreenerUiState): ScreenerUiState {
+        val screenerData = (state.screenerState as? UiLoadState.Ready)?.data
+        val rawItems = screenerData?.items ?: emptyList()
+        val syariahScopedItems = if (state.syariahOnly) {
+            rawItems.filter { it.isSyariah }
+        } else {
+            rawItems
+        }
+        val regimeData = (state.regimeState as? UiLoadState.Ready)?.data
+        val tacticalSummary = TacticalCandidateEvaluator.evaluate(
+            items = syariahScopedItems,
+            regime = regimeData,
+            screenerRegime = screenerData?.regime
+        )
+        val enriched = state.copy(
+            universeCount = syariahScopedItems.size,
+            tacticalSummary = tacticalSummary
+        )
+        return enriched.copy(sortedItems = applyLocalFilterAndSort(rawItems, enriched))
+    }
+
     private fun applyLocalFilterAndSort(
         items: List<ScreenerItemDto>,
         state: ScreenerUiState
     ): List<ScreenerItemDto> {
+        val tacticalTickers = if (state.verdictFilter.equals(TacticalCandidateEvaluator.SIGNAL_LABEL_TACTICAL, ignoreCase = true)) {
+            state.tacticalSummary.candidates.map { it.item.ticker.uppercase() }.toSet()
+        } else {
+            emptySet()
+        }
         val filtered = items.filter { item ->
             val matchSyariah = !state.syariahOnly || item.isSyariah
             val verdictUpper = item.verdict.orEmpty().uppercase()
             val matchVerdict = when (state.verdictFilter.uppercase()) {
                 "ALL" -> true
-                "LAYAK" -> verdictUpper.contains("LAYAK") || verdictUpper.contains("BUY")
+                "LAYAK" -> verdictUpper.contains("LAYAK") ||
+                    verdictUpper.contains("BUY") ||
+                    verdictUpper.contains("ACCUMULATE")
+                TacticalCandidateEvaluator.SIGNAL_LABEL_TACTICAL -> item.ticker.uppercase() in tacticalTickers
                 "TUNGGU" -> verdictUpper.contains("TUNGGU") || verdictUpper.contains("WAIT") || verdictUpper.contains("HOLD")
                 "HINDARI" -> verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") || verdictUpper.contains("AVOID")
                 else -> verdictUpper == state.verdictFilter.uppercase()
