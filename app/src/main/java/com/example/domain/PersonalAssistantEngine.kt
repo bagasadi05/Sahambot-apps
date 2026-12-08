@@ -5,6 +5,7 @@ import com.example.data.local.PortfolioPositionEntity
 import com.example.data.remote.RegimeResponse
 import com.example.data.remote.ScreenerItemDto
 import com.example.data.remote.StockDetailResponse
+import java.util.Locale
 import kotlin.math.floor
 
 enum class AssistantAction(
@@ -51,7 +52,16 @@ data class AssistantStockDirective(
     val unrealizedPnlIdr: Double? = null,
     val originalVerdict: String? = null,
     val overlayWarnings: List<AssistantOverlayWarning> = emptyList(),
-    val overlayShadowMode: Boolean = true
+    val overlayShadowMode: Boolean = true,
+    val entryZoneLowIdr: Double? = null,
+    val entryZoneHighIdr: Double? = null,
+    val priceVsVwap20Pct: Double? = null,
+    val isChasingWarning: Boolean = false,
+    val structuralInvalidationIdr: Double? = null,
+    val entryRefinementNote: String? = null,
+    val rs60dVsIhsgPct: Double? = null,
+    val rs20dVsSectorPct: Double? = null,
+    val rs60dVsSectorPct: Double? = null
 )
 
 @Immutable
@@ -97,6 +107,95 @@ object PersonalAssistantEngine {
     private const val MAX_BUY_OPPORTUNITIES = 5
     private const val TRAILING_PROFIT_TRIGGER_PCT = 3.0
     private const val NO_AVG_DOWN_WARNING_PCT = -3.0
+    const val CHASING_VWAP20_THRESHOLD_PCT = 5.0
+
+    private data class EntryRefinementSnapshot(
+        val entryZoneLowIdr: Double? = null,
+        val entryZoneHighIdr: Double? = null,
+        val priceVsVwap20Pct: Double? = null,
+        val isChasingWarning: Boolean = false,
+        val structuralInvalidationIdr: Double? = null,
+        val entryRefinementNote: String? = null
+    )
+
+    private fun computeEntryRefinement(
+        detail: StockDetailResponse,
+        currentPrice: Double,
+        isFca: Boolean
+    ): EntryRefinementSnapshot {
+        val ma20 = detail.levels?.entryPullbackMa20?.takeIf { it.isFinite() && it > 0.0 }
+        val vwap20 = detail.bandarmologi?.vwap20?.takeIf { it.isFinite() && it > 0.0 }
+
+        val (zoneLow, zoneHigh) = when {
+            ma20 != null && vwap20 != null -> {
+                val low = BeiPricing.roundToBeiFraction(minOf(ma20, vwap20), BeiRoundingMode.FLOOR).takeIf { it > 0.0 }
+                val high = BeiPricing.roundToBeiFraction(maxOf(ma20, vwap20), BeiRoundingMode.CEIL).takeIf { it > 0.0 }
+                low to high
+            }
+            ma20 != null -> {
+                val low = BeiPricing.roundToBeiFraction(ma20, BeiRoundingMode.FLOOR).takeIf { it > 0.0 }
+                val high = BeiPricing.roundToBeiFraction(ma20, BeiRoundingMode.CEIL).takeIf { it > 0.0 }
+                low to high
+            }
+            vwap20 != null -> {
+                val low = BeiPricing.roundToBeiFraction(vwap20, BeiRoundingMode.FLOOR).takeIf { it > 0.0 }
+                val high = BeiPricing.roundToBeiFraction(vwap20, BeiRoundingMode.CEIL).takeIf { it > 0.0 }
+                low to high
+            }
+            else -> null to null
+        }
+
+        val priceVsVwap = when {
+            currentPrice.isFinite() && currentPrice > 0.0 && vwap20 != null && vwap20 > 0.0 ->
+                ((currentPrice - vwap20) / vwap20) * 100.0
+            else -> detail.bandarmologi?.priceVsVwapPct?.takeIf { it.isFinite() }
+        }
+        val isChasing = priceVsVwap != null && priceVsVwap > CHASING_VWAP20_THRESHOLD_PCT
+
+        val swingSupport = detail.levels?.swingSupport?.takeIf { it.isFinite() && it > 0.0 }
+        val vwap60 = detail.bandarmologi?.vwap60?.takeIf { it.isFinite() && it > 0.0 }
+        val structuralBase = listOfNotNull(swingSupport, vwap60).minOrNull()
+        val structuralInvalidation = structuralBase?.let { base ->
+            val tick = BeiPricing.fractionForPrice(base).toDouble()
+            val belowSupport = (base - tick).coerceAtLeast(1.0)
+            BeiPricing.roundToBeiFraction(belowSupport, BeiRoundingMode.FLOOR).takeIf { it > 0.0 }
+        }
+
+        val sl1xAtr = detail.levels?.sl1xAtr?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { BeiPricing.roundToBeiFraction(it, BeiRoundingMode.FLOOR) }
+        val refEntry = zoneHigh ?: currentPrice.takeIf { it.isFinite() && it > 0.0 }
+        val structuralArbGap = refEntry != null && structuralInvalidation != null &&
+            BeiPricing.isArbGapRisk(refEntry, structuralInvalidation, isFca)
+
+        val noteParts = mutableListOf<String>()
+        if (isChasing && priceVsVwap != null) {
+            val pctText = String.format(Locale.US, "%.1f", priceVsVwap)
+            noteParts += "Harga +$pctText% di atas VWAP20 (chasing) — tunggu pullback ke zona entry."
+        } else if (zoneLow != null && zoneHigh != null) {
+            noteParts += "Zona entry ideal ${BeiPricing.formatPriceIdr(zoneLow)}–${BeiPricing.formatPriceIdr(zoneHigh)} (MA20–VWAP20)."
+        }
+
+        if (structuralInvalidation != null) {
+            val slComp = when {
+                structuralArbGap -> "Invalidasi struktural ${BeiPricing.formatPriceIdr(structuralInvalidation)} berisiko ARB Gap — prioritaskan SL ketat."
+                sl1xAtr != null && structuralInvalidation < sl1xAtr ->
+                    "Invalidasi struktural ${BeiPricing.formatPriceIdr(structuralInvalidation)} lebih dalam dari SL 1xATR (${BeiPricing.formatPriceIdr(sl1xAtr)})."
+                sl1xAtr != null && structuralInvalidation > sl1xAtr ->
+                    "Invalidasi struktural ${BeiPricing.formatPriceIdr(structuralInvalidation)} lebih ketat dari SL 1xATR (${BeiPricing.formatPriceIdr(sl1xAtr)})."
+                else -> "Invalidasi struktural di ${BeiPricing.formatPriceIdr(structuralInvalidation)} (1 tick di bawah min support/VWAP60)."
+            }
+            noteParts += slComp
+        }
+
+        return EntryRefinementSnapshot(
+            entryZoneLowIdr = zoneLow,
+            entryZoneHighIdr = zoneHigh,
+            priceVsVwap20Pct = priceVsVwap,
+            isChasingWarning = isChasing,
+            structuralInvalidationIdr = structuralInvalidation,
+            entryRefinementNote = noteParts.takeIf { it.isNotEmpty() }?.joinToString(" ")
+        )
+    }
 
     fun aggregatePositionsForTicker(
         positions: List<PortfolioPositionEntity>,
@@ -153,7 +252,10 @@ object PersonalAssistantEngine {
         bandarOverlay: BandarOverlayResult? = null,
         forensicReport: ForensicQualityReport? = null,
         liquidityGuard: LiquidityGuardResult? = null,
-        shadowMode: Boolean = true
+        shadowMode: Boolean = true,
+        sectorRegime: SectorRegimeSummary? = null,
+        eventCalendarRisk: EventCalendarRiskResult? = null,
+        stockRelativeStrength: StockRelativeStrengthResult? = null
     ): AssistantStockDirective = evaluateStockDirective(
         detail = detail,
         openPosition = aggregatePositionsForTicker(openPositions, detail.ticker),
@@ -164,7 +266,10 @@ object PersonalAssistantEngine {
         bandarOverlay = bandarOverlay,
         forensicReport = forensicReport,
         liquidityGuard = liquidityGuard,
-        shadowMode = shadowMode
+        shadowMode = shadowMode,
+        sectorRegime = sectorRegime,
+        eventCalendarRisk = eventCalendarRisk,
+        stockRelativeStrength = stockRelativeStrength
     )
 
     fun evaluateStockDirective(
@@ -177,7 +282,10 @@ object PersonalAssistantEngine {
         bandarOverlay: BandarOverlayResult? = null,
         forensicReport: ForensicQualityReport? = null,
         liquidityGuard: LiquidityGuardResult? = null,
-        shadowMode: Boolean = true
+        shadowMode: Boolean = true,
+        sectorRegime: SectorRegimeSummary? = null,
+        eventCalendarRisk: EventCalendarRiskResult? = null,
+        stockRelativeStrength: StockRelativeStrengthResult? = null
     ): AssistantStockDirective {
         val ticker = normalizeTicker(detail.ticker).ifEmpty { detail.ticker.trim().uppercase() }
         val originalVerdict = detail.cek?.verdict
@@ -205,10 +313,19 @@ object PersonalAssistantEngine {
             openPosition.entryPrice.isFinite() &&
             openPosition.entryPrice > 0.0
 
+        val entryRefinement = computeEntryRefinement(
+            detail = detail,
+            currentPrice = currentPrice,
+            isFca = isFca
+        )
+
         val overlayWarnings = buildOverlayWarnings(
             bandarOverlay = bandarOverlay,
             forensicReport = forensicReport,
-            liquidityGuard = liquidityGuard
+            liquidityGuard = liquidityGuard,
+            sectorRegime = sectorRegime,
+            eventCalendarRisk = eventCalendarRisk,
+            priceVsVwap20Pct = entryRefinement.priceVsVwap20Pct
         )
 
         val baseDirective = if (isHolding) {
@@ -248,7 +365,16 @@ object PersonalAssistantEngine {
         // Shadow Mode invariant (v23.1–v23.2): NEVER mutate v1 verdict, action, or lot sizing.
         return baseDirective.copy(
             overlayWarnings = overlayWarnings,
-            overlayShadowMode = shadowMode
+            overlayShadowMode = shadowMode,
+            entryZoneLowIdr = entryRefinement.entryZoneLowIdr,
+            entryZoneHighIdr = entryRefinement.entryZoneHighIdr,
+            priceVsVwap20Pct = entryRefinement.priceVsVwap20Pct,
+            isChasingWarning = entryRefinement.isChasingWarning,
+            structuralInvalidationIdr = entryRefinement.structuralInvalidationIdr,
+            entryRefinementNote = entryRefinement.entryRefinementNote,
+            rs60dVsIhsgPct = stockRelativeStrength?.rs60dVsIhsgPct,
+            rs20dVsSectorPct = stockRelativeStrength?.rs20dVsSectorPct,
+            rs60dVsSectorPct = stockRelativeStrength?.rs60dVsSectorPct
         )
     }
 
@@ -260,7 +386,10 @@ object PersonalAssistantEngine {
     fun buildOverlayWarnings(
         bandarOverlay: BandarOverlayResult? = null,
         forensicReport: ForensicQualityReport? = null,
-        liquidityGuard: LiquidityGuardResult? = null
+        liquidityGuard: LiquidityGuardResult? = null,
+        sectorRegime: SectorRegimeSummary? = null,
+        eventCalendarRisk: EventCalendarRiskResult? = null,
+        priceVsVwap20Pct: Double? = null
     ): List<AssistantOverlayWarning> {
         val list = mutableListOf<AssistantOverlayWarning>()
 
@@ -286,6 +415,27 @@ object PersonalAssistantEngine {
                     )
                 }
                 LiquiditySeverity.OK -> Unit
+            }
+        }
+
+        // Level 2: Event & Calendar Risk (WIB trading days & corporate actions)
+        if (eventCalendarRisk != null) {
+            if (eventCalendarRisk.hasHighRiskEvent) {
+                list += AssistantOverlayWarning(
+                    level = 2,
+                    severity = "HIGH",
+                    category = "CALENDAR",
+                    title = eventCalendarRisk.topWarningTitle ?: "Risiko Event & Kalender WIB",
+                    explanation = eventCalendarRisk.topWarningExplanation ?: eventCalendarRisk.statusNote
+                )
+            } else if (eventCalendarRisk.hasCautionEvent) {
+                list += AssistantOverlayWarning(
+                    level = 2,
+                    severity = "CAUTION",
+                    category = "CALENDAR",
+                    title = eventCalendarRisk.topWarningTitle ?: "Perhatian Aksi Korporasi",
+                    explanation = eventCalendarRisk.topWarningExplanation ?: eventCalendarRisk.statusNote
+                )
             }
         }
 
@@ -321,6 +471,30 @@ object PersonalAssistantEngine {
                 category = "FORENSIC",
                 title = "Forensik Fundamental: ${forensicReport.redFlags.size} Red Flag (Grade ${forensicReport.grade.name})",
                 explanation = forensicReport.explanation
+            )
+        }
+
+        // Level 5: Sector Regime DISTRIBUSI & Chasing (> +5% above VWAP20)
+        if (sectorRegime != null &&
+            sectorRegime.dataStatus == DataAvailabilityStatus.COMPLETE &&
+            sectorRegime.regime == SectorRegimeLabel.DISTRIBUSI
+        ) {
+            list += AssistantOverlayWarning(
+                level = 5,
+                severity = "MEDIUM",
+                category = "SECTOR",
+                title = "Sektor ${sectorRegime.sector.labelId} Dalam Distribusi",
+                explanation = sectorRegime.note
+            )
+        }
+        if (priceVsVwap20Pct != null && priceVsVwap20Pct.isFinite() && priceVsVwap20Pct > CHASING_VWAP20_THRESHOLD_PCT) {
+            val pctText = String.format(Locale.US, "%.1f", priceVsVwap20Pct)
+            list += AssistantOverlayWarning(
+                level = 5,
+                severity = "MEDIUM",
+                category = "CHASING",
+                title = "Waspada Chasing (+$pctText% di atas VWAP20)",
+                explanation = "Harga sudah melaju +$pctText% di atas VWAP20 — hindari mengejar harga, tunggu pullback ke zona entry MA20–VWAP20."
             )
         }
 

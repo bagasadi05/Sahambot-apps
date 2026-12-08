@@ -10,7 +10,17 @@ import com.example.data.remote.LevelsDto
 import com.example.data.remote.PowerScoreDto
 import com.example.data.remote.RegimeResponse
 import com.example.data.remote.ScreenerItemDto
+import com.example.data.remote.BandarmologiProxyDto
+import com.example.data.remote.HealthResponse
+import com.example.data.remote.StockCalendarEventsDto
 import com.example.data.remote.StockDetailResponse
+import com.example.domain.DataAvailabilityStatus
+import com.example.domain.EventCalendarRiskEvaluator
+import com.example.domain.IdxIcSector
+import com.example.domain.SectorRegimeLabel
+import com.example.domain.SectorRegimeSummary
+import com.example.domain.StockRelativeStrengthResult
+import java.time.LocalDate
 import com.example.domain.AssistantAction
 import com.example.domain.BeiPricing
 import com.example.domain.BeiRoundingMode
@@ -623,6 +633,115 @@ class PersonalAssistantEngineTest {
         assertTrue(defaults.overlayBandarEnabled)
         assertTrue(defaults.overlayForensicEnabled)
         assertTrue(defaults.overlayLiquidityEnabled)
+        assertTrue(defaults.overlaySectorRegimeEnabled)
+        assertTrue(defaults.overlayCalendarEnabled)
         assertTrue(defaults.overlayShadowMode)
+
+        val health = HealthResponse(
+            status = "ok",
+            overlayFlags = mapOf(
+                "overlaySectorRegime" to true,
+                "overlayCalendar" to false,
+                "overlayShadowMode" to true
+            )
+        )
+        assertEquals(true, health.parsedOverlayFlags.overlaySectorRegime)
+        assertEquals(false, health.parsedOverlayFlags.overlayCalendar)
+        assertEquals(true, health.parsedOverlayFlags.overlayShadowMode)
+    }
+
+    @Test
+    fun evaluateStockDirective_v232EntryRefinement_andLevel2Level5Warnings_zeroMutationInShadowMode() {
+        // Price 3200 vs VWAP20 3000 -> +6.67% (> +5% chasing warning)
+        // MA20 2980..VWAP20 3000 -> entry zone 2980..3000 (tick 10)
+        // min(swingSupport=2850, vwap60=2820) = 2820 -> minus 1 tick (10) -> structuralInvalidationIdr = 2810
+        val detail = sampleDetail(
+            ticker = "TLKM",
+            price = 3200.0,
+            verdict = "LAYAK BELI",
+            entryPullbackMa20 = 2980.0,
+            sl1xAtr = 2850.0,
+            tp1 = 3500.0,
+            swingSupport = 2850.0
+        ).copy(
+            bandarmologi = BandarmologiProxyDto(
+                vwap20 = 3000.0,
+                vwap60 = 2820.0,
+                priceVsVwapPct = 6.67
+            )
+        )
+
+        val baseline = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            capitalIdr = 10_000_000.0,
+            riskPerTradePct = 1.5,
+            regime = riskOnRegime()
+        )
+
+        val sectorDist = SectorRegimeSummary(
+            sector = IdxIcSector.INFRASTRUCTURE,
+            dataStatus = DataAvailabilityStatus.COMPLETE,
+            regime = SectorRegimeLabel.DISTRIBUSI,
+            stockCount = 8,
+            pctAboveMa20 = 25.0,
+            pctRs20dPositive = 25.0,
+            medianRs20d = -2.4,
+            note = "Sektor Infrastruktur sedang distribusi."
+        )
+        val calRisk = EventCalendarRiskEvaluator.evaluate(
+            calendarEvents = StockCalendarEventsDto(
+                ticker = "TLKM",
+                dataStatus = "COMPLETE",
+                exDividendDate = "2026-12-11",
+                fetchedAt = "2026-12-09T08:00:00+07:00"
+            ),
+            todayWib = LocalDate.of(2026, 12, 9),
+            nowEpochMs = java.time.ZonedDateTime.of(2026, 12, 9, 9, 0, 0, 0, com.example.domain.IdxMarketHours.WIB_ZONE_ID).toInstant().toEpochMilli()
+        )
+        val rs = StockRelativeStrengthResult(
+            rs20dVsIhsgPct = 4.2,
+            rs60dVsIhsgPct = 11.5,
+            rs20dVsSectorPct = 2.1,
+            rs60dVsSectorPct = 6.3
+        )
+
+        val directive = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            capitalIdr = 10_000_000.0,
+            riskPerTradePct = 1.5,
+            regime = riskOnRegime(),
+            shadowMode = true,
+            sectorRegime = sectorDist,
+            eventCalendarRisk = calRisk,
+            stockRelativeStrength = rs
+        )
+
+        // Zero mutation in shadowMode=true
+        assertTrue(directive.overlayShadowMode)
+        assertEquals(baseline.action, directive.action)
+        assertEquals(baseline.recommendedLots, directive.recommendedLots)
+        assertEquals(baseline.entryPriceIdr, directive.entryPriceIdr)
+
+        // Entry refinement & RS fields
+        assertEquals(2980.0, directive.entryZoneLowIdr!!, 0.01)
+        assertEquals(3000.0, directive.entryZoneHighIdr!!, 0.01)
+        assertTrue(directive.priceVsVwap20Pct!! > 5.0)
+        assertTrue(directive.isChasingWarning)
+        assertEquals(2810.0, directive.structuralInvalidationIdr!!, 0.01)
+        assertNotNull(directive.entryRefinementNote)
+        assertEquals(11.5, directive.rs60dVsIhsgPct!!, 0.01)
+        assertEquals(2.1, directive.rs20dVsSectorPct!!, 0.01)
+        assertEquals(6.3, directive.rs60dVsSectorPct!!, 0.01)
+
+        // Ordered warnings: Level 2 (CALENDAR) -> Level 5 (SECTOR, CHASING)
+        assertEquals(3, directive.overlayWarnings.size)
+        assertEquals(2, directive.overlayWarnings[0].level)
+        assertEquals("CALENDAR", directive.overlayWarnings[0].category)
+        assertEquals(5, directive.overlayWarnings[1].level)
+        assertEquals(5, directive.overlayWarnings[2].level)
+        assertTrue(directive.overlayWarnings.any { it.category == "SECTOR" })
+        assertTrue(directive.overlayWarnings.any { it.category == "CHASING" })
     }
 }

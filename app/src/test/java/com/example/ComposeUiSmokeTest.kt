@@ -49,7 +49,10 @@ import com.example.domain.AssistantOverlayWarning
 import com.example.domain.AssistantStockDirective
 import com.example.domain.BandarOverlayResult
 import com.example.domain.BandarTrendLabel
+import com.example.domain.CalendarEventSeverity
+import com.example.domain.CalendarRiskFlag
 import com.example.domain.DataAvailabilityStatus
+import com.example.domain.EventCalendarRiskResult
 import com.example.domain.ForensicGrade
 import com.example.domain.ForensicMetricStatus
 import com.example.domain.ForensicPillarCheck
@@ -59,6 +62,8 @@ import com.example.domain.DailyActionPlan
 import com.example.domain.IdxIcSector
 import com.example.domain.IdxMarketHours
 import com.example.domain.InverseVolAllocation
+import com.example.domain.SectorRegimeLabel
+import com.example.domain.SectorRegimeSummary
 import com.example.domain.TacticalCandidate
 import com.example.domain.TacticalEvaluationSummary
 import com.example.ui.components.BuyPackageSubTab
@@ -1784,6 +1789,215 @@ class ComposeUiSmokeTest {
         assertEquals(listOf(false), forensicEvents)
         assertEquals(listOf(false), liquidityEvents)
         assertEquals(listOf(false), shadowEvents)
+    }
+
+    @Test
+    fun `market overview screen renders pure-market sector regime map with small sample note`() {
+        val regimes = listOf(
+            SectorRegimeSummary(
+                sector = IdxIcSector.FINANCIALS,
+                dataStatus = DataAvailabilityStatus.COMPLETE,
+                regime = SectorRegimeLabel.AKUMULASI,
+                stockCount = 8,
+                minSampleRequired = 5,
+                pctAboveMa20 = 75.0,
+                pctRs20dPositive = 75.0,
+                medianRs20d = 4.2,
+                note = "Mayoritas emiten keuangan di atas MA20."
+            ),
+            SectorRegimeSummary(
+                sector = IdxIcSector.TECHNOLOGY,
+                dataStatus = DataAvailabilityStatus.PARTIAL,
+                regime = SectorRegimeLabel.DISTRIBUSI,
+                stockCount = 3,
+                minSampleRequired = 5,
+                pctAboveMa20 = 33.0,
+                pctRs20dPositive = 33.0,
+                medianRs20d = -5.1,
+                note = "Sampel kecil di sektor teknologi."
+            )
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                MarketOverviewScreen(
+                    experienceMode = ExperienceMode.PRO,
+                    activeCapitalIdr = 25_000_000.0,
+                    regime = RegimeResponse(status = "RISK_ON", label = "RISK-ON", close = 7350.0, gapPct = 0.85),
+                    breadth = null,
+                    sectorRotation = emptyList(),
+                    macroNews = null,
+                    isLoadingMacroNews = false,
+                    dividends = emptyList(),
+                    onSelectCapitalPreset = {},
+                    onRefreshMarket = {},
+                    onRefreshMacroNews = {},
+                    onOpenTicker = {},
+                    onNavigateTab = {},
+                    sectorRegimeList = regimes,
+                    showSectorRegime = true
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("market_overview_list")
+            .performScrollToNode(hasTestTag("market_sector_regime_card"))
+        composeRule.onNodeWithTag("market_sector_regime_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Peta Regime Sektor IDX").assertIsDisplayed()
+        composeRule.onNodeWithTag("sector_regime_badge_FINANCIALS")
+            .assertTextContains("AKUMULASI", substring = true)
+        composeRule.onNodeWithTag("sector_regime_badge_TECHNOLOGY")
+            .assertTextContains("DISTRIBUSI", substring = true)
+        composeRule.onNodeWithText(">MA20 75% • Med RS20D +4.2%", substring = true).assertExists()
+        composeRule.onNodeWithText("Sampel kecil", substring = true).assertExists()
+    }
+
+    @Test
+    fun `stock detail screen renders entry refinement section with chasing badge and relative strength`() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk.",
+            sector = "Financials",
+            board = "Main",
+            isSyariah = false,
+            asOf = "2026-12-09",
+            price = 10450.0,
+            changePercent = 2.1,
+            cek = CekDto(verdict = "BUY", points = 8)
+        )
+        val directive = AssistantStockDirective(
+            ticker = "BBCA",
+            action = AssistantAction.BELI,
+            hasOpenPosition = false,
+            headline = "Tren kuat, hindari kejar harga terlalu jauh",
+            actionSteps = listOf("Antre di zona pullback MA20–VWAP20"),
+            reasons = listOf("Momentum relatif unggul vs IHSG dan sektor"),
+            originalVerdict = "BUY",
+            entryZoneLowIdr = 9800.0,
+            entryZoneHighIdr = 10050.0,
+            priceVsVwap20Pct = 6.4,
+            isChasingWarning = true,
+            structuralInvalidationIdr = 9550.0,
+            entryRefinementNote = "Harga sudah >+5% di atas VWAP20 — tunggu pullback.",
+            rs60dVsIhsgPct = 9.5,
+            rs20dVsSectorPct = 3.2,
+            overlayShadowMode = true
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "BBCA",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {},
+                    assistantDirective = directive
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("assistant_directive_card"))
+        composeRule.onNodeWithTag("assistant_entry_refinement_section").assertExists()
+        composeRule.onNodeWithTag("assistant_chasing_badge")
+            .assertTextContains("Chasing", substring = true)
+        composeRule.onNodeWithText("Zona Entry (MA20–VWAP20)", substring = true).assertExists()
+        composeRule.onNodeWithText("Invalidasi", substring = true).assertExists()
+        composeRule.onNodeWithText("RS 60D vs IHSG +9.5%", substring = true).assertExists()
+        composeRule.onNodeWithText("RS vs Sektor +3.2%", substring = true).assertExists()
+    }
+
+    @Test
+    fun `stock detail screen renders event calendar wib card with countdown and corporate actions`() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "TLKM",
+            name = "Telkom Indonesia (Persero) Tbk.",
+            sector = "Infrastructures",
+            board = "Main",
+            isSyariah = true,
+            asOf = "2026-12-09",
+            price = 3120.0,
+            changePercent = 0.6,
+            cek = CekDto(verdict = "BUY", points = 7)
+        )
+        val calendarRisk = EventCalendarRiskResult(
+            dataStatus = DataAvailabilityStatus.COMPLETE,
+            hasHighRiskEvent = true,
+            hasCautionEvent = true,
+            exDividendDateWib = "2026-12-11",
+            exDividendTradingDays = 2,
+            earningsDateWib = "2026-12-15",
+            earningsTradingDays = 4,
+            flags = listOf(
+                CalendarRiskFlag(
+                    type = "HMETD",
+                    title = "Rencana Rights Issue (HMETD)",
+                    dateWib = "2026-12-18",
+                    tradingDaysDelta = 7,
+                    severity = CalendarEventSeverity.HIGH,
+                    explanation = "Potensi dilusi kepemilikan jika tidak menebus hak."
+                )
+            ),
+            statusNote = "Countdown dihitung berdasarkan hari bursa BEI (WIB)."
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "TLKM",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {},
+                    eventCalendarRisk = calendarRisk
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("detail_event_calendar_card"))
+        composeRule.onNodeWithTag("detail_event_calendar_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Kalender & Aksi Korporasi (WIB)").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_event_calendar_status_badge")
+            .assertTextContains("Data: Lengkap", substring = true)
+        composeRule.onNodeWithText("Ex-Date Dividen: 2026-12-11 (H-2 hari bursa WIB)", substring = true).assertExists()
+        composeRule.onNodeWithText("Rilis Laba: 2026-12-15 (H-4 hari bursa WIB)", substring = true).assertExists()
+        composeRule.onNodeWithText("Rencana Rights Issue (HMETD)").assertExists()
     }
 }
 

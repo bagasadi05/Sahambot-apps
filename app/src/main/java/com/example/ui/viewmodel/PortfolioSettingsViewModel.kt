@@ -115,7 +115,9 @@ data class SettingsUiState(
     val overlayBandarEnabled: Boolean = true,
     val overlayForensicEnabled: Boolean = true,
     val overlayLiquidityEnabled: Boolean = true,
-    val overlayShadowMode: Boolean = true
+    val overlayShadowMode: Boolean = true,
+    val overlaySectorRegimeEnabled: Boolean = true,
+    val overlayCalendarEnabled: Boolean = true
 )
 
 class PortfolioSettingsViewModel(
@@ -265,7 +267,9 @@ class PortfolioSettingsViewModel(
                             overlayBandarEnabled = prefs.overlayBandarEnabled,
                             overlayForensicEnabled = prefs.overlayForensicEnabled,
                             overlayLiquidityEnabled = prefs.overlayLiquidityEnabled,
-                            overlayShadowMode = prefs.overlayShadowMode
+                            overlayShadowMode = prefs.overlayShadowMode,
+                            overlaySectorRegimeEnabled = prefs.overlaySectorRegimeEnabled,
+                            overlayCalendarEnabled = prefs.overlayCalendarEnabled
                         )
                     } else {
                         current.copy(
@@ -300,7 +304,9 @@ class PortfolioSettingsViewModel(
                             overlayBandarEnabled = prefs.overlayBandarEnabled,
                             overlayForensicEnabled = prefs.overlayForensicEnabled,
                             overlayLiquidityEnabled = prefs.overlayLiquidityEnabled,
-                            overlayShadowMode = prefs.overlayShadowMode
+                            overlayShadowMode = prefs.overlayShadowMode,
+                            overlaySectorRegimeEnabled = prefs.overlaySectorRegimeEnabled,
+                            overlayCalendarEnabled = prefs.overlayCalendarEnabled
                         )
                     }
                 }
@@ -1032,6 +1038,38 @@ class PortfolioSettingsViewModel(
         }
     }
 
+    fun setOverlaySectorRegimeEnabled(enabled: Boolean) {
+        _settingsState.update {
+            it.copy(
+                overlaySectorRegimeEnabled = enabled,
+                savedBanner = if (enabled) {
+                    "Overlay Regime Sektor Pure-Market diaktifkan."
+                } else {
+                    "Overlay Regime Sektor Pure-Market dimatikan (kill-switch)."
+                }
+            )
+        }
+        viewModelScope.launch {
+            repository.setOverlayConfig(sectorRegimeEnabled = enabled)
+        }
+    }
+
+    fun setOverlayCalendarEnabled(enabled: Boolean) {
+        _settingsState.update {
+            it.copy(
+                overlayCalendarEnabled = enabled,
+                savedBanner = if (enabled) {
+                    "Overlay Kalender Event WIB diaktifkan."
+                } else {
+                    "Overlay Kalender Event WIB dimatikan (kill-switch)."
+                }
+            )
+        }
+        viewModelScope.launch {
+            repository.setOverlayConfig(calendarEnabled = enabled)
+        }
+    }
+
     fun exportBackupJson(uri: Uri) {
         viewModelScope.launch {
             _settingsState.update { it.copy(isBackupBusy = true, savedBanner = null) }
@@ -1105,7 +1143,9 @@ class PortfolioSettingsViewModel(
                         overlayBandarEnabled = restoredPrefs.overlayBandarEnabled,
                         overlayForensicEnabled = restoredPrefs.overlayForensicEnabled,
                         overlayLiquidityEnabled = restoredPrefs.overlayLiquidityEnabled,
-                        overlayShadowMode = restoredPrefs.overlayShadowMode
+                        overlayShadowMode = restoredPrefs.overlayShadowMode,
+                        overlaySectorRegimeEnabled = restoredPrefs.overlaySectorRegimeEnabled,
+                        overlayCalendarEnabled = restoredPrefs.overlayCalendarEnabled
                     )
                 } else {
                     current

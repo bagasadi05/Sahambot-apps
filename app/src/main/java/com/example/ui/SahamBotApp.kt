@@ -99,9 +99,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.DataSourceMode
 import com.example.data.local.UserSettings
 import com.example.domain.BandarOverlayEvaluator
+import com.example.domain.EventCalendarRiskEvaluator
 import com.example.domain.ForensicQualityEvaluator
+import com.example.domain.IdxIcSector
+import com.example.domain.IdxSyariahUniverse
 import com.example.domain.LiquidityTradeabilityGuard
 import com.example.domain.PersonalAssistantEngine
+import com.example.domain.SectorRegimeEvaluator
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.CompareStocksSubTab
 import com.example.ui.components.ExperienceModeSwitchStrip
@@ -1190,7 +1194,9 @@ private fun MarketTabSlot(
         defaultRiskPct = userSettings.defaultRiskPct,
         onAddDividend = portfolioSettingsViewModel::addDividend,
         onDeleteDividend = portfolioSettingsViewModel::deleteDividend,
-        dailyActionPlan = dailyActionPlan
+        dailyActionPlan = dailyActionPlan,
+        sectorRegimeList = screenerState.sectorRegimeList,
+        showSectorRegime = userSettings.overlaySectorRegimeEnabled
     )
 }
 
@@ -1374,6 +1380,68 @@ private fun AnalysisTabSlot(
             null
         }
     }
+    val detailSector = remember(detailData) {
+        detailData?.let { detail ->
+            IdxSyariahUniverse.findMeta(detail.ticker)?.sector
+                ?.let { IdxIcSector.fromRawSector(it) }
+                ?: IdxIcSector.fromRawSector(detail.sector)
+        }
+    }
+    val sectorRegime = remember(
+        detailSector,
+        screenerUiState.sectorRegimeByName,
+        userSettings.overlaySectorRegimeEnabled
+    ) {
+        if (detailSector != null && userSettings.overlaySectorRegimeEnabled) {
+            screenerUiState.sectorRegimeByName[detailSector.name]
+        } else {
+            null
+        }
+    }
+    val eventCalendarRisk = remember(
+        detailData,
+        detailState.calendarEvents,
+        sevenLayerState.activeStockReport,
+        userSettings.overlayCalendarEnabled
+    ) {
+        if (detailData != null && userSettings.overlayCalendarEnabled) {
+            EventCalendarRiskEvaluator.evaluate(
+                calendarEvents = detailState.calendarEvents,
+                newsTitles = sevenLayerState.activeStockReport?.newsSummary?.articles?.map { it.title }.orEmpty(),
+                warnings = detailData.cek?.warnings.orEmpty(),
+                vetoReasons = detailData.powerScore?.vetoReasons.orEmpty()
+            )
+        } else {
+            null
+        }
+    }
+    val stockRelativeStrength = remember(
+        detailData,
+        detailSector,
+        screenerUiState.screenerState
+    ) {
+        detailData?.let { detail ->
+            val screenerItems = (screenerUiState.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+            val matchedItem = screenerItems.firstOrNull { it.ticker.equals(detail.ticker, ignoreCase = true) }
+            val sectorPeerRs20d = if (detailSector != null) {
+                screenerItems
+                    .filter { item ->
+                        val itemSector = IdxSyariahUniverse.findMeta(item.ticker)?.sector
+                            ?.let { IdxIcSector.fromRawSector(it) }
+                            ?: IdxIcSector.fromRawSector(item.sector)
+                        itemSector == detailSector
+                    }
+                    .mapNotNull { it.rsIhsg20d?.takeIf { v -> v.isFinite() } }
+            } else {
+                emptyList()
+            }
+            SectorRegimeEvaluator.computeRelativeStrength(
+                candles = detail.candles,
+                sectorPeerRs20dList = sectorPeerRs20d,
+                fallbackRs20dVsIhsgPct = matchedItem?.rsIhsg20d
+            )
+        }
+    }
     val assistantDirective = remember(
         detailData,
         portfolioSummary.matchedPositions,
@@ -1384,7 +1452,10 @@ private fun AnalysisTabSlot(
         bandarOverlay,
         forensicReport,
         liquidityGuard,
-        userSettings.overlayShadowMode
+        userSettings.overlayShadowMode,
+        sectorRegime,
+        eventCalendarRisk,
+        stockRelativeStrength
     ) {
         detailData?.let { detail ->
             val openPosition = PersonalAssistantEngine.aggregatePositionsForTicker(
@@ -1401,7 +1472,10 @@ private fun AnalysisTabSlot(
                 bandarOverlay = bandarOverlay,
                 forensicReport = forensicReport,
                 liquidityGuard = liquidityGuard,
-                shadowMode = userSettings.overlayShadowMode
+                shadowMode = userSettings.overlayShadowMode,
+                sectorRegime = sectorRegime,
+                eventCalendarRisk = eventCalendarRisk,
+                stockRelativeStrength = stockRelativeStrength
             )
         }
     }
@@ -1465,7 +1539,8 @@ private fun AnalysisTabSlot(
             tacticalCandidate = matchedTacticalCandidate,
             assistantDirective = assistantDirective,
             bandarOverlay = bandarOverlay,
-            forensicReport = forensicReport
+            forensicReport = forensicReport,
+            eventCalendarRisk = eventCalendarRisk
         )
     }
 }
@@ -1668,6 +1743,8 @@ private fun SettingsTabSlot(
         onOverlayForensicChanged = portfolioSettingsViewModel::setOverlayForensicEnabled,
         onOverlayLiquidityChanged = portfolioSettingsViewModel::setOverlayLiquidityEnabled,
         onOverlayShadowModeChanged = portfolioSettingsViewModel::setOverlayShadowMode,
+        onOverlaySectorRegimeChanged = portfolioSettingsViewModel::setOverlaySectorRegimeEnabled,
+        onOverlayCalendarChanged = portfolioSettingsViewModel::setOverlayCalendarEnabled,
         stockbitStatus = stockbitStatus,
         isCheckingStockbit = isCheckingStockbit,
         onSaveStockbitToken = portfolioSettingsViewModel::updateStockbitAccessToken,

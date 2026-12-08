@@ -1,6 +1,10 @@
 package com.example.domain
 
 import java.text.SimpleDateFormat
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -14,6 +18,7 @@ enum class IdxMarketSession(val label: String, val isOpen: Boolean) {
 }
 
 object IdxMarketHours {
+    val WIB_ZONE_ID: ZoneId = ZoneId.of("Asia/Jakarta")
     private val wibTimeZone: TimeZone = TimeZone.getTimeZone("Asia/Jakarta")
 
     /**
@@ -82,6 +87,50 @@ object IdxMarketHours {
             guard++
         }
         return count
+    }
+
+    fun isTradingDayWib(date: LocalDate): Boolean {
+        val dow = date.dayOfWeek
+        if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) return false
+        return !idxHolidays.contains(date.toString())
+    }
+
+    fun parseIsoDateWib(raw: String?): LocalDate? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.length < 10) return null
+        val datePart = trimmed.substring(0, 10)
+        return runCatching { LocalDate.parse(datePart) }.getOrNull()
+    }
+
+    /**
+     * Pure-JVM signed IDX trading days between [fromDate] and [toDate] in Asia/Jakarta (WIB),
+     * skipping Saturdays, Sundays, and IDX market holidays (2025-2027).
+     * Returns positive if [toDate] is in the future, 0 if same trading day, negative if in the past.
+     */
+    fun tradingDaysBetweenWib(fromDate: LocalDate, toDate: LocalDate): Int {
+        if (fromDate == toDate) return 0
+        val forward = toDate.isAfter(fromDate)
+        var cursor = if (forward) fromDate else toDate
+        val target = if (forward) toDate else fromDate
+        var count = 0
+        var guard = 0
+        while (cursor.isBefore(target) && guard < 2000) {
+            cursor = cursor.plusDays(1)
+            if (isTradingDayWib(cursor)) {
+                count++
+            }
+            guard++
+        }
+        return if (forward) count else -count
+    }
+
+    /**
+     * Pure-JVM signed IDX trading days between [fromEpochMs] and [toEpochMs] converted to WIB (Asia/Jakarta).
+     */
+    fun tradingDaysBetweenWib(fromEpochMs: Long, toEpochMs: Long): Int {
+        val fromDate = Instant.ofEpochMilli(fromEpochMs).atZone(WIB_ZONE_ID).toLocalDate()
+        val toDate = Instant.ofEpochMilli(toEpochMs).atZone(WIB_ZONE_ID).toLocalDate()
+        return tradingDaysBetweenWib(fromDate, toDate)
     }
 
     /**

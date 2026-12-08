@@ -632,6 +632,8 @@ def _get_overlay_flags() -> Dict[str, bool]:
         "overlayForensic": _env_bool_flag("ENABLE_OVERLAY_FORENSIC", True),
         "overlayLiquidity": _env_bool_flag("ENABLE_OVERLAY_LIQUIDITY", True),
         "overlayShadowMode": _env_bool_flag("ENABLE_OVERLAY_SHADOW_MODE", True),
+        "overlaySectorRegime": _env_bool_flag("ENABLE_OVERLAY_SECTOR_REGIME", True),
+        "overlayCalendar": _env_bool_flag("ENABLE_OVERLAY_CALENDAR", True),
     }
 
 

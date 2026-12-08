@@ -116,6 +116,8 @@ data class UserSettings(
     val overlayBandarEnabled: Boolean = true,
     val overlayForensicEnabled: Boolean = true,
     val overlayLiquidityEnabled: Boolean = true,
+    val overlaySectorRegimeEnabled: Boolean = true,
+    val overlayCalendarEnabled: Boolean = true,
     val overlayShadowMode: Boolean = true
 ) {
     val effectiveFreeBalanceIdr: Double
@@ -159,6 +161,8 @@ class SettingsDataStore(private val context: Context) {
         val OVERLAY_BANDAR_ENABLED = booleanPreferencesKey("overlay_bandar_enabled")
         val OVERLAY_FORENSIC_ENABLED = booleanPreferencesKey("overlay_forensic_enabled")
         val OVERLAY_LIQUIDITY_ENABLED = booleanPreferencesKey("overlay_liquidity_enabled")
+        val OVERLAY_SECTOR_REGIME_ENABLED = booleanPreferencesKey("overlay_sector_regime_enabled")
+        val OVERLAY_CALENDAR_ENABLED = booleanPreferencesKey("overlay_calendar_enabled")
         val OVERLAY_SHADOW_MODE = booleanPreferencesKey("overlay_shadow_mode")
     }
 
@@ -249,6 +253,8 @@ class SettingsDataStore(private val context: Context) {
                 overlayBandarEnabled = prefs[Keys.OVERLAY_BANDAR_ENABLED] ?: true,
                 overlayForensicEnabled = prefs[Keys.OVERLAY_FORENSIC_ENABLED] ?: true,
                 overlayLiquidityEnabled = prefs[Keys.OVERLAY_LIQUIDITY_ENABLED] ?: true,
+                overlaySectorRegimeEnabled = prefs[Keys.OVERLAY_SECTOR_REGIME_ENABLED] ?: true,
+                overlayCalendarEnabled = prefs[Keys.OVERLAY_CALENDAR_ENABLED] ?: true,
                 overlayShadowMode = prefs[Keys.OVERLAY_SHADOW_MODE] ?: true
             )
         }
@@ -356,7 +362,9 @@ class SettingsDataStore(private val context: Context) {
         bandarEnabled: Boolean? = null,
         forensicEnabled: Boolean? = null,
         liquidityEnabled: Boolean? = null,
-        shadowMode: Boolean? = null
+        shadowMode: Boolean? = null,
+        sectorRegimeEnabled: Boolean? = null,
+        calendarEnabled: Boolean? = null
     ) {
         context.dataStore.edit { prefs ->
             if (bandarEnabled != null) {
@@ -370,6 +378,12 @@ class SettingsDataStore(private val context: Context) {
             }
             if (shadowMode != null) {
                 prefs[Keys.OVERLAY_SHADOW_MODE] = shadowMode
+            }
+            if (sectorRegimeEnabled != null) {
+                prefs[Keys.OVERLAY_SECTOR_REGIME_ENABLED] = sectorRegimeEnabled
+            }
+            if (calendarEnabled != null) {
+                prefs[Keys.OVERLAY_CALENDAR_ENABLED] = calendarEnabled
             }
         }
     }

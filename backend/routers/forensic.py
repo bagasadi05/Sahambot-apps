@@ -6,6 +6,7 @@ and cached IDX_UNIVERSE fundamentals. Never modifies backend/providers.py.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import logging
 import math
 import re
@@ -13,7 +14,7 @@ import statistics
 from typing import Any, Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from idx_universe import IDX_UNIVERSE
 from providers import IDXMarketDataService, now_wib_iso, safe_float, to_yahoo_symbol
@@ -24,7 +25,45 @@ FORENSIC_CACHE_TTL_SECONDS = 86400.0  # 24 hours
 FORENSIC_YAHOO_MODULES = (
     "financialData,cashflowStatementHistory,incomeStatementHistory,summaryDetail,assetProfile"
 )
+CALENDAR_CACHE_TTL_SECONDS = 43200.0  # 12 hours
+CALENDAR_YAHOO_MODULES = "calendarEvents,defaultKeyStatistics,summaryDetail"
+WIB_TZ = timezone(timedelta(hours=7))
 _STRICT_IDX_TICKER_RE = re.compile(r"^[A-Z0-9]{4,5}$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_SPLIT_RATIO_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)\s*$")
+
+_CORP_ACTION_PATTERNS: tuple[tuple[re.Pattern[str], str, str, str], ...] = (
+    (
+        re.compile(r"(?i)\b(?:pmhmetd|hmetd|rights?\s*issue|hak\s+memesan\s+efek\s+terlebih\s+dahulu)\b"),
+        "RIGHTS_ISSUE_HMETD",
+        "HMETD / Rights Issue",
+        "HIGH",
+    ),
+    (
+        re.compile(r"(?i)\b(?:reverse\s*split|penggabungan\s+saham)\b"),
+        "REVERSE_SPLIT",
+        "Reverse Split",
+        "HIGH",
+    ),
+    (
+        re.compile(r"(?i)\b(?:tender\s*offer|penawaran\s+tender)\b"),
+        "TENDER_OFFER",
+        "Tender Offer",
+        "HIGH",
+    ),
+    (
+        re.compile(r"(?i)\b(?:stock\s*split|pemecahan\s+saham)\b"),
+        "STOCK_SPLIT",
+        "Stock Split",
+        "CAUTION",
+    ),
+    (
+        re.compile(r"(?i)\b(?:warrants?|waran)\b"),
+        "WARRANT",
+        "Warrant",
+        "CAUTION",
+    ),
+)
 
 _FINANCIAL_SECTOR_KEYWORDS = (
     "financial",
@@ -70,6 +109,27 @@ class ForensicFundamentalResponse(BaseModel):
     sectorMedianRoe: Optional[float] = None
     relativePerDiscountPct: Optional[float] = None
     relativePbvDiscountPct: Optional[float] = None
+    fetchedAt: Optional[str] = None
+
+
+class StockCorporateActionDto(BaseModel):
+    type: str
+    title: str
+    date: Optional[str] = None
+    severity: str = "CAUTION"
+
+
+class StockCalendarEventsResponse(BaseModel):
+    schemaVersion: str = "1.0"
+    ticker: str
+    dataStatus: str = "UNAVAILABLE"
+    exDividendDate: Optional[str] = None
+    dividendDate: Optional[str] = None
+    earningsDateStart: Optional[str] = None
+    earningsDateEnd: Optional[str] = None
+    lastSplitFactor: Optional[str] = None
+    lastSplitDate: Optional[str] = None
+    corporateActions: list[StockCorporateActionDto] = Field(default_factory=list)
     fetchedAt: Optional[str] = None
 
 
@@ -152,14 +212,18 @@ def compute_sector_medians(
     return med_per, med_pbv, med_roe
 
 
-def _fetch_yahoo_forensic_modules(svc: IDXMarketDataService, ticker: str) -> Optional[dict[str, Any]]:
-    """Fetch Yahoo quoteSummary forensic modules reusing existing YahooFinanceProvider crumb & client."""
+def _fetch_yahoo_quote_summary(
+    svc: IDXMarketDataService,
+    ticker: str,
+    modules: str,
+) -> Optional[dict[str, Any]]:
+    """Fetch Yahoo quoteSummary modules reusing existing YahooFinanceProvider crumb & client."""
     yahoo = getattr(svc, "yahoo", None)
     if yahoo is None:
         return None
     symbol = to_yahoo_symbol(ticker)
     url = f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{symbol}"
-    params: dict[str, str] = {"modules": FORENSIC_YAHOO_MODULES}
+    params: dict[str, str] = {"modules": modules}
 
     ensure_crumb = getattr(yahoo, "_ensure_crumb", None)
     client = getattr(yahoo, "_client", None)
@@ -172,7 +236,7 @@ def _fetch_yahoo_forensic_modules(svc: IDXMarketDataService, ticker: str) -> Opt
 
     resp = client.get(url, params=params)
     if resp.status_code == 401 and callable(ensure_crumb):
-        logger.info("Yahoo forensic quoteSummary 401 for %s; refreshing crumb and retrying once", symbol)
+        logger.info("Yahoo quoteSummary 401 for %s; refreshing crumb and retrying once", symbol)
         crumb = ensure_crumb(force=True)
         if crumb:
             params["crumb"] = crumb
@@ -185,6 +249,273 @@ def _fetch_yahoo_forensic_modules(svc: IDXMarketDataService, ticker: str) -> Opt
     if not res_list or not isinstance(res_list[0], dict):
         return None
     return res_list[0]
+
+
+def _fetch_yahoo_forensic_modules(svc: IDXMarketDataService, ticker: str) -> Optional[dict[str, Any]]:
+    """Fetch Yahoo quoteSummary forensic modules reusing existing YahooFinanceProvider crumb & client."""
+    return _fetch_yahoo_quote_summary(svc, ticker, FORENSIC_YAHOO_MODULES)
+
+
+def _fetch_yahoo_calendar_modules(svc: IDXMarketDataService, ticker: str) -> Optional[dict[str, Any]]:
+    """Fetch Yahoo quoteSummary calendarEvents/defaultKeyStatistics/summaryDetail modules."""
+    return _fetch_yahoo_quote_summary(svc, ticker, CALENDAR_YAHOO_MODULES)
+
+
+def _parse_yahoo_date_wib(val: Any) -> Optional[str]:
+    """Parse Yahoo date field ({raw: epoch_sec, fmt: 'YYYY-MM-DD'}, epoch, or ISO str) into YYYY-MM-DD WIB."""
+    if val is None:
+        return None
+    if isinstance(val, dict):
+        raw = val.get("raw")
+        if raw is not None:
+            parsed = _parse_yahoo_date_wib(raw)
+            if parsed:
+                return parsed
+        fmt = val.get("fmt")
+        if isinstance(fmt, str):
+            return _parse_yahoo_date_wib(fmt)
+        return None
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        if not math.isfinite(val) or val <= 0:
+            return None
+        ts = float(val) / 1000.0 if val > 1e12 else float(val)
+        try:
+            return datetime.fromtimestamp(ts, tz=WIB_TZ).strftime("%Y-%m-%d")
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return None
+        if _ISO_DATE_RE.match(s):
+            return s
+        if len(s) >= 10 and _ISO_DATE_RE.match(s[:10]):
+            try:
+                dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+                if dt.tzinfo is not None:
+                    return dt.astimezone(WIB_TZ).strftime("%Y-%m-%d")
+                return dt.strftime("%Y-%m-%d")
+            except ValueError:
+                return s[:10]
+    return None
+
+
+def _extract_yahoo_str(container: Any, key: str) -> Optional[str]:
+    if not isinstance(container, dict):
+        return None
+    val = container.get(key)
+    if isinstance(val, dict):
+        val = val.get("fmt") or val.get("raw")
+    if isinstance(val, str):
+        cleaned = val.strip()
+        return cleaned or None
+    return None
+
+
+def _classify_split_action(factor: Optional[str], date_str: Optional[str]) -> Optional[StockCorporateActionDto]:
+    if not factor:
+        return None
+    m = _SPLIT_RATIO_RE.match(factor)
+    is_reverse = False
+    if m:
+        try:
+            num = float(m.group(1))
+            den = float(m.group(2))
+            if den > 0 and num < den:
+                is_reverse = True
+        except ValueError:
+            pass
+    if is_reverse:
+        return StockCorporateActionDto(
+            type="REVERSE_SPLIT",
+            title=f"Reverse Split {factor}",
+            date=date_str,
+            severity="HIGH",
+        )
+    return StockCorporateActionDto(
+        type="STOCK_SPLIT",
+        title=f"Stock Split {factor}",
+        date=date_str,
+        severity="CAUTION",
+    )
+
+
+def _detect_corporate_actions_from_text(
+    text: str,
+    date_str: Optional[str] = None,
+) -> list[StockCorporateActionDto]:
+    if not text or not isinstance(text, str):
+        return []
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    found: list[StockCorporateActionDto] = []
+    seen_types: set[str] = set()
+    for pattern, action_type, default_label, severity in _CORP_ACTION_PATTERNS:
+        if action_type in seen_types:
+            continue
+        if pattern.search(cleaned):
+            # Avoid double-classifying "Reverse Split" as "Stock Split"
+            if action_type == "STOCK_SPLIT" and "REVERSE_SPLIT" in seen_types:
+                continue
+            seen_types.add(action_type)
+            found.append(
+                StockCorporateActionDto(
+                    type=action_type,
+                    title=cleaned if len(cleaned) <= 120 else f"{default_label}: {cleaned[:100]}...",
+                    date=date_str,
+                    severity=severity,
+                )
+            )
+    return found
+
+
+def _collect_corporate_actions(
+    ticker: str,
+    svc: IDXMarketDataService,
+    yahoo_result: dict[str, Any],
+    last_split_factor: Optional[str],
+    last_split_date: Optional[str],
+) -> list[StockCorporateActionDto]:
+    actions: list[StockCorporateActionDto] = []
+    seen: set[tuple[str, Optional[str], str]] = set()
+
+    def _add(item: Optional[StockCorporateActionDto]) -> None:
+        if item is None:
+            return
+        key = (item.type, item.date, item.title.lower())
+        if key not in seen:
+            seen.add(key)
+            actions.append(item)
+
+    if last_split_factor:
+        _add(_classify_split_action(last_split_factor, last_split_date))
+
+    # Inspect optional Yahoo corporateActions/events entries if present
+    for field_name in ("corporateActions", "events"):
+        raw_items = yahoo_result.get(field_name)
+        if isinstance(raw_items, list):
+            for entry in raw_items:
+                if isinstance(entry, dict):
+                    raw_text = " ".join(
+                        str(entry.get(k) or "")
+                        for k in ("type", "title", "description", "headline", "label")
+                    ).strip()
+                    dt = _parse_yahoo_date_wib(
+                        entry.get("date") or entry.get("exDate") or entry.get("timestamp")
+                    )
+                    for detected in _detect_corporate_actions_from_text(raw_text, dt):
+                        _add(detected)
+                elif isinstance(entry, str):
+                    for detected in _detect_corporate_actions_from_text(entry, None):
+                        _add(detected)
+
+    # Zero-HTTP inspection of cached Yahoo corporate actions (yf:corp:{ticker}) if already populated
+    cache = getattr(svc, "cache", None)
+    cached_corp = cache.get(f"yf:corp:{ticker}") if cache is not None else None
+    if isinstance(cached_corp, dict):
+        for sp in cached_corp.get("splits") or []:
+            if not isinstance(sp, dict):
+                continue
+            ratio = str(sp.get("ratio") or "").strip() or None
+            ex_dt = _parse_yahoo_date_wib(sp.get("exDate"))
+            if ratio and not (ratio == last_split_factor and ex_dt == last_split_date):
+                _add(_classify_split_action(ratio, ex_dt))
+        for ri in cached_corp.get("rightsIssues") or []:
+            if isinstance(ri, dict):
+                title = str(ri.get("title") or ri.get("description") or "HMETD / Rights Issue").strip()
+                dt = _parse_yahoo_date_wib(ri.get("date") or ri.get("exDate"))
+                detected_list = _detect_corporate_actions_from_text(title, dt)
+                if detected_list:
+                    for d in detected_list:
+                        _add(d)
+                else:
+                    _add(
+                        StockCorporateActionDto(
+                            type="RIGHTS_ISSUE_HMETD",
+                            title=title,
+                            date=dt,
+                            severity="HIGH",
+                        )
+                    )
+            elif isinstance(ri, str):
+                for d in _detect_corporate_actions_from_text(ri, None):
+                    _add(d)
+
+    return actions
+
+
+def build_calendar_response(
+    ticker: str,
+    svc: IDXMarketDataService,
+    yahoo_result: Optional[dict[str, Any]] = None,
+) -> StockCalendarEventsResponse:
+    """Assemble backward-compatible StockCalendarEventsResponse from Yahoo calendarEvents/defaultKeyStatistics/summaryDetail."""
+    res = yahoo_result if isinstance(yahoo_result, dict) else {}
+    cal = res.get("calendarEvents") or {}
+    ks = res.get("defaultKeyStatistics") or {}
+    sd = res.get("summaryDetail") or {}
+
+    ex_div_date = _parse_yahoo_date_wib(cal.get("exDividendDate"))
+    if ex_div_date is None:
+        ex_div_date = _parse_yahoo_date_wib(sd.get("exDividendDate"))
+
+    div_date = _parse_yahoo_date_wib(cal.get("dividendDate"))
+
+    earnings_start: Optional[str] = None
+    earnings_end: Optional[str] = None
+    earnings_obj = cal.get("earnings") if isinstance(cal, dict) else None
+    raw_earnings_dates = earnings_obj.get("earningsDate") if isinstance(earnings_obj, dict) else None
+    if isinstance(raw_earnings_dates, list):
+        parsed_dates = [d for d in (_parse_yahoo_date_wib(x) for x in raw_earnings_dates) if d]
+        if len(parsed_dates) >= 2:
+            parsed_dates.sort()
+            earnings_start = parsed_dates[0]
+            earnings_end = parsed_dates[-1]
+        elif len(parsed_dates) == 1:
+            earnings_start = parsed_dates[0]
+            earnings_end = None
+    elif raw_earnings_dates is not None:
+        earnings_start = _parse_yahoo_date_wib(raw_earnings_dates)
+
+    last_split_factor = _extract_yahoo_str(ks, "lastSplitFactor")
+    last_split_date = _parse_yahoo_date_wib(ks.get("lastSplitDate"))
+
+    corp_actions = _collect_corporate_actions(
+        ticker=ticker,
+        svc=svc,
+        yahoo_result=res,
+        last_split_factor=last_split_factor,
+        last_split_date=last_split_date,
+    )
+
+    has_primary_calendar = any(
+        v is not None for v in (ex_div_date, div_date, earnings_start, earnings_end)
+    )
+    has_secondary = any(
+        v is not None for v in (last_split_factor, last_split_date)
+    ) or bool(corp_actions)
+
+    if has_primary_calendar:
+        data_status = "COMPLETE"
+    elif has_secondary:
+        data_status = "PARTIAL"
+    else:
+        data_status = "UNAVAILABLE"
+
+    return StockCalendarEventsResponse(
+        schemaVersion="1.0",
+        ticker=ticker,
+        dataStatus=data_status,
+        exDividendDate=ex_div_date,
+        dividendDate=div_date,
+        earningsDateStart=earnings_start,
+        earningsDateEnd=earnings_end,
+        lastSplitFactor=last_split_factor,
+        lastSplitDate=last_split_date,
+        corporateActions=corp_actions,
+        fetchedAt=now_wib_iso(),
+    )
 
 
 def build_forensic_response(
@@ -392,6 +723,35 @@ def create_forensic_router(
         payload = result.dict() if hasattr(result, "dict") else result.model_dump()
         # Cache COMPLETE/PARTIAL for 24h; avoid pinning transient UNAVAILABLE for 24h (short 5m TTL)
         ttl = FORENSIC_CACHE_TTL_SECONDS if result.dataStatus != "UNAVAILABLE" else 300.0
+        svc.cache.set(cache_key, payload, ttl=ttl)
+        return result
+
+    @router.get(
+        "/api/stocks/{ticker}/calendar",
+        response_model=StockCalendarEventsResponse,
+        dependencies=[Depends(verify_api_key), Depends(enforce_overlay_rate_limit)],
+        tags=["Forensic"],
+    )
+    def get_stock_calendar(
+        ticker: str,
+        svc: IDXMarketDataService = Depends(get_service),
+    ) -> StockCalendarEventsResponse:
+        norm = validate_strict_idx_ticker(ticker)
+        cache_key = f"calendar:v1:{norm}"
+        cached = svc.cache.get(cache_key)
+        if isinstance(cached, dict):
+            return StockCalendarEventsResponse(**cached)
+
+        yahoo_result: Optional[dict[str, Any]] = None
+        try:
+            yahoo_result = _fetch_yahoo_calendar_modules(svc, norm)
+        except Exception as exc:
+            logger.warning("Calendar Yahoo quoteSummary fetch failed for %s: %s", norm, exc)
+
+        result = build_calendar_response(norm, svc, yahoo_result=yahoo_result)
+        payload = result.dict() if hasattr(result, "dict") else result.model_dump()
+        # Cache COMPLETE/PARTIAL for 12h; avoid pinning transient UNAVAILABLE for 12h (short 5m TTL)
+        ttl = CALENDAR_CACHE_TTL_SECONDS if result.dataStatus != "UNAVAILABLE" else 300.0
         svc.cache.set(cache_key, payload, ttl=ttl)
         return result
 

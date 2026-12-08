@@ -12,6 +12,7 @@ import kotlin.math.max
 import kotlin.math.min
 import retrofit2.http.GET
 import retrofit2.http.Path
+import kotlinx.coroutines.CancellationException
 import retrofit2.http.Query
 
 /**
@@ -107,7 +108,9 @@ interface YahooFinanceService {
 
     companion object {
         const val DEFAULT_QUOTE_SUMMARY_MODULES =
-            "summaryDetail,defaultKeyStatistics,financialData,incomeStatementHistoryQuarterly,balanceSheetHistoryQuarterly,assetProfile"
+            "summaryDetail,defaultKeyStatistics,financialData,incomeStatementHistoryQuarterly,balanceSheetHistoryQuarterly,assetProfile,calendarEvents"
+        const val CALENDAR_QUOTE_SUMMARY_MODULES =
+            "calendarEvents,defaultKeyStatistics,summaryDetail"
     }
 }
 
@@ -252,7 +255,20 @@ data class YahooQuoteSummaryResult(
     val financialData: YahooFinancialData? = null,
     val incomeStatementHistoryQuarterly: YahooIncomeStatementHistory? = null,
     val balanceSheetHistoryQuarterly: YahooBalanceSheetHistory? = null,
-    val assetProfile: YahooAssetProfile? = null
+    val assetProfile: YahooAssetProfile? = null,
+    val calendarEvents: YahooCalendarEvents? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class YahooCalendarEvents(
+    val exDividendDate: YahooRawValue? = null,
+    val dividendDate: YahooRawValue? = null,
+    val earnings: YahooCalendarEarnings? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class YahooCalendarEarnings(
+    val earningsDate: List<YahooRawValue> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -271,6 +287,8 @@ data class YahooSummaryDetail(
     val marketCap: YahooRawValue? = null,
     val fiftyTwoWeekHigh: YahooRawValue? = null,
     val fiftyTwoWeekLow: YahooRawValue? = null,
+    val exDividendDate: YahooRawValue? = null,
+    val dividendDate: YahooRawValue? = null,
     val currency: String? = null
 )
 
@@ -278,7 +296,9 @@ data class YahooSummaryDetail(
 data class YahooDefaultKeyStatistics(
     val priceToBook: YahooRawValue? = null,
     val forwardPE: YahooRawValue? = null,
-    val trailingEps: YahooRawValue? = null
+    val trailingEps: YahooRawValue? = null,
+    val lastSplitFactor: String? = null,
+    val lastSplitDate: YahooRawValue? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -958,5 +978,138 @@ object YahooFinanceMapper {
             per = fundamental.per,
             pbv = fundamental.pbv
         )
+    }
+
+    private const val CALENDAR_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
+    private val calendarEventsCache = ConcurrentHashMap<String, Pair<Long, StockCalendarEventsDto>>()
+    private val isoDatePrefixRegex = Regex("^\\d{4}-\\d{2}-\\d{2}")
+
+    fun clearCalendarEventsCache() {
+        calendarEventsCache.clear()
+    }
+
+    /**
+     * Fetches Yahoo quoteSummary calendarEvents, defaultKeyStatistics, and summaryDetail
+     * with a 12-hour in-memory TTL cache for Standalone mode or server fallback.
+     */
+    suspend fun fetchCalendarEvents(
+        ticker: String,
+        forceRefresh: Boolean = false
+    ): StockCalendarEventsDto {
+        val cleanTicker = ticker.trim().uppercase(Locale.US).removeSuffix(".JK")
+        if (cleanTicker.isEmpty()) {
+            return StockCalendarEventsDto(ticker = "", dataStatus = "UNAVAILABLE")
+        }
+        val now = System.currentTimeMillis()
+        val cached = calendarEventsCache[cleanTicker]
+        if (!forceRefresh && cached != null && (now - cached.first) < CALENDAR_CACHE_TTL_MS) {
+            return cached.second
+        }
+        return try {
+            val yahooSymbol = YahooFinanceClient.toYahooIdxSymbol(cleanTicker)
+            val fundamental = YahooFinanceClient.fetchFundamentalSummary(yahooSymbol)
+            val rawSummary = findRawSummaryFor(fundamental)
+            val mapped = if (rawSummary != null) {
+                toStockCalendarEventsDto(cleanTicker, rawSummary)
+            } else {
+                StockCalendarEventsDto(
+                    schemaVersion = "1.0",
+                    ticker = cleanTicker,
+                    dataStatus = "UNAVAILABLE",
+                    fetchedAt = formatIsoWibNow()
+                )
+            }
+            calendarEventsCache[cleanTicker] = now to mapped
+            mapped
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            cached?.second ?: StockCalendarEventsDto(
+                schemaVersion = "1.0",
+                ticker = cleanTicker,
+                dataStatus = "UNAVAILABLE",
+                fetchedAt = formatIsoWibNow()
+            )
+        }
+    }
+
+    /**
+     * Maps Yahoo Finance quoteSummary payload (calendarEvents, defaultKeyStatistics, summaryDetail)
+     * into backward-compatible [StockCalendarEventsDto] with WIB YYYY-MM-DD dates.
+     */
+    fun toStockCalendarEventsDto(
+        ticker: String,
+        summary: YahooQuoteSummaryResult
+    ): StockCalendarEventsDto {
+        val cleanTicker = ticker.trim().uppercase(Locale.US).removeSuffix(".JK")
+        val cal = summary.calendarEvents
+        val sd = summary.summaryDetail
+        val ks = summary.defaultKeyStatistics
+
+        val exDivDate = formatYahooDateWib(cal?.exDividendDate ?: sd?.exDividendDate)
+        val divDate = formatYahooDateWib(cal?.dividendDate ?: sd?.dividendDate)
+        val earningsList = cal?.earnings?.earningsDate.orEmpty()
+        val earnStart = earningsList.firstOrNull()?.let { formatYahooDateWib(it) }
+        val earnEnd = if (earningsList.size >= 2) {
+            formatYahooDateWib(earningsList.last())
+        } else {
+            earnStart
+        }
+
+        val lastSplitFactor = ks?.lastSplitFactor?.trim()?.takeIf { it.isNotEmpty() }
+        val lastSplitDate = formatYahooDateWib(ks?.lastSplitDate)
+
+        val corporateActions = mutableListOf<StockCorporateActionDto>()
+        if (lastSplitFactor != null) {
+            val parts = lastSplitFactor.split(":", "/").mapNotNull { it.trim().toDoubleOrNull() }
+            val isReverse = parts.size == 2 && parts[0] > 0.0 && parts[1] > 0.0 && parts[0] < parts[1]
+            corporateActions += StockCorporateActionDto(
+                type = if (isReverse) "REVERSE_SPLIT" else "STOCK_SPLIT",
+                title = if (isReverse) "Reverse Split ($lastSplitFactor)" else "Stock Split ($lastSplitFactor)",
+                date = lastSplitDate,
+                severity = if (isReverse) "HIGH" else "CAUTION"
+            )
+        }
+
+        val hasAnyDate = exDivDate != null || divDate != null || earnStart != null ||
+            lastSplitDate != null || corporateActions.isNotEmpty()
+        val dataStatus = when {
+            hasAnyDate -> "COMPLETE"
+            cal != null -> "PARTIAL"
+            else -> "UNAVAILABLE"
+        }
+
+        return StockCalendarEventsDto(
+            schemaVersion = "1.0",
+            ticker = cleanTicker,
+            dataStatus = dataStatus,
+            exDividendDate = exDivDate,
+            dividendDate = divDate,
+            earningsDateStart = earnStart,
+            earningsDateEnd = earnEnd,
+            lastSplitFactor = lastSplitFactor,
+            lastSplitDate = lastSplitDate,
+            corporateActions = corporateActions,
+            fetchedAt = formatIsoWibNow()
+        )
+    }
+
+    private fun formatYahooDateWib(rawValue: YahooRawValue?): String? {
+        if (rawValue == null) return null
+        val epochSec = rawValue.raw?.takeIf { it.isFinite() && it > 0.0 }?.toLong()
+        if (epochSec != null) {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = jakartaTz }
+            return sdf.format(Date(epochSec * 1000L))
+        }
+        val fmt = rawValue.fmt?.trim().orEmpty()
+        if (fmt.length >= 10 && isoDatePrefixRegex.containsMatchIn(fmt)) {
+            return fmt.substring(0, 10)
+        }
+        return null
+    }
+
+    private fun formatIsoWibNow(): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'+07:00'", Locale.US).apply { timeZone = jakartaTz }
+        return sdf.format(Date())
     }
 }

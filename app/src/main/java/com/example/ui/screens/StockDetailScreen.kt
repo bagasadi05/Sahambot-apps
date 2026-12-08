@@ -125,7 +125,11 @@ import com.example.domain.BandarOverlayEvaluator
 import com.example.domain.BandarOverlayResult
 import com.example.domain.BandarTrendLabel
 import com.example.domain.BeiPricing
+import com.example.domain.CalendarEventSeverity
+import com.example.domain.CalendarRiskFlag
 import com.example.domain.DataAvailabilityStatus
+import com.example.domain.EventCalendarRiskEvaluator
+import com.example.domain.EventCalendarRiskResult
 import com.example.domain.ForensicGrade
 import com.example.domain.ForensicMetricStatus
 import com.example.domain.ForensicQualityEvaluator
@@ -233,7 +237,8 @@ fun StockDetailScreen(
     tacticalCandidate: TacticalCandidate? = null,
     assistantDirective: AssistantStockDirective? = null,
     bandarOverlay: BandarOverlayResult? = null,
-    forensicReport: ForensicQualityReport? = null
+    forensicReport: ForensicQualityReport? = null,
+    eventCalendarRisk: EventCalendarRiskResult? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -581,6 +586,7 @@ fun StockDetailScreen(
                             assistantDirective = assistantDirective,
                             bandarOverlay = bandarOverlay,
                             forensicReport = forensicReport,
+                            eventCalendarRisk = eventCalendarRisk,
                             listState = summaryListState,
                             onRefresh = onRefresh,
                             onSelectTradingProfile = onSelectTradingProfile,
@@ -998,6 +1004,123 @@ private fun PersonalAssistantDirectiveCard(
                     topReasons.forEach { reason ->
                         Text(
                             text = "• $reason",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+
+            val hasEntryRefinement = directive.entryZoneLowIdr != null ||
+                directive.entryZoneHighIdr != null ||
+                directive.structuralInvalidationIdr != null ||
+                directive.priceVsVwap20Pct != null ||
+                directive.isChasingWarning ||
+                directive.rs60dVsIhsgPct != null ||
+                directive.rs20dVsSectorPct != null ||
+                directive.rs60dVsSectorPct != null
+            if (hasEntryRefinement) {
+                val entryZoneLow = directive.entryZoneLowIdr?.takeIf { it.isFinite() && it > 0.0 }
+                val entryZoneHigh = directive.entryZoneHighIdr?.takeIf { it.isFinite() && it > 0.0 }
+                val invIdr = directive.structuralInvalidationIdr?.takeIf { it.isFinite() && it > 0.0 }
+                val vwapPct = directive.priceVsVwap20Pct?.takeIf { it.isFinite() }
+                val rs60Ihsg = directive.rs60dVsIhsgPct?.takeIf { it.isFinite() }
+                val rsSector = (directive.rs20dVsSectorPct ?: directive.rs60dVsSectorPct)?.takeIf { it.isFinite() }
+                val refinementChips = buildList {
+                    if (entryZoneLow != null && entryZoneHigh != null) {
+                        add("Zona Entry (MA20–VWAP20) ${BeiPricing.formatPriceIdr(entryZoneLow)}–${BeiPricing.formatPriceIdr(entryZoneHigh)}")
+                    } else if (entryZoneLow != null) {
+                        add("Zona Entry ${BeiPricing.formatPriceIdr(entryZoneLow)}")
+                    } else if (entryZoneHigh != null) {
+                        add("Zona Entry ${BeiPricing.formatPriceIdr(entryZoneHigh)}")
+                    }
+                    if (invIdr != null) {
+                        add("Invalidasi ${BeiPricing.formatPriceIdr(invIdr)}")
+                    }
+                    if (vwapPct != null) {
+                        add("vs VWAP20 ${String.format(Locale.US, "%+.1f%%", vwapPct)}")
+                    }
+                    if (rs60Ihsg != null) {
+                        add("RS 60D vs IHSG ${String.format(Locale.US, "%+.1f%%", rs60Ihsg)}")
+                    }
+                    if (rsSector != null) {
+                        add("RS vs Sektor ${String.format(Locale.US, "%+.1f%%", rsSector)}")
+                    }
+                }
+                HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.7f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("assistant_entry_refinement_section"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Zona Entry & Kekuatan Relatif",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (directive.isChasingWarning) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            val chasingText = vwapPct?.let {
+                                "Chasing ${String.format(Locale.US, "%+.1f%%", it)} VWAP20"
+                            } ?: "Chasing >+5% VWAP20"
+                            Surface(
+                                color = CoralSurface.copy(alpha = 0.85f),
+                                shape = CircleShape,
+                                border = BorderStroke(0.75.dp, CoralBearish.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("assistant_chasing_badge")
+                            ) {
+                                Text(
+                                    text = chasingText,
+                                    style = MonoLabelSmallStyle,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CoralBearish,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (refinementChips.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            refinementChips.forEach { chipText ->
+                                Surface(
+                                    color = SlateSurface.copy(alpha = 0.9f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(0.75.dp, HairlineBorder)
+                                ) {
+                                    Text(
+                                        text = chipText,
+                                        style = MonoLabelSmallStyle,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    directive.entryRefinementNote?.takeIf { it.isNotBlank() }?.let { note ->
+                        Text(
+                            text = note,
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -1601,6 +1724,7 @@ private fun SummaryAndAiSubTab(
     assistantDirective: AssistantStockDirective? = null,
     bandarOverlay: BandarOverlayResult? = null,
     forensicReport: ForensicQualityReport? = null,
+    eventCalendarRisk: EventCalendarRiskResult? = null,
     listState: LazyListState,
     onRefresh: () -> Unit,
     onSelectTradingProfile: (TradingProfile) -> Unit,
@@ -1845,6 +1969,28 @@ private fun SummaryAndAiSubTab(
                     report = effectiveForensicReport,
                     bandarOverlay = effectiveBandarOverlay,
                     isLoadingForensic = uiState.isLoadingForensic
+                )
+            }
+        }
+
+        val effectiveEventCalendarRisk = eventCalendarRisk ?: if (
+            userSettings.overlayCalendarEnabled &&
+            uiState.calendarEvents != null
+        ) {
+            EventCalendarRiskEvaluator.evaluate(
+                calendarEvents = uiState.calendarEvents,
+                newsTitles = sevenLayerReport?.newsSummary?.articles?.map { it.title }.orEmpty(),
+                warnings = detail.cek?.warnings.orEmpty(),
+                vetoReasons = detail.powerScore?.vetoReasons.orEmpty()
+            )
+        } else {
+            null
+        }
+        if (effectiveEventCalendarRisk != null) {
+            item(key = "detail_event_calendar", contentType = "event_calendar") {
+                EventCalendarWibCard(
+                    risk = effectiveEventCalendarRisk,
+                    isLoading = uiState.isLoadingCalendar
                 )
             }
         }
@@ -3787,6 +3933,215 @@ private fun WhyWaitingUnlockCard(
                     fontWeight = FontWeight.SemiBold
                 )
             }
+        }
+    }
+}
+
+
+private fun formatTradingDayCountdownWib(tradingDays: Int?): String = when {
+    tradingDays == null -> "Jadwal WIB"
+    tradingDays > 0 -> "H-$tradingDays hari bursa WIB"
+    tradingDays == 0 -> "Hari ini (WIB)"
+    else -> "H+${kotlin.math.abs(tradingDays)} hari bursa lalu"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EventCalendarWibCard(
+    risk: EventCalendarRiskResult,
+    isLoading: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val statusAccent = when (risk.dataStatus) {
+        DataAvailabilityStatus.COMPLETE -> EmeraldBullish
+        DataAvailabilityStatus.PARTIAL -> WarmAmber
+        DataAvailabilityStatus.INSUFFICIENT_HISTORY,
+        DataAvailabilityStatus.UNAVAILABLE -> TextMuted
+    }
+    val cardBorder = when {
+        risk.hasHighRiskEvent -> CoralBearish.copy(alpha = 0.55f)
+        risk.hasCautionEvent -> WarmAmber.copy(alpha = 0.5f)
+        else -> HairlineBorder.copy(alpha = 0.55f)
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, cardBorder),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("detail_event_calendar_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Kalender & Aksi Korporasi (WIB)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                )
+                Surface(
+                    color = ElevatedNavy,
+                    shape = CircleShape,
+                    border = BorderStroke(0.75.dp, statusAccent.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("detail_event_calendar_status_badge")
+                ) {
+                    Text(
+                        text = if (isLoading) "Memuat..." else "Data: ${risk.dataStatus.labelId}",
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusAccent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            if (risk.exDividendDateWib != null || risk.earningsDateWib != null) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    risk.exDividendDateWib?.let { exDate ->
+                        val countdown = formatTradingDayCountdownWib(risk.exDividendTradingDays)
+                        val exAccent = if ((risk.exDividendTradingDays ?: 99) in 0..3) CoralBearish else ElectricCyan
+                        Surface(
+                            color = ElevatedNavy.copy(alpha = 0.8f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(0.75.dp, exAccent.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = "Ex-Date Dividen: $exDate ($countdown)",
+                                style = MonoLabelSmallStyle,
+                                fontWeight = FontWeight.SemiBold,
+                                color = exAccent,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    risk.earningsDateWib?.let { earnDate ->
+                        val countdown = formatTradingDayCountdownWib(risk.earningsTradingDays)
+                        val earnAccent = if ((risk.earningsTradingDays ?: 99) in 0..3) WarmAmber else ElectricCyan
+                        Surface(
+                            color = ElevatedNavy.copy(alpha = 0.8f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(0.75.dp, earnAccent.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = "Rilis Laba: $earnDate ($countdown)",
+                                style = MonoLabelSmallStyle,
+                                fontWeight = FontWeight.SemiBold,
+                                color = earnAccent,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (risk.flags.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    risk.flags.forEach { flag: CalendarRiskFlag ->
+                        val (sevAccent, sevBg) = when (flag.severity) {
+                            CalendarEventSeverity.HIGH -> CoralBearish to CoralSurface
+                            CalendarEventSeverity.CAUTION -> WarmAmber to AmberSurface
+                            CalendarEventSeverity.INFO -> ElectricCyan to CyanMuted
+                        }
+                        Surface(
+                            color = ElevatedNavy.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(0.75.dp, sevAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = flag.title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 6.dp)
+                                    )
+                                    Surface(
+                                        color = sevBg.copy(alpha = 0.85f),
+                                        shape = CircleShape,
+                                        border = BorderStroke(0.75.dp, sevAccent.copy(alpha = 0.6f)),
+                                        modifier = Modifier.semantics(mergeDescendants = true) {}
+                                    ) {
+                                        Text(
+                                            text = flag.severity.labelId,
+                                            style = MonoLabelSmallStyle,
+                                            fontWeight = FontWeight.Bold,
+                                            color = sevAccent,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (flag.dateWib != null || flag.tradingDaysDelta != null) {
+                                    val metaLine = buildString {
+                                        flag.dateWib?.let { append(it) }
+                                        flag.tradingDaysDelta?.let { d ->
+                                            if (isNotEmpty()) append(" • ")
+                                            append(formatTradingDayCountdownWib(d))
+                                        }
+                                    }
+                                    Text(
+                                        text = metaLine,
+                                        style = MonoLabelSmallStyle,
+                                        color = sevAccent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = flag.explanation,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = risk.statusNote,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
+            )
         }
     }
 }

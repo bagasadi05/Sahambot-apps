@@ -82,4 +82,9 @@ interface SahamBotApi {
     suspend fun getStockForensic(
         @Path("ticker") ticker: String
     ): ForensicFundamentalDto
+
+    @GET("api/stocks/{ticker}/calendar")
+    suspend fun getStockCalendarEvents(
+        @Path("ticker") ticker: String
+    ): StockCalendarEventsDto
 }

@@ -179,6 +179,8 @@ fun SettingsScreen(
     onOverlayForensicChanged: (Boolean) -> Unit = {},
     onOverlayLiquidityChanged: (Boolean) -> Unit = {},
     onOverlayShadowModeChanged: (Boolean) -> Unit = {},
+    onOverlaySectorRegimeChanged: (Boolean) -> Unit = {},
+    onOverlayCalendarChanged: (Boolean) -> Unit = {},
     stockbitStatus: StockbitStatusDto? = uiState.stockbitStatus,
     isCheckingStockbit: Boolean = uiState.isCheckingStockbit,
     onSaveStockbitToken: ((String) -> Unit)? = null,
@@ -1907,6 +1909,78 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("settings_overlay_shadow_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Regime Sektor Pure-Market", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Peta akumulasi/distribusi sektor IDX berbasis MA20 & RS20D murni",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.overlaySectorRegimeEnabled,
+                            onCheckedChange = onOverlaySectorRegimeChanged,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = EmeraldBullish,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_overlay_sector_regime_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Kalender Event WIB", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Countdown Ex-Date dividen, rilis laba & aksi korporasi hari bursa WIB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.overlayCalendarEnabled,
+                            onCheckedChange = onOverlayCalendarChanged,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = EmeraldBullish,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_overlay_calendar_switch")
                         )
                     }
                 }

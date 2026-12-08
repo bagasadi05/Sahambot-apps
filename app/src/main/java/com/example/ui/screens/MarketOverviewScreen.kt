@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -82,7 +83,10 @@ import com.example.domain.BeginnerEducationCatalog
 import com.example.domain.BeiPricing
 import com.example.domain.DailyActionItem
 import com.example.domain.DailyActionPlan
+import com.example.domain.DataAvailabilityStatus
 import com.example.domain.IdxMarketHours
+import com.example.domain.SectorRegimeLabel
+import com.example.domain.SectorRegimeSummary
 import com.example.domain.IntermarketMacroSummary
 import com.example.domain.MarketBreadthSummary
 import com.example.domain.NewsSentimentLabel
@@ -148,7 +152,9 @@ fun MarketOverviewScreen(
     defaultRiskPct: Double = 1.0,
     onAddDividend: ((ticker: String, stockName: String, lots: Int, dividendPerShare: Double, taxPct: Double, payDateWib: String, notes: String) -> Unit)? = null,
     onDeleteDividend: ((Long) -> Unit)? = null,
-    dailyActionPlan: DailyActionPlan? = null
+    dailyActionPlan: DailyActionPlan? = null,
+    sectorRegimeList: List<SectorRegimeSummary> = emptyList(),
+    showSectorRegime: Boolean = true
 ) {
     val session = IdxMarketHours.currentSession()
     val todayWib = IdxMarketHours.formatDateWib()
@@ -180,7 +186,8 @@ fun MarketOverviewScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBg),
+            .background(ObsidianBg)
+            .testTag("market_overview_list"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -662,6 +669,15 @@ fun MarketOverviewScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // 3b. Peta Regime Sektor IDX (Pure-Market v23.2)
+        if (showSectorRegime) {
+            item(key = "market_sector_regime_card", contentType = "sector_regime") {
+                PureMarketSectorRegimeCard(
+                    sectorRegimeList = sectorRegimeList
+                )
             }
         }
 
@@ -1628,6 +1644,139 @@ private fun DailyActionItemRow(
                     tint = TextMuted,
                     modifier = Modifier.size(18.dp)
                 )
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun PureMarketSectorRegimeCard(
+    sectorRegimeList: List<SectorRegimeSummary>,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("market_sector_regime_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Peta Regime Sektor IDX",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Pure-Market (% > MA20 & Median RS20D, bebas verdict v1)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (sectorRegimeList.isEmpty()) {
+                Text(
+                    text = "Memindai regime sektor IDX...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    sectorRegimeList.forEach { summary ->
+                        val (badgeAccent, badgeBg) = when (summary.regime) {
+                            SectorRegimeLabel.AKUMULASI -> EmeraldBullish to EmeraldSurface
+                            SectorRegimeLabel.NETRAL -> WarmAmber to AmberSurface
+                            SectorRegimeLabel.DISTRIBUSI -> CoralBearish to CoralSurface
+                        }
+                        val ma20Text = summary.pctAboveMa20?.let {
+                            String.format(Locale.US, ">MA20 %.0f%%", it)
+                        } ?: ">MA20 N/A"
+                        val rs20Text = summary.medianRs20d?.let {
+                            String.format(Locale.US, "Med RS20D %+.1f%%", it)
+                        } ?: "Med RS20D N/A"
+                        val isSmallSample = summary.stockCount < summary.minSampleRequired ||
+                            summary.dataStatus == DataAvailabilityStatus.PARTIAL ||
+                            summary.dataStatus == DataAvailabilityStatus.INSUFFICIENT_HISTORY
+
+                        Surface(
+                            color = ElevatedNavy.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.75.dp, HairlineBorder.copy(alpha = 0.65f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${summary.sector.labelId} (${summary.stockCount})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    )
+                                    Surface(
+                                        color = badgeBg.copy(alpha = 0.85f),
+                                        shape = CircleShape,
+                                        border = BorderStroke(0.75.dp, badgeAccent.copy(alpha = 0.6f)),
+                                        modifier = Modifier
+                                            .semantics(mergeDescendants = true) {}
+                                            .testTag("sector_regime_badge_${summary.sector.name}")
+                                    ) {
+                                        Text(
+                                            text = summary.regime.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeAccent,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "$ma20Text • $rs20Text",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (isSmallSample) {
+                                    Text(
+                                        text = "Sampel kecil (${summary.stockCount}/${summary.minSampleRequired} emiten) — interpretasi hati-hati",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = WarmAmber,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

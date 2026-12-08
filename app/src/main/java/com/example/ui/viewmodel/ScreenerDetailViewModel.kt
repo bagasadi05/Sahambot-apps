@@ -18,6 +18,7 @@ import com.example.data.remote.RegimeResponse
 import com.example.data.remote.ScreenerItemDto
 import com.example.data.remote.ScreenerResponse
 import com.example.data.remote.ForensicFundamentalDto
+import com.example.data.remote.StockCalendarEventsDto
 import com.example.data.remote.StockDetailResponse
 import com.example.data.remote.StockbitBrokerTrendDto
 import com.example.data.remote.StockbitEnrichmentDto
@@ -27,10 +28,15 @@ import com.example.data.repository.ScreenerFetchEvent
 import com.example.data.repository.StockRepository
 import com.example.domain.BandarOverlayEvaluator
 import com.example.domain.BeiPricing
+import com.example.domain.EventCalendarRiskEvaluator
 import com.example.domain.ForensicQualityEvaluator
+import com.example.domain.IdxIcSector
+import com.example.domain.IdxSyariahUniverse
 import com.example.domain.LiquidityTradeabilityGuard
 import com.example.domain.MuseSignalDispatcher
 import com.example.domain.PersonalAssistantEngine
+import com.example.domain.SectorRegimeEvaluator
+import com.example.domain.SectorRegimeSummary
 import com.example.domain.TacticalCandidateEvaluator
 import com.example.domain.TacticalEvaluationSummary
 import com.google.firebase.ai.Chat
@@ -118,6 +124,8 @@ data class ScreenerUiState(
     val sortedItems: List<ScreenerItemDto> = emptyList(),
     val universeCount: Int = 0,
     val tacticalSummary: TacticalEvaluationSummary = TacticalEvaluationSummary.EMPTY,
+    val sectorRegimeList: List<SectorRegimeSummary> = emptyList(),
+    val sectorRegimeByName: Map<String, SectorRegimeSummary> = emptyMap(),
     val isRefreshing: Boolean = false,
     val isServerWarming: Boolean = false,
     val aiBriefingState: AiUiState<AiScreenerBriefing> = AiUiState.Idle
@@ -165,7 +173,9 @@ data class DetailUiState(
     val brokerTrend: StockbitBrokerTrendDto? = null,
     val isLoadingBrokerTrend: Boolean = false,
     val forensicFundamental: ForensicFundamentalDto? = null,
-    val isLoadingForensic: Boolean = false
+    val isLoadingForensic: Boolean = false,
+    val calendarEvents: StockCalendarEventsDto? = null,
+    val isLoadingCalendar: Boolean = false
 ) {
     val isStaleWhileRevalidate: Boolean
         get() = isRefreshing && detailState is UiLoadState.Ready
@@ -230,6 +240,7 @@ class ScreenerDetailViewModel(
     private var stockbitJob: Job? = null
     private var brokerTrendJob: Job? = null
     private var forensicJob: Job? = null
+    private var calendarJob: Job? = null
     private var aiStockJob: Job? = null
     private var aiChatJob: Job? = null
     private var aiScreenerJob: Job? = null
@@ -351,6 +362,7 @@ class ScreenerDetailViewModel(
             var lastApiKey = prefs.apiKey.trim()
             var lastOverlayBandar = prefs.overlayBandarEnabled
             var lastOverlayForensic = prefs.overlayForensicEnabled
+            var lastOverlayCalendar = prefs.overlayCalendarEnabled
             repository.settingsFlow
                 .collect { settings ->
                     latestSettings = settings
@@ -368,12 +380,14 @@ class ScreenerDetailViewModel(
                         (lastBaseUrl != trimmedBaseUrl || lastApiKey != trimmedApiKey)
                     val overlayBandarChanged = lastOverlayBandar != settings.overlayBandarEnabled
                     val overlayForensicChanged = lastOverlayForensic != settings.overlayForensicEnabled
+                    val overlayCalendarChanged = lastOverlayCalendar != settings.overlayCalendarEnabled
                     lastProfile = profile
                     lastSyariahPref = syariahPref
                     lastBaseUrl = trimmedBaseUrl
                     lastApiKey = trimmedApiKey
                     lastOverlayBandar = settings.overlayBandarEnabled
                     lastOverlayForensic = settings.overlayForensicEnabled
+                    lastOverlayCalendar = settings.overlayCalendarEnabled
 
                     if (overlayBandarChanged) {
                         val activeTicker = _detailState.value.selectedTicker
@@ -391,6 +405,15 @@ class ScreenerDetailViewModel(
                             _detailState.update { it.copy(forensicFundamental = null, isLoadingForensic = false) }
                         } else if (!activeTicker.isNullOrBlank()) {
                             refreshForensicFundamental(activeTicker, forceRefresh = false)
+                        }
+                    }
+                    if (overlayCalendarChanged) {
+                        val activeTicker = _detailState.value.selectedTicker
+                        if (!settings.overlayCalendarEnabled) {
+                            calendarJob?.cancel()
+                            _detailState.update { it.copy(calendarEvents = null, isLoadingCalendar = false) }
+                        } else if (!activeTicker.isNullOrBlank()) {
+                            refreshCalendarEvents(activeTicker, forceRefresh = false)
                         }
                     }
 
@@ -667,9 +690,18 @@ class ScreenerDetailViewModel(
             regime = regimeData,
             screenerRegime = screenerData?.regime
         )
+        val sectorRegimes = if (rawItems.isNotEmpty()) {
+            SectorRegimeEvaluator.evaluateSectorRegimes(
+                SectorRegimeEvaluator.fromScreenerItems(rawItems)
+            )
+        } else {
+            emptyList()
+        }
         val enriched = state.copy(
             universeCount = syariahScopedItems.size,
-            tacticalSummary = tacticalSummary
+            tacticalSummary = tacticalSummary,
+            sectorRegimeList = sectorRegimes,
+            sectorRegimeByName = sectorRegimes.associateBy { it.sector.name }
         )
         return enriched.copy(sortedItems = applyLocalFilterAndSort(rawItems, enriched))
     }
@@ -728,6 +760,7 @@ class ScreenerDetailViewModel(
         stockbitJob?.cancel()
         brokerTrendJob?.cancel()
         forensicJob?.cancel()
+        calendarJob?.cancel()
         val cachedAi = aiSessionCache[clean]
         _detailState.update {
             it.copy(
@@ -748,7 +781,9 @@ class ScreenerDetailViewModel(
                 brokerTrend = null,
                 isLoadingBrokerTrend = false,
                 forensicFundamental = null,
-                isLoadingForensic = false
+                isLoadingForensic = false,
+                calendarEvents = null,
+                isLoadingCalendar = false
             )
         }
         loadStockDetail(clean, _detailState.value.timeframe, forceRefresh = false)
@@ -861,6 +896,40 @@ class ScreenerDetailViewModel(
         }
     }
 
+    fun refreshCalendarEvents(ticker: String, forceRefresh: Boolean = false) {
+        val clean = ticker.uppercase().trim().removeSuffix(".JK")
+        if (clean.isEmpty()) return
+        if (!latestSettings.overlayCalendarEnabled) {
+            calendarJob?.cancel()
+            _detailState.update { it.copy(calendarEvents = null, isLoadingCalendar = false) }
+            return
+        }
+        calendarJob?.cancel()
+        calendarJob = viewModelScope.launch {
+            _detailState.update { it.copy(isLoadingCalendar = true) }
+            try {
+                val events = repository.fetchStockCalendarEvents(
+                    ticker = clean,
+                    forceRefresh = forceRefresh
+                )
+                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                    _detailState.update {
+                        it.copy(
+                            calendarEvents = events,
+                            isLoadingCalendar = false
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                    _detailState.update { it.copy(isLoadingCalendar = false) }
+                }
+            }
+        }
+    }
+
     private fun loadStockDetail(
         ticker: String,
         timeframe: ChartTimeframe,
@@ -884,6 +953,12 @@ class ScreenerDetailViewModel(
             ?.equals(ticker, ignoreCase = true) == true
         if (latestSettings.overlayForensicEnabled && (forceRefresh || !alreadyLoadedForensic)) {
             refreshForensicFundamental(ticker, forceRefresh = forceRefresh)
+        }
+        val alreadyLoadedCalendar = _detailState.value.calendarEvents
+            ?.ticker
+            ?.equals(ticker, ignoreCase = true) == true
+        if (latestSettings.overlayCalendarEnabled && (forceRefresh || !alreadyLoadedCalendar)) {
+            refreshCalendarEvents(ticker, forceRefresh = forceRefresh)
         }
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
@@ -980,7 +1055,9 @@ class ScreenerDetailViewModel(
     ): String? {
         val anyEnabled = settings.overlayBandarEnabled ||
             settings.overlayForensicEnabled ||
-            settings.overlayLiquidityEnabled
+            settings.overlayLiquidityEnabled ||
+            settings.overlaySectorRegimeEnabled ||
+            settings.overlayCalendarEnabled
         if (!anyEnabled) return null
 
         val bandarOverlay = if (settings.overlayBandarEnabled) {
@@ -1014,6 +1091,40 @@ class ScreenerDetailViewModel(
         } else {
             null
         }
+        val resolvedSector = IdxSyariahUniverse.findMeta(detail.ticker)?.sector
+            ?.let { IdxIcSector.fromRawSector(it) }
+            ?: IdxIcSector.fromRawSector(detail.sector)
+        val sectorRegime = if (settings.overlaySectorRegimeEnabled) {
+            _screenerState.value.sectorRegimeByName[resolvedSector.name]
+        } else {
+            null
+        }
+        val eventCalendarRisk = if (settings.overlayCalendarEnabled) {
+            EventCalendarRiskEvaluator.evaluate(
+                calendarEvents = state.calendarEvents,
+                warnings = detail.cek?.warnings.orEmpty(),
+                vetoReasons = detail.powerScore?.vetoReasons.orEmpty()
+            )
+        } else {
+            null
+        }
+        val screenerItems = (_screenerState.value.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+        val sectorPeerRs20d = screenerItems
+            .filter { item ->
+                val itemSector = IdxSyariahUniverse.findMeta(item.ticker)?.sector
+                    ?.let { IdxIcSector.fromRawSector(it) }
+                    ?: IdxIcSector.fromRawSector(item.sector)
+                itemSector == resolvedSector
+            }
+            .mapNotNull { it.rsIhsg20d?.takeIf { v -> v.isFinite() } }
+        val matchedScreenerItem = screenerItems.firstOrNull {
+            it.ticker.equals(detail.ticker, ignoreCase = true)
+        }
+        val stockRelativeStrength = SectorRegimeEvaluator.computeRelativeStrength(
+            candles = detail.candles,
+            sectorPeerRs20dList = sectorPeerRs20d,
+            fallbackRs20dVsIhsgPct = matchedScreenerItem?.rsIhsg20d
+        )
         val directive = PersonalAssistantEngine.evaluateStockDirective(
             detail = detail,
             openPosition = null,
@@ -1023,10 +1134,13 @@ class ScreenerDetailViewModel(
             bandarOverlay = bandarOverlay,
             forensicReport = forensicReport,
             liquidityGuard = liquidityGuard,
-            shadowMode = settings.overlayShadowMode
+            shadowMode = settings.overlayShadowMode,
+            sectorRegime = sectorRegime,
+            eventCalendarRisk = eventCalendarRisk,
+            stockRelativeStrength = stockRelativeStrength
         )
 
-        val warningsJson = directive.overlayWarnings.take(5).joinToString(",") { w ->
+        val warningsJson = directive.overlayWarnings.take(6).joinToString(",") { w ->
             "{\"level\":${w.level},\"severity\":\"${escapeJson(w.severity)}\",\"category\":\"${escapeJson(w.category)}\",\"title\":\"${escapeJson(w.title)}\"}"
         }
         val payload = buildString {
@@ -1037,6 +1151,8 @@ class ScreenerDetailViewModel(
             append("\"forensicStatus\":\"${forensicReport?.dataStatus?.name ?: "DISABLED"}\",")
             append("\"forensicGrade\":\"${forensicReport?.grade?.name ?: "NONE"}\",")
             append("\"liquiditySeverity\":\"${liquidityGuard?.severity?.name ?: "DISABLED"}\",")
+            append("\"sectorRegime\":\"${sectorRegime?.regime?.name ?: "DISABLED"}\",")
+            append("\"calendarStatus\":\"${eventCalendarRisk?.dataStatus?.name ?: "DISABLED"}\",")
             append("\"warnings\":[$warningsJson]}")
         }
         return if (payload.length <= 2048) payload else payload.take(2048)

@@ -3464,7 +3464,7 @@ class ForensicAndOverlayV231Test(unittest.TestCase):
         app = create_app(api_key="health-key")
         client = TestClient(app)
 
-        # Defaults: all true
+        # Defaults: all true (v23.1 + v23.2 flags)
         with mock.patch.dict(
             os.environ,
             {
@@ -3472,6 +3472,8 @@ class ForensicAndOverlayV231Test(unittest.TestCase):
                 "ENABLE_OVERLAY_FORENSIC": "",
                 "ENABLE_OVERLAY_LIQUIDITY": "",
                 "ENABLE_OVERLAY_SHADOW_MODE": "",
+                "ENABLE_OVERLAY_SECTOR_REGIME": "",
+                "ENABLE_OVERLAY_CALENDAR": "",
             },
             clear=False,
         ):
@@ -3485,6 +3487,8 @@ class ForensicAndOverlayV231Test(unittest.TestCase):
                     "overlayForensic": True,
                     "overlayLiquidity": True,
                     "overlayShadowMode": True,
+                    "overlaySectorRegime": True,
+                    "overlayCalendar": True,
                 },
             )
 
@@ -3496,6 +3500,8 @@ class ForensicAndOverlayV231Test(unittest.TestCase):
                 "ENABLE_OVERLAY_FORENSIC": "true",
                 "ENABLE_OVERLAY_LIQUIDITY": "0",
                 "ENABLE_OVERLAY_SHADOW_MODE": "false",
+                "ENABLE_OVERLAY_SECTOR_REGIME": "false",
+                "ENABLE_OVERLAY_CALENDAR": "0",
             },
             clear=False,
         ):
@@ -3506,3 +3512,184 @@ class ForensicAndOverlayV231Test(unittest.TestCase):
             self.assertTrue(flags2["overlayForensic"])
             self.assertFalse(flags2["overlayLiquidity"])
             self.assertFalse(flags2["overlayShadowMode"])
+            self.assertFalse(flags2["overlaySectorRegime"])
+            self.assertFalse(flags2["overlayCalendar"])
+
+
+class CalendarAndOverlayV232Test(unittest.TestCase):
+    """v23.2 Workstream 2C regression tests for GET /api/stocks/{ticker}/calendar and overlayFlags."""
+
+    def _make_mock_response(self, status_code: int, payload: dict):
+        resp = mock.MagicMock()
+        resp.status_code = status_code
+        resp.json.return_value = payload
+        if status_code >= 400:
+            resp.raise_for_status.side_effect = RuntimeError(f"HTTP {status_code}")
+        else:
+            resp.raise_for_status.return_value = None
+        return resp
+
+    def test_calendar_complete_parsing_wib_401_retry_and_12h_cache_hit(self) -> None:
+        svc = IDXMarketDataService(cache=TTLCache(default_ttl=300.0))
+        # Seed cached corporate actions to verify HMETD/Warrant/Tender Offer detection without extra HTTP
+        svc.cache.set(
+            "yf:corp:BBCA",
+            {
+                "dividends": [],
+                "splits": [],
+                "rightsIssues": [
+                    {"title": "Rencana HMETD / Rights Issue Tahap I", "date": "2026-12-18"},
+                    {"title": "Penawaran Tender Offer Saham", "date": "2026-12-22"},
+                    {"title": "Penerbitan Warrant Seri II", "date": "2026-12-28"},
+                ],
+            },
+            ttl=3600.0,
+        )
+
+        # 2026-12-10 17:00:00 UTC == 2026-12-11 00:00:00 WIB -> must map to 2026-12-11 WIB!
+        # 2026-12-15 00:00:00 UTC == 2026-12-15 07:00:00 WIB -> 2026-12-15
+        # 2026-12-16 00:00:00 UTC == 2026-12-16 07:00:00 WIB -> 2026-12-16
+        # 2026-12-20 00:00:00 UTC == 2026-12-20 07:00:00 WIB -> 2026-12-20
+        yahoo_payload = {
+            "quoteSummary": {
+                "result": [
+                    {
+                        "calendarEvents": {
+                            "exDividendDate": {"raw": 1796922000, "fmt": "2026-12-10"},
+                            "dividendDate": {"raw": 1797724800, "fmt": "2026-12-20"},
+                            "earnings": {
+                                "earningsDate": [
+                                    {"raw": 1797292800, "fmt": "2026-12-15"},
+                                    {"raw": 1797379200, "fmt": "2026-12-16"},
+                                ]
+                            },
+                        },
+                        "defaultKeyStatistics": {
+                            "lastSplitFactor": "5:1",
+                            "lastSplitDate": {"raw": 1634083200, "fmt": "2021-10-13"},
+                        },
+                        "summaryDetail": {},
+                    }
+                ]
+            }
+        }
+
+        svc.yahoo._ensure_crumb = mock.MagicMock(side_effect=["stale-crumb", "fresh-crumb"])
+        svc.yahoo._client = mock.MagicMock()
+        svc.yahoo._client.get.side_effect = [
+            self._make_mock_response(401, {}),
+            self._make_mock_response(200, yahoo_payload),
+        ]
+
+        set_calls = []
+        orig_set = svc.cache.set
+
+        def _spy_set(key, value, ttl=None):
+            set_calls.append((key, ttl))
+            return orig_set(key, value, ttl=ttl)
+
+        svc.cache.set = _spy_set
+
+        app = create_app(service=svc, api_key="cal-key")
+        client = TestClient(app)
+
+        r = client.get("/api/stocks/BBCA/calendar", headers={"X-API-Key": "cal-key"})
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["schemaVersion"], "1.0")
+        self.assertEqual(body["ticker"], "BBCA")
+        self.assertEqual(body["dataStatus"], "COMPLETE")
+        self.assertEqual(body["exDividendDate"], "2026-12-11")
+        self.assertEqual(body["dividendDate"], "2026-12-20")
+        self.assertEqual(body["earningsDateStart"], "2026-12-15")
+        self.assertEqual(body["earningsDateEnd"], "2026-12-16")
+        self.assertEqual(body["lastSplitFactor"], "5:1")
+        self.assertEqual(body["lastSplitDate"], "2021-10-13")
+        self.assertTrue(body["fetchedAt"])
+
+        action_types = {a["type"]: a["severity"] for a in body["corporateActions"]}
+        self.assertEqual(action_types.get("STOCK_SPLIT"), "CAUTION")
+        self.assertEqual(action_types.get("RIGHTS_ISSUE_HMETD"), "HIGH")
+        self.assertEqual(action_types.get("TENDER_OFFER"), "HIGH")
+        self.assertEqual(action_types.get("WARRANT"), "CAUTION")
+
+        # 401 crumb retry called twice total
+        self.assertEqual(svc.yahoo._client.get.call_count, 2)
+        svc.yahoo._ensure_crumb.assert_any_call(force=False)
+        svc.yahoo._ensure_crumb.assert_any_call(force=True)
+        # Cached with 12h TTL (43200s)
+        self.assertIn(("calendar:v1:BBCA", 43200.0), set_calls)
+
+        # Second request hits 12h TTL cache -> zero extra Yahoo HTTP calls
+        r2 = client.get("/api/stocks/BBCA/calendar", headers={"X-API-Key": "cal-key"})
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.json()["exDividendDate"], "2026-12-11")
+        self.assertEqual(svc.yahoo._client.get.call_count, 2)
+
+    def test_calendar_partial_reverse_split_and_unavailable_fallback(self) -> None:
+        svc = IDXMarketDataService(cache=TTLCache(default_ttl=300.0))
+        partial_payload = {
+            "quoteSummary": {
+                "result": [
+                    {
+                        "calendarEvents": {},
+                        "defaultKeyStatistics": {
+                            "lastSplitFactor": "1:10",
+                            "lastSplitDate": {"raw": 1767225600, "fmt": "2026-01-01"},
+                        },
+                        "summaryDetail": {},
+                    }
+                ]
+            }
+        }
+        svc.yahoo._ensure_crumb = mock.MagicMock(return_value="crumb-ok")
+        svc.yahoo._client = mock.MagicMock()
+        svc.yahoo._client.get.side_effect = [
+            self._make_mock_response(200, partial_payload),
+            RuntimeError("Yahoo calendar timeout"),
+        ]
+
+        app = create_app(service=svc, api_key="cal-key")
+        client = TestClient(app)
+
+        # Only lastSplitFactor/lastSplitDate (reverse split 1:10) -> PARTIAL
+        r_partial = client.get("/api/stocks/FREN/calendar", headers={"X-API-Key": "cal-key"})
+        self.assertEqual(r_partial.status_code, 200)
+        bp = r_partial.json()
+        self.assertEqual(bp["dataStatus"], "PARTIAL")
+        self.assertIsNone(bp["exDividendDate"])
+        self.assertEqual(bp["lastSplitFactor"], "1:10")
+        self.assertEqual(bp["corporateActions"][0]["type"], "REVERSE_SPLIT")
+        self.assertEqual(bp["corporateActions"][0]["severity"], "HIGH")
+
+        # Yahoo error + no cached corporate actions -> UNAVAILABLE (graceful HTTP 200)
+        r_unavail = client.get("/api/stocks/ASII/calendar", headers={"X-API-Key": "cal-key"})
+        self.assertEqual(r_unavail.status_code, 200)
+        bu = r_unavail.json()
+        self.assertEqual(bu["dataStatus"], "UNAVAILABLE")
+        self.assertEqual(bu["corporateActions"], [])
+        self.assertIsNone(bu["exDividendDate"])
+
+    def test_calendar_auth_strict_ticker_and_rate_limit_429(self) -> None:
+        svc = IDXMarketDataService(cache=TTLCache(default_ttl=300.0))
+        svc.yahoo._ensure_crumb = mock.MagicMock(return_value="crumb-ok")
+        svc.yahoo._client = mock.MagicMock()
+        svc.yahoo._client.get.return_value = self._make_mock_response(200, {"quoteSummary": {"result": [{}]}})
+
+        with mock.patch.dict(os.environ, {"OVERLAY_RATE_LIMIT_PER_MIN": "2"}, clear=False):
+            app = create_app(service=svc, api_key="cal-key")
+            client = TestClient(app)
+
+            self.assertEqual(client.get("/api/stocks/TLKM/calendar").status_code, 401)
+            self.assertEqual(
+                client.get("/api/stocks/^JKSE/calendar", headers={"X-API-Key": "cal-key"}).status_code,
+                422,
+            )
+            self.assertEqual(
+                client.get("/api/stocks/TLKM/calendar", headers={"X-API-Key": "cal-key"}).status_code,
+                200,
+            )
+            self.assertEqual(
+                client.get("/api/stocks/TLKM/calendar", headers={"X-API-Key": "cal-key"}).status_code,
+                429,
+            )

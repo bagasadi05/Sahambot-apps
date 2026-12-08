@@ -150,6 +150,31 @@ class SafeDoubleAdapter {
 
 @Immutable
 @JsonClass(generateAdapter = true)
+data class OverlayFlagsDto(
+    val overlayBandar: Boolean? = null,
+    val overlayForensic: Boolean? = null,
+    val overlayLiquidity: Boolean? = null,
+    val overlayShadowMode: Boolean? = null,
+    val overlaySectorRegime: Boolean? = null,
+    val overlayCalendar: Boolean? = null
+) {
+    companion object {
+        fun fromMap(map: Map<String, Boolean>?): OverlayFlagsDto {
+            if (map == null) return OverlayFlagsDto()
+            return OverlayFlagsDto(
+                overlayBandar = map["overlayBandar"] ?: map["overlay_bandar"],
+                overlayForensic = map["overlayForensic"] ?: map["overlay_forensic"],
+                overlayLiquidity = map["overlayLiquidity"] ?: map["overlay_liquidity"],
+                overlayShadowMode = map["overlayShadowMode"] ?: map["overlay_shadow_mode"],
+                overlaySectorRegime = map["overlaySectorRegime"] ?: map["overlay_sector_regime"],
+                overlayCalendar = map["overlayCalendar"] ?: map["overlay_calendar"]
+            )
+        }
+    }
+}
+
+@Immutable
+@JsonClass(generateAdapter = true)
 data class HealthResponse(
     val status: String? = null,
     val service: String? = null,
@@ -157,7 +182,10 @@ data class HealthResponse(
     val syariahCount: Int? = null,
     val serverTimeWib: String? = null,
     val overlayFlags: Map<String, Boolean>? = null
-)
+) {
+    val parsedOverlayFlags: OverlayFlagsDto
+        get() = OverlayFlagsDto.fromMap(overlayFlags)
+}
 
 @Immutable
 @JsonClass(generateAdapter = true)
@@ -768,5 +796,30 @@ data class ForensicFundamentalDto(
     val sectorMedianRoe: Double? = null,
     val relativePerDiscountPct: Double? = null,
     val relativePbvDiscountPct: Double? = null,
+    val fetchedAt: String? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class StockCorporateActionDto(
+    val type: String? = null,
+    val title: String? = null,
+    val date: String? = null,
+    val severity: String? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class StockCalendarEventsDto(
+    val schemaVersion: String? = "1.0",
+    val ticker: String = "",
+    val dataStatus: String? = null,
+    val exDividendDate: String? = null,
+    val dividendDate: String? = null,
+    val earningsDateStart: String? = null,
+    val earningsDateEnd: String? = null,
+    val lastSplitFactor: String? = null,
+    val lastSplitDate: String? = null,
+    val corporateActions: List<StockCorporateActionDto> = emptyList(),
     val fetchedAt: String? = null
 )

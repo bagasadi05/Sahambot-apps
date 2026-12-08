@@ -50,6 +50,7 @@ import com.example.data.remote.RealTimeTickerQuote
 import com.example.data.remote.RegimeResponse
 import com.example.data.remote.ScreenerItemDto
 import com.example.data.remote.ScreenerResponse
+import com.example.data.remote.StockCalendarEventsDto
 import com.example.data.remote.StockDetailResponse
 import com.example.data.remote.StockbitBrokerTrendDto
 import com.example.data.remote.StockbitEnrichmentDto
@@ -188,6 +189,7 @@ class StockRepository(
     private val museDispatchMutex = Mutex()
     private val forensicCache = ConcurrentHashMap<String, Pair<Long, ForensicFundamentalDto>>()
     private val brokerTrendCache = ConcurrentHashMap<String, Pair<Long, StockbitBrokerTrendDto>>()
+    private val calendarEventsCache = ConcurrentHashMap<String, Pair<Long, StockCalendarEventsDto>>()
 
     private val cloudSyncCoordinator by lazy {
         CloudSyncCoordinator(
@@ -223,6 +225,7 @@ class StockRepository(
             "Aktifkan mode Server Pribadi & isi URL Server untuk menggunakan Stockbit."
         private const val SERVER_DETAIL_CACHE_TTL_MS = 2L * 60L * 1000L
         private const val FORENSIC_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+        private const val CALENDAR_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
         private const val BROKER_TREND_MARKET_TTL_MS = 15L * 60L * 1000L
         private const val BROKER_TREND_OFF_HOURS_TTL_MS = 6L * 60L * 60L * 1000L
 
@@ -472,13 +475,17 @@ class StockRepository(
         bandarEnabled: Boolean? = null,
         forensicEnabled: Boolean? = null,
         liquidityEnabled: Boolean? = null,
-        shadowMode: Boolean? = null
+        shadowMode: Boolean? = null,
+        sectorRegimeEnabled: Boolean? = null,
+        calendarEnabled: Boolean? = null
     ) {
         settingsDataStore.setOverlayConfig(
             bandarEnabled = bandarEnabled,
             forensicEnabled = forensicEnabled,
             liquidityEnabled = liquidityEnabled,
-            shadowMode = shadowMode
+            shadowMode = shadowMode,
+            sectorRegimeEnabled = sectorRegimeEnabled,
+            calendarEnabled = calendarEnabled
         )
     }
 
@@ -593,6 +600,58 @@ class StockRepository(
                 )
             }
             forensicCache[cleanTicker] = now to mapped
+            mapped
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            cached?.second
+        }
+    }
+
+    /**
+     * Fetches stock event & corporate action calendar (Ex-Date, Earnings, Splits, etc.) with 12h TTL cache.
+     * In Server mode queries GET /api/stocks/{ticker}/calendar; in Standalone mode (or server fallback)
+     * uses YahooFinanceMapper.fetchCalendarEvents().
+     */
+    suspend fun fetchStockCalendarEvents(
+        ticker: String,
+        forceRefresh: Boolean = false
+    ): StockCalendarEventsDto? = withContext(Dispatchers.IO) {
+        val cleanTicker = ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
+        if (cleanTicker.isEmpty()) return@withContext null
+        val now = System.currentTimeMillis()
+        val cached = calendarEventsCache[cleanTicker]
+        if (!forceRefresh && cached != null && (now - cached.first) < CALENDAR_CACHE_TTL_MS) {
+            return@withContext cached.second
+        }
+
+        val settings = settingsDataStore.settingsFlow.first()
+        // Validate known universe metadata using IdxSyariahUniverse.findMeta (never findByTicker)
+        IdxSyariahUniverse.findMeta(cleanTicker)
+
+        if (settings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER && settings.baseUrl.isNotBlank()) {
+            if (isNetworkAvailable()) {
+                try {
+                    val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
+                    val fresh = api.getStockCalendarEvents(cleanTicker)
+                    calendarEventsCache[cleanTicker] = now to fresh
+                    return@withContext fresh
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Fall through to cached or standalone Yahoo best-effort
+                }
+            }
+            if (cached != null) return@withContext cached.second
+        }
+
+        if (!isNetworkAvailable()) {
+            return@withContext cached?.second
+        }
+
+        try {
+            val mapped = YahooFinanceMapper.fetchCalendarEvents(cleanTicker, forceRefresh = forceRefresh)
+            calendarEventsCache[cleanTicker] = now to mapped
             mapped
         } catch (e: CancellationException) {
             throw e
@@ -2364,6 +2423,8 @@ class StockRepository(
         cachedIhsgFetchedAt = 0L
         forensicCache.clear()
         brokerTrendCache.clear()
+        calendarEventsCache.clear()
+        YahooFinanceMapper.clearCalendarEventsCache()
         YahooFinanceClient.clearRuntimeCaches()
         cacheDao.clearScreenerCache()
         cacheDao.clearDetailCache()
