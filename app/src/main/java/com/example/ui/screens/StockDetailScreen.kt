@@ -118,6 +118,8 @@ import com.example.data.local.PriceAlertEntity
 import com.example.data.local.TradingProfile
 import com.example.data.local.UserSettings
 import com.example.data.remote.StockDetailResponse
+import com.example.domain.AssistantAction
+import com.example.domain.AssistantStockDirective
 import com.example.domain.BeiPricing
 import com.example.domain.SevenLayerProEngine
 import com.example.domain.SevenLayerStockReport
@@ -219,7 +221,8 @@ fun StockDetailScreen(
     onRefreshStockbit: (() -> Unit)? = null,
     onSavePositionWithStatus: ((lots: Int, entry: Double, sl: Double, tp1: Double, validity: String, status: String) -> Unit)? = null,
     onSendToMuse: () -> Unit = {},
-    tacticalCandidate: TacticalCandidate? = null
+    tacticalCandidate: TacticalCandidate? = null,
+    assistantDirective: AssistantStockDirective? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -564,6 +567,7 @@ fun StockDetailScreen(
                             userSettings = userSettings,
                             sevenLayerReport = sevenLayerReport,
                             tacticalCandidate = tacticalCandidate,
+                            assistantDirective = assistantDirective,
                             listState = summaryListState,
                             onRefresh = onRefresh,
                             onSelectTradingProfile = onSelectTradingProfile,
@@ -794,6 +798,213 @@ private fun DetailSegmentedBar(
     }
 }
 
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PersonalAssistantDirectiveCard(
+    directive: AssistantStockDirective,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalTerminalColors.current.isDark
+    val (accentColor, containerColor, badgeTextColor) = when (directive.action) {
+        AssistantAction.BELI,
+        AssistantAction.JUAL_AMBIL_PROFIT -> Triple(
+            EmeraldBullish,
+            EmeraldSurface.copy(alpha = 0.55f),
+            if (isDark) ObsidianBg else Color.White
+        )
+        AssistantAction.BELI_TAKTIS,
+        AssistantAction.TAHAN_NAIKKAN_SL,
+        AssistantAction.TAHAN_TUNGGU -> Triple(
+            WarmAmber,
+            AmberSurface.copy(alpha = 0.52f),
+            if (isDark) ObsidianBg else TextPrimary
+        )
+        AssistantAction.JUAL_CUT_LOSS,
+        AssistantAction.HINDARI -> Triple(
+            CoralBearish,
+            CoralSurface.copy(alpha = 0.52f),
+            if (isDark) ObsidianBg else Color.White
+        )
+        AssistantAction.TAHAN_PANTAU -> Triple(
+            ElectricCyan,
+            CyanMuted.copy(alpha = 0.42f),
+            if (isDark) ObsidianBg else Color.White
+        )
+    }
+
+    val summaryChips = remember(directive) {
+        buildList {
+            if (directive.hasOpenPosition) {
+                directive.positionLots?.takeIf { it > 0 }?.let { add("Posisi $it lot") }
+                directive.positionAvgEntryIdr?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                    add("Avg ${BeiPricing.formatPriceIdr(it)}")
+                }
+                directive.unrealizedPnlPct?.takeIf { it.isFinite() }?.let {
+                    add("PnL ${BeiPricing.formatPercent(it)}")
+                }
+                directive.unrealizedPnlIdr?.takeIf { it.isFinite() }?.let {
+                    add(BeiPricing.formatIdr(it))
+                }
+                directive.sellLotsSuggested?.takeIf { it > 0 }?.let {
+                    add("Jual $it lot")
+                }
+                directive.trailingStopIdr?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                    add("SL Baru ${BeiPricing.formatPriceIdr(it)}")
+                } ?: directive.stopLossIdr?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                    add("SL ${BeiPricing.formatPriceIdr(it)}")
+                }
+                directive.takeProfit1Idr?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                    add("TP1 ${BeiPricing.formatPriceIdr(it)}")
+                }
+            } else {
+                directive.recommendedLots?.takeIf { it > 0 }?.let { add("Lot $it") }
+                directive.entryPriceIdr?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                    add("Entry ${BeiPricing.formatPriceIdr(it)}")
+                }
+                directive.stopLossIdr?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                    add("SL ${BeiPricing.formatPriceIdr(it)}")
+                }
+                directive.takeProfit1Idr?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                    add("TP1 ${BeiPricing.formatPriceIdr(it)}")
+                }
+            }
+        }
+    }
+    val topReasons = remember(directive.reasons) {
+        directive.reasons.map { it.trim() }.filter { it.isNotEmpty() }.take(3)
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("assistant_directive_card"),
+        color = containerColor,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Asisten Trading Pribadi",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = directive.action.labelId,
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    color = accentColor,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("assistant_directive_badge")
+                ) {
+                    Text(
+                        text = directive.action.shortBadge,
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeTextColor,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = directive.headline,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
+
+            if (summaryChips.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    summaryChips.forEach { chip ->
+                        Surface(
+                            color = SlateSurface.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(0.75.dp, HairlineBorder)
+                        ) {
+                            Text(
+                                text = chip,
+                                style = MonoLabelSmallStyle,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (directive.actionSteps.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    directive.actionSteps.forEachIndexed { idx, step ->
+                        val cleanStep = step.trim()
+                        if (cleanStep.isNotEmpty()) {
+                            Text(
+                                text = "${idx + 1}. $cleanStep",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (topReasons.isNotEmpty()) {
+                HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.7f))
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    topReasons.forEach { reason ->
+                        Text(
+                            text = "• $reason",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+
+            directive.originalVerdict?.takeIf { it.isNotBlank() }?.let { verdict ->
+                Text(
+                    text = "Verdict v1: $verdict",
+                    style = MonoLabelSmallStyle,
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailTacticalBanner(
@@ -908,6 +1119,7 @@ private fun SummaryAndAiSubTab(
     userSettings: UserSettings,
     sevenLayerReport: SevenLayerStockReport?,
     tacticalCandidate: TacticalCandidate? = null,
+    assistantDirective: AssistantStockDirective? = null,
     listState: LazyListState,
     onRefresh: () -> Unit,
     onSelectTradingProfile: (TradingProfile) -> Unit,
@@ -937,6 +1149,11 @@ private fun SummaryAndAiSubTab(
         if (heroHeaderContent != null) {
             item(key = "detail_scrollable_hero_header", contentType = "hero_header") {
                 heroHeaderContent()
+            }
+        }
+        if (assistantDirective != null) {
+            item(key = "assistant_directive_card", contentType = "assistant_directive") {
+                PersonalAssistantDirectiveCard(directive = assistantDirective)
             }
         }
         if (tacticalCandidate != null) {

@@ -98,6 +98,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.DataSourceMode
 import com.example.data.local.UserSettings
+import com.example.domain.PersonalAssistantEngine
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.CompareStocksSubTab
 import com.example.ui.components.ExperienceModeSwitchStrip
@@ -631,6 +632,7 @@ fun SahamBotApp(
                                                             userSettings = userSettings,
                                                             activeStockPreview = activeStockPreview,
                                                             screenerDetailViewModel = screenerDetailViewModel,
+                                                            portfolioSettingsViewModel = portfolioSettingsViewModel,
                                                             sevenLayerViewModel = sevenLayerViewModel,
                                                             searchTickerInDetail = searchTickerInDetail,
                                                             saveOrderHandler = saveOrderHandler,
@@ -646,6 +648,7 @@ fun SahamBotApp(
                                                     userSettings = userSettings,
                                                     activeStockPreview = activeStockPreview,
                                                     screenerDetailViewModel = screenerDetailViewModel,
+                                                    portfolioSettingsViewModel = portfolioSettingsViewModel,
                                                     sevenLayerViewModel = sevenLayerViewModel,
                                                     searchTickerInDetail = searchTickerInDetail,
                                                     saveOrderHandler = saveOrderHandler,
@@ -860,6 +863,7 @@ fun SahamBotApp(
                                                         userSettings = userSettings,
                                                         activeStockPreview = activeStockPreview,
                                                         screenerDetailViewModel = screenerDetailViewModel,
+                                                        portfolioSettingsViewModel = portfolioSettingsViewModel,
                                                         sevenLayerViewModel = sevenLayerViewModel,
                                                         searchTickerInDetail = searchTickerInDetail,
                                                         saveOrderHandler = saveOrderHandler,
@@ -1137,9 +1141,24 @@ private fun MarketTabSlot(
     modifier: Modifier = Modifier
 ) {
     val screenerState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
+    val portfolioSummary by portfolioSettingsViewModel.portfolioSummary.collectAsStateWithLifecycle()
     val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
     val dividends by sevenLayerViewModel.dividends.collectAsStateWithLifecycle()
     val regimeData = (screenerState.regimeState as? UiLoadState.Ready)?.data
+    val screenerItems = (screenerState.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+    val dailyActionPlan = remember(
+        portfolioSummary.matchedPositions,
+        screenerItems,
+        screenerState.tacticalSummary,
+        regimeData
+    ) {
+        PersonalAssistantEngine.buildDailyActionPlan(
+            openPositions = portfolioSummary.matchedPositions,
+            screenerItems = screenerItems,
+            tacticalSummary = screenerState.tacticalSummary,
+            regime = regimeData
+        )
+    }
 
     LaunchedEffect(canRunColdStartFetches) {
         if (canRunColdStartFetches && sevenLayerState.intermarketMacro == null && !sevenLayerState.isLoadingIntermarket) {
@@ -1167,7 +1186,8 @@ private fun MarketTabSlot(
         onRefreshIntermarket = { sevenLayerViewModel.refreshIntermarketMacro(forceRefresh = true) },
         defaultRiskPct = userSettings.defaultRiskPct,
         onAddDividend = portfolioSettingsViewModel::addDividend,
-        onDeleteDividend = portfolioSettingsViewModel::deleteDividend
+        onDeleteDividend = portfolioSettingsViewModel::deleteDividend,
+        dailyActionPlan = dailyActionPlan
     )
 }
 
@@ -1267,6 +1287,7 @@ private fun AnalysisTabSlot(
     userSettings: UserSettings,
     activeStockPreview: StockHeaderPreview?,
     screenerDetailViewModel: ScreenerDetailViewModel,
+    portfolioSettingsViewModel: PortfolioSettingsViewModel,
     sevenLayerViewModel: SevenLayerViewModel,
     searchTickerInDetail: (String) -> Unit,
     saveOrderHandler: (Int, Double, Double, Double, String) -> Unit,
@@ -1277,6 +1298,7 @@ private fun AnalysisTabSlot(
 ) {
     val detailState by screenerDetailViewModel.detailState.collectAsStateWithLifecycle()
     val screenerUiState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
+    val portfolioSummary by portfolioSettingsViewModel.portfolioSummary.collectAsStateWithLifecycle()
     val isSelectedWatchlisted by screenerDetailViewModel.isSelectedWatchlisted.collectAsStateWithLifecycle()
     val selectedTickerAlerts by screenerDetailViewModel.selectedTickerAlerts.collectAsStateWithLifecycle()
     val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
@@ -1296,6 +1318,30 @@ private fun AnalysisTabSlot(
                     .uppercase()
                     .removeSuffix(".JK") == activeDetailTicker
             }
+        }
+    }
+    val regimeData = (screenerUiState.regimeState as? UiLoadState.Ready)?.data
+    val assistantDirective = remember(
+        detailData,
+        portfolioSummary.matchedPositions,
+        matchedTacticalCandidate,
+        userSettings.effectiveFreeBalanceIdr,
+        userSettings.defaultRiskPct,
+        regimeData
+    ) {
+        detailData?.let { detail ->
+            val openPosition = PersonalAssistantEngine.aggregatePositionsForTicker(
+                positions = portfolioSummary.matchedPositions,
+                ticker = detail.ticker
+            )
+            PersonalAssistantEngine.evaluateStockDirective(
+                detail = detail,
+                openPosition = openPosition,
+                tacticalCandidate = matchedTacticalCandidate,
+                capitalIdr = userSettings.effectiveFreeBalanceIdr,
+                riskPerTradePct = userSettings.defaultRiskPct,
+                regime = regimeData
+            )
         }
     }
 
@@ -1352,7 +1398,8 @@ private fun AnalysisTabSlot(
                     screenerDetailViewModel.refreshStockbitEnrichment(it)
                 }
             },
-            tacticalCandidate = matchedTacticalCandidate
+            tacticalCandidate = matchedTacticalCandidate,
+            assistantDirective = assistantDirective
         )
     }
 }

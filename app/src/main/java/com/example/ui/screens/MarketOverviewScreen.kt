@@ -77,8 +77,11 @@ import com.example.R
 import com.example.data.local.DividendEntity
 import com.example.data.local.ExperienceMode
 import com.example.data.remote.RegimeResponse
+import com.example.domain.AssistantAction
 import com.example.domain.BeginnerEducationCatalog
 import com.example.domain.BeiPricing
+import com.example.domain.DailyActionItem
+import com.example.domain.DailyActionPlan
 import com.example.domain.IdxMarketHours
 import com.example.domain.IntermarketMacroSummary
 import com.example.domain.MarketBreadthSummary
@@ -96,6 +99,7 @@ import com.example.ui.theme.ElevatedNavy
 import com.example.ui.theme.EmeraldBullish
 import com.example.ui.theme.EmeraldSurface
 import com.example.ui.theme.HairlineBorder
+import com.example.ui.theme.LocalTerminalColors
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.TextMuted
@@ -143,7 +147,8 @@ fun MarketOverviewScreen(
     onRefreshIntermarket: () -> Unit = {},
     defaultRiskPct: Double = 1.0,
     onAddDividend: ((ticker: String, stockName: String, lots: Int, dividendPerShare: Double, taxPct: Double, payDateWib: String, notes: String) -> Unit)? = null,
-    onDeleteDividend: ((Long) -> Unit)? = null
+    onDeleteDividend: ((Long) -> Unit)? = null,
+    dailyActionPlan: DailyActionPlan? = null
 ) {
     val session = IdxMarketHours.currentSession()
     val todayWib = IdxMarketHours.formatDateWib()
@@ -392,6 +397,15 @@ fun MarketOverviewScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (dailyActionPlan != null) {
+            item(key = "daily_action_plan_card", contentType = "daily_action_plan") {
+                DailyActionPlanCard(
+                    plan = dailyActionPlan,
+                    onOpenTicker = onOpenTicker
+                )
             }
         }
 
@@ -1349,4 +1363,272 @@ internal fun sentimentColors(label: NewsSentimentLabel): Pair<Color, Color> = wh
     NewsSentimentLabel.NEGATIF -> CoralBearish to CoralSurface
     NewsSentimentLabel.CAMPURAN -> WarmAmber to AmberSurface
     NewsSentimentLabel.NETRAL -> TextSecondary to ElevatedNavy
+}
+
+
+@Composable
+private fun DailyActionPlanCard(
+    plan: DailyActionPlan,
+    onOpenTicker: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val hasUrgent = plan.portfolioActions.any { it.action.isUrgent }
+    val borderColor = when {
+        hasUrgent -> CoralBearish.copy(alpha = 0.50f)
+        plan.isRiskOff -> WarmAmber.copy(alpha = 0.48f)
+        else -> ElectricCyan.copy(alpha = 0.35f)
+    }
+    val regimeColor = if (plan.isRiskOff) WarmAmber else EmeraldBullish
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("daily_action_plan_card"),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, borderColor),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Rencana Aksi Hari Ini",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    color = regimeColor.copy(alpha = 0.16f),
+                    shape = CircleShape,
+                    border = BorderStroke(0.75.dp, regimeColor.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = plan.regimeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = regimeColor,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = plan.summaryHeadline,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            if (!plan.hasAnyAction) {
+                Surface(
+                    color = ElevatedNavy.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(0.75.dp, HairlineBorder)
+                ) {
+                    Text(
+                        text = "Belum ada aksi mendesak atau peluang beli baru saat ini. Tetap disiplin pada rencana & pantau watchlist.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            } else {
+                if (plan.portfolioActions.isNotEmpty()) {
+                    Text(
+                        text = "Aksi Portofolio (${plan.portfolioActions.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (hasUrgent) CoralBearish else WarmAmber
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        plan.portfolioActions.forEach { item ->
+                            DailyActionItemRow(
+                                item = item,
+                                onClick = { onOpenTicker(item.ticker) }
+                            )
+                        }
+                    }
+                }
+
+                if (plan.buyOpportunities.isNotEmpty()) {
+                    if (plan.portfolioActions.isNotEmpty()) {
+                        HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.75f))
+                    }
+                    Text(
+                        text = if (plan.isRiskOff) {
+                            "Kandidat Taktis (${plan.buyOpportunities.size})"
+                        } else {
+                            "Peluang Beli Teratas (${plan.buyOpportunities.size})"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (plan.isRiskOff) WarmAmber else EmeraldBullish
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        plan.buyOpportunities.forEach { item ->
+                            DailyActionItemRow(
+                                item = item,
+                                onClick = { onOpenTicker(item.ticker) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailyActionItemRow(
+    item: DailyActionItem,
+    onClick: () -> Unit
+) {
+    val isDark = LocalTerminalColors.current.isDark
+    val (badgeBg, badgeFg, rowBorder) = when (item.action) {
+        AssistantAction.JUAL_CUT_LOSS,
+        AssistantAction.HINDARI -> Triple(
+            CoralBearish,
+            if (isDark) ObsidianBg else Color.White,
+            CoralBearish.copy(alpha = 0.40f)
+        )
+        AssistantAction.JUAL_AMBIL_PROFIT,
+        AssistantAction.BELI -> Triple(
+            EmeraldBullish,
+            if (isDark) ObsidianBg else Color.White,
+            EmeraldBullish.copy(alpha = 0.35f)
+        )
+        AssistantAction.BELI_TAKTIS,
+        AssistantAction.TAHAN_NAIKKAN_SL,
+        AssistantAction.TAHAN_TUNGGU -> Triple(
+            WarmAmber,
+            if (isDark) ObsidianBg else TextPrimary,
+            WarmAmber.copy(alpha = 0.40f)
+        )
+        AssistantAction.TAHAN_PANTAU -> Triple(
+            ElectricCyan,
+            if (isDark) ObsidianBg else Color.White,
+            ElectricCyan.copy(alpha = 0.35f)
+        )
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .testTag("daily_action_item_${item.ticker}"),
+        color = ElevatedNavy.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(0.75.dp, rowBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = item.ticker,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1
+                    )
+                    Surface(
+                        color = badgeBg,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = item.action.shortBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeFg,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (item.name.isNotBlank()) {
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                }
+                Text(
+                    text = item.headline,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (item.detailLine.isNotBlank()) {
+                    Text(
+                        text = item.detailLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val pnl = item.unrealizedPnlPct?.takeIf { it.isFinite() }
+                if (pnl != null) {
+                    Text(
+                        text = BeiPricing.formatPercent(pnl),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = if (pnl >= 0.0) EmeraldBullish else CoralBearish,
+                        maxLines = 1
+                    )
+                } else if (item.powerScore != null) {
+                    Text(
+                        text = "PS ${item.powerScore}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = ElectricCyan,
+                        maxLines = 1
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = TextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
 }

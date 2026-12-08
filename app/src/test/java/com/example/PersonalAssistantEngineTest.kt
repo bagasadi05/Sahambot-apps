@@ -1,0 +1,533 @@
+package com.example
+
+import com.example.data.local.PortfolioPositionEntity
+import com.example.data.remote.CekDto
+import com.example.data.remote.LevelsDto
+import com.example.data.remote.PowerScoreDto
+import com.example.data.remote.RegimeResponse
+import com.example.data.remote.ScreenerItemDto
+import com.example.data.remote.StockDetailResponse
+import com.example.domain.AssistantAction
+import com.example.domain.BeiPricing
+import com.example.domain.BeiRoundingMode
+import com.example.domain.PersonalAssistantEngine
+import com.example.domain.TacticalCandidate
+import com.example.domain.TacticalCandidateEvaluator
+import com.example.domain.TacticalEvaluationSummary
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PersonalAssistantEngineTest {
+
+    private val regimeVetoReason = "Regime IHSG BEARISH: mode defensif, tahan beli agresif"
+    private val fatalFallingKnifeVeto = "Falling Knife: harga di bawah MA20 & distribusi kuat"
+
+    private fun riskOffRegime() = RegimeResponse(
+        status = "BEARISH",
+        label = "Bearish / Defensif",
+        exposureScale = 0.35,
+        reason = "IHSG di bawah SMA50 & SMA200"
+    )
+
+    private fun riskOnRegime() = RegimeResponse(
+        status = "BULLISH",
+        label = "Bullish / Risk-On",
+        exposureScale = 1.0,
+        reason = "IHSG di atas SMA50 & SMA200"
+    )
+
+    private fun samplePosition(
+        id: Long = 1L,
+        ticker: String = "TLKM",
+        status: String = "MATCHED",
+        lots: Int = 10,
+        entryPrice: Double = 3000.0,
+        stopLoss: Double = 2850.0,
+        takeProfit1: Double = 3300.0,
+        lastPrice: Double? = 3050.0,
+        createdAt: Long = 1000L
+    ) = PortfolioPositionEntity(
+        id = id,
+        ticker = ticker,
+        name = "PT $ticker Tbk",
+        isSyariah = true,
+        status = status,
+        orderValidity = "GTC",
+        lots = lots,
+        entryPrice = entryPrice,
+        stopLoss = stopLoss,
+        takeProfit1 = takeProfit1,
+        orderDateWib = "2026-12-08",
+        lastPrice = lastPrice,
+        createdAt = createdAt
+    )
+
+    private fun sampleDetail(
+        ticker: String = "TLKM",
+        price: Double? = 3000.0,
+        verdict: String? = "BUY",
+        powerPct: Int? = 82,
+        rawPower: Int? = 82,
+        vetoCapped: Boolean = false,
+        vetoReasons: List<String> = emptyList(),
+        entryPullbackMa20: Double? = 3003.0,
+        sl1xAtr: Double? = 2854.0,
+        tp1: Double? = 3304.0,
+        trailingStopChandelier: Double? = null,
+        swingSupport: Double? = 2840.0,
+        arbGapRisk: Boolean = false,
+        board: String? = "Utama",
+        bullPoints: List<String> = listOf("Tren naik terkonfirmasi", "Akumulasi asing solid"),
+        warnings: List<String> = emptyList()
+    ) = StockDetailResponse(
+        ticker = ticker,
+        name = "PT $ticker Tbk",
+        board = board,
+        isSyariah = true,
+        price = price,
+        powerScore = PowerScoreDto(
+            pct = powerPct,
+            rawPower = rawPower,
+            rating = "KUAT",
+            vetoCapped = vetoCapped,
+            vetoReasons = vetoReasons
+        ),
+        cek = CekDto(
+            verdict = verdict,
+            points = 8,
+            bullPoints = bullPoints,
+            warnings = warnings
+        ),
+        levels = LevelsDto(
+            swingSupport = swingSupport,
+            entryPullbackMa20 = entryPullbackMa20,
+            sl1xAtr = sl1xAtr,
+            tp1 = tp1,
+            trailingStopChandelier = trailingStopChandelier,
+            arbGapRisk = arbGapRisk
+        )
+    )
+
+    private fun sampleTacticalCandidate(
+        ticker: String = "ANTM",
+        price: Double = 1500.0,
+        sl: Double = 1430.0,
+        tp1: Double = 1650.0,
+        lotScale: Double = 0.40,
+        rawPower: Int = 78,
+        rsIhsg20d: Double = 6.5
+    ): TacticalCandidate {
+        val item = ScreenerItemDto(
+            ticker = ticker,
+            name = "PT $ticker Tbk",
+            isSyariah = true,
+            price = price,
+            verdict = "WAIT",
+            powerScore = 58,
+            rawPower = rawPower,
+            vetoCapped = true,
+            vetoReasons = listOf(regimeVetoReason),
+            entryPrice = price,
+            stopLoss = sl,
+            takeProfit1 = tp1,
+            rsIhsg20d = rsIhsg20d,
+            netRiskReward = 2.1
+        )
+        return TacticalCandidate(
+            item = item,
+            recommendedLotScale = lotScale,
+            lotScaleLabel = "${(lotScale * 100).toInt()}% LOT",
+            tightStopLossNote = "SL ketat Rp1.430 (-4.67%); disiplin cut loss",
+            regimeVetoReason = regimeVetoReason,
+            effectiveRawPower = rawPower,
+            rsIhsg20d = rsIhsg20d
+        )
+    }
+
+    @Test
+    fun evaluateStockDirective_nonHoldingBuy_computesBeiRoundedLotPlanAndPreservesVerdict() {
+        val detail = sampleDetail(
+            ticker = "TLKM.JK",
+            price = 3003.0,
+            verdict = "LAYAK BELI",
+            entryPullbackMa20 = 3003.0, // tick 10 -> NEAREST 3000.0
+            sl1xAtr = 2854.0,           // tick 10 -> FLOOR 2850.0
+            tp1 = 3304.0                // tick 10 -> CEIL 3310.0
+        )
+
+        val directive = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            capitalIdr = 10_000_000.0,
+            riskPerTradePct = 1.5,
+            regime = riskOnRegime()
+        )
+
+        assertEquals("TLKM", directive.ticker)
+        assertEquals(AssistantAction.BELI, directive.action)
+        assertFalse(directive.hasOpenPosition)
+        assertEquals("LAYAK BELI", directive.originalVerdict)
+        assertEquals("LAYAK BELI", detail.cek?.verdict)
+        assertEquals(3000.0, directive.entryPriceIdr!!, 0.001)
+        assertEquals(2850.0, directive.stopLossIdr!!, 0.001)
+        assertEquals(3310.0, directive.takeProfit1Idr!!, 0.001)
+        assertTrue((directive.recommendedLots ?: 0) > 0)
+        assertTrue(directive.actionSteps.isNotEmpty())
+        assertTrue(directive.reasons.isNotEmpty())
+    }
+
+    @Test
+    fun evaluateStockDirective_nonHoldingTactical_scalesLotsAndPreservesWaitVerdict() {
+        val cand = sampleTacticalCandidate(ticker = "ANTM", price = 1500.0, sl = 1430.0, tp1 = 1650.0, lotScale = 0.40)
+        val detail = sampleDetail(
+            ticker = "ANTM",
+            price = 1500.0,
+            verdict = "WAIT",
+            powerPct = 58,
+            rawPower = 78,
+            vetoCapped = true,
+            vetoReasons = listOf(regimeVetoReason),
+            entryPullbackMa20 = 1500.0,
+            sl1xAtr = 1430.0,
+            tp1 = 1650.0
+        )
+
+        val basePlan = BeiPricing.calculateLotPlan(20_000_000.0, 2.0, 1500.0, 1430.0, 1650.0, false)
+        val expectedScaled = kotlin.math.floor(basePlan.recommendedLots * 0.40).toInt().coerceAtLeast(1)
+
+        val directive = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            tacticalCandidate = cand,
+            capitalIdr = 20_000_000.0,
+            riskPerTradePct = 2.0,
+            regime = riskOffRegime()
+        )
+
+        assertEquals(AssistantAction.BELI_TAKTIS, directive.action)
+        assertFalse(directive.hasOpenPosition)
+        assertEquals("WAIT", directive.originalVerdict)
+        assertEquals(expectedScaled, directive.recommendedLots)
+        assertTrue(directive.recommendedLots!! < basePlan.recommendedLots)
+        assertTrue(directive.actionSteps.any { it.contains("WAIT", ignoreCase = true) })
+    }
+
+    @Test
+    fun evaluateStockDirective_nonHoldingHindari_triggersOnAvoidOrNonRegimeFatalVetoOrArbGap() {
+        val fatalVetoDetail = sampleDetail(
+            ticker = "GOTO",
+            price = 80.0,
+            verdict = "WAIT",
+            vetoCapped = true,
+            vetoReasons = listOf(regimeVetoReason, fatalFallingKnifeVeto),
+            entryPullbackMa20 = 80.0,
+            sl1xAtr = 75.0,
+            tp1 = 90.0
+        )
+        val fatalDirective = PersonalAssistantEngine.evaluateStockDirective(
+            detail = fatalVetoDetail,
+            openPosition = null,
+            tacticalCandidate = sampleTacticalCandidate(ticker = "GOTO", price = 80.0, sl = 75.0, tp1 = 90.0)
+        )
+        assertEquals(AssistantAction.HINDARI, fatalDirective.action)
+        assertEquals(0, fatalDirective.recommendedLots)
+        assertTrue(fatalDirective.reasons.any { it.contains("Falling Knife", ignoreCase = true) })
+
+        val arbDetail = sampleDetail(
+            ticker = "BUMI",
+            price = 200.0,
+            verdict = "BUY",
+            arbGapRisk = true
+        )
+        val arbDirective = PersonalAssistantEngine.evaluateStockDirective(detail = arbDetail, openPosition = null)
+        assertEquals(AssistantAction.HINDARI, arbDirective.action)
+
+        val avoidDetail = sampleDetail(ticker = "XYZ", verdict = "HINDARI")
+        val avoidDirective = PersonalAssistantEngine.evaluateStockDirective(detail = avoidDetail, openPosition = null)
+        assertEquals(AssistantAction.HINDARI, avoidDirective.action)
+    }
+
+    @Test
+    fun evaluateStockDirective_nonHoldingRegimeOnlyVetoWithoutTactical_goesToTahanTungguNotHindari() {
+        val detail = sampleDetail(
+            ticker = "BBCA",
+            price = 9500.0,
+            verdict = "WAIT",
+            vetoCapped = true,
+            vetoReasons = listOf(regimeVetoReason),
+            entryPullbackMa20 = 9480.0,
+            sl1xAtr = 9100.0,
+            tp1 = 10200.0
+        )
+
+        val directive = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            tacticalCandidate = null,
+            regime = riskOffRegime()
+        )
+
+        assertEquals(AssistantAction.TAHAN_TUNGGU, directive.action)
+        assertEquals("WAIT", directive.originalVerdict)
+        assertEquals(0, directive.recommendedLots)
+        assertTrue(directive.reasons.any { TacticalCandidateEvaluator.isRegimeVetoReason(it) })
+    }
+
+    @Test
+    fun evaluateStockDirective_holdingCutLoss_triggersOnSlBreachOrNonRegimeFatalVetoOrAvoidVerdict() {
+        val pos = samplePosition(ticker = "TLKM", lots = 10, entryPrice = 3000.0, stopLoss = 2850.0, takeProfit1 = 3300.0)
+
+        val slBreachedDetail = sampleDetail(ticker = "TLKM", price = 2840.0, verdict = "WAIT")
+        val slDir = PersonalAssistantEngine.evaluateStockDirective(slBreachedDetail, pos)
+        assertEquals(AssistantAction.JUAL_CUT_LOSS, slDir.action)
+        assertTrue(slDir.hasOpenPosition)
+        assertEquals(10, slDir.sellLotsSuggested)
+
+        val fatalVetoDetail = sampleDetail(
+            ticker = "TLKM",
+            price = 3050.0,
+            verdict = "WAIT",
+            vetoCapped = true,
+            vetoReasons = listOf(fatalFallingKnifeVeto)
+        )
+        val fatalDir = PersonalAssistantEngine.evaluateStockDirective(fatalVetoDetail, pos)
+        assertEquals(AssistantAction.JUAL_CUT_LOSS, fatalDir.action)
+        assertEquals(10, fatalDir.sellLotsSuggested)
+
+        val avoidDetail = sampleDetail(ticker = "TLKM", price = 3050.0, verdict = "AVOID")
+        val avoidDir = PersonalAssistantEngine.evaluateStockDirective(avoidDetail, pos)
+        assertEquals(AssistantAction.JUAL_CUT_LOSS, avoidDir.action)
+    }
+
+    @Test
+    fun evaluateStockDirective_holdingRegimeOnlyVeto_doesNotFalseTriggerCutLossWhenProfitableOrHealthy() {
+        val pos = samplePosition(ticker = "ANTM", lots = 10, entryPrice = 1500.0, stopLoss = 1420.0, takeProfit1 = 1700.0)
+
+        // Profitable (+6%+) during Risk-Off with ONLY regime veto -> TAHAN_NAIKKAN_SL, NEVER JUAL_CUT_LOSS
+        val profitableDetail = sampleDetail(
+            ticker = "ANTM",
+            price = 1600.0,
+            verdict = "WAIT",
+            vetoCapped = true,
+            vetoReasons = listOf(regimeVetoReason),
+            trailingStopChandelier = 1542.0
+        )
+        val profDir = PersonalAssistantEngine.evaluateStockDirective(
+            detail = profitableDetail,
+            openPosition = pos,
+            regime = riskOffRegime()
+        )
+        assertEquals(AssistantAction.TAHAN_NAIKKAN_SL, profDir.action)
+        assertNull(profDir.sellLotsSuggested)
+        assertNotNull(profDir.trailingStopIdr)
+        assertTrue(profDir.trailingStopIdr!! < 1600.0)
+
+        // Mildly positive (+1%) during Risk-Off with ONLY regime veto and no higher chandelier -> TAHAN_PANTAU
+        val healthyDetail = sampleDetail(
+            ticker = "ANTM",
+            price = 1520.0,
+            verdict = "WAIT",
+            vetoCapped = true,
+            vetoReasons = listOf(regimeVetoReason),
+            trailingStopChandelier = 1400.0
+        )
+        val healthyDir = PersonalAssistantEngine.evaluateStockDirective(
+            detail = healthyDetail,
+            openPosition = pos.copy(stopLoss = 1510.0),
+            regime = riskOffRegime()
+        )
+        assertEquals(AssistantAction.TAHAN_PANTAU, healthyDir.action)
+    }
+
+    @Test
+    fun evaluateStockDirective_holdingAmbilProfit_suggestsHalfLotsAndBeiCeilTrailingSlStrictlyBelowPrice() {
+        val pos = samplePosition(ticker = "TLKM", lots = 10, entryPrice = 3000.0, stopLoss = 2850.0, takeProfit1 = 3300.0)
+        val detail = sampleDetail(
+            ticker = "TLKM",
+            price = 3350.0,
+            verdict = "BUY",
+            trailingStopChandelier = 3183.0, // tick 10 -> CEIL 3190.0
+            swingSupport = 3100.0
+        )
+
+        val dir = PersonalAssistantEngine.evaluateStockDirective(detail, pos)
+        assertEquals(AssistantAction.JUAL_AMBIL_PROFIT, dir.action)
+        assertEquals(5, dir.sellLotsSuggested)
+        assertEquals(3190.0, dir.trailingStopIdr!!, 0.001)
+        assertTrue(dir.trailingStopIdr!! < 3350.0)
+
+        // Single-lot position sells all 1 lot
+        val singleLotDir = PersonalAssistantEngine.evaluateStockDirective(detail, pos.copy(lots = 1))
+        assertEquals(AssistantAction.JUAL_AMBIL_PROFIT, singleLotDir.action)
+        assertEquals(1, singleLotDir.sellLotsSuggested)
+        assertNull(singleLotDir.trailingStopIdr)
+    }
+
+    @Test
+    fun evaluateStockDirective_holdingNaikkanSl_raisesSlToMaxBepOrChandelier() {
+        val pos = samplePosition(ticker = "TLKM", lots = 6, entryPrice = 3000.0, stopLoss = 2850.0, takeProfit1 = 3400.0)
+        val detail = sampleDetail(
+            ticker = "TLKM",
+            price = 3150.0, // ~+4.58% net PnL
+            verdict = "HOLD",
+            trailingStopChandelier = 3062.0 // tick 10 -> CEIL 3070.0 (> BEP 3020.0)
+        )
+
+        val dir = PersonalAssistantEngine.evaluateStockDirective(detail, pos)
+        assertEquals(AssistantAction.TAHAN_NAIKKAN_SL, dir.action)
+        assertEquals(3070.0, dir.trailingStopIdr!!, 0.001)
+        assertTrue(dir.trailingStopIdr!! > pos.stopLoss)
+        assertTrue(dir.trailingStopIdr!! < 3150.0)
+    }
+
+    @Test
+    fun evaluateStockDirective_holdingPantau_warnsNoAverageDownWhenDrawdownExceedsMinus3Pct() {
+        val pos = samplePosition(ticker = "TLKM", lots = 4, entryPrice = 3000.0, stopLoss = 2750.0, takeProfit1 = 3300.0)
+        val detail = sampleDetail(
+            ticker = "TLKM",
+            price = 2880.0, // ~-4.38% net PnL, still above SL 2750
+            verdict = "WAIT",
+            trailingStopChandelier = 2700.0
+        )
+
+        val dir = PersonalAssistantEngine.evaluateStockDirective(detail, pos)
+        assertEquals(AssistantAction.TAHAN_PANTAU, dir.action)
+        assertTrue(dir.actionSteps.any { it.contains("average down", ignoreCase = true) })
+        assertTrue((dir.unrealizedPnlPct ?: 0.0) <= -3.0)
+    }
+
+    @Test
+    fun aggregatePositionsForTicker_mergesMultiTrancheMatchedAndIgnoresOpenOrInvalid() {
+        val positions = listOf(
+            samplePosition(id = 1, ticker = "BBCA.JK", status = "MATCHED", lots = 4, entryPrice = 9000.0, stopLoss = 8500.0, takeProfit1 = 10000.0, lastPrice = 9400.0, createdAt = 100L),
+            samplePosition(id = 2, ticker = " bbca ", status = "MATCHED", lots = 6, entryPrice = 9500.0, stopLoss = 8800.0, takeProfit1 = 9800.0, lastPrice = 9600.0, createdAt = 200L),
+            samplePosition(id = 3, ticker = "BBCA", status = "OPEN", lots = 10, entryPrice = 8000.0, stopLoss = 7500.0, takeProfit1 = 9000.0, createdAt = 300L),
+            samplePosition(id = 4, ticker = "BBCA", status = "MATCHED", lots = 5, entryPrice = Double.NaN, stopLoss = 8000.0, takeProfit1 = 9000.0, createdAt = 400L)
+        )
+
+        val agg = PersonalAssistantEngine.aggregatePositionsForTicker(positions, "BBCA")
+        assertNotNull(agg)
+        assertEquals("BBCA", agg!!.ticker)
+        assertEquals(10, agg.lots)
+        // Weighted avg = (4*9000 + 6*9500) / 10 = 9300.0
+        assertEquals(9300.0, agg.entryPrice, 0.001)
+        // Max valid SL = 8800.0, Min valid TP1 = 9800.0, latest lastPrice = 9600.0
+        assertEquals(8800.0, agg.stopLoss, 0.001)
+        assertEquals(9800.0, agg.takeProfit1, 0.001)
+        assertEquals(9600.0, agg.lastPrice!!, 0.001)
+        assertEquals("Gabungan 2 tranche", agg.notes)
+    }
+
+    @Test
+    fun evaluateStockDirective_guardsNaNAndInfinityInputsSafely() {
+        val detail = sampleDetail(
+            ticker = "ASII",
+            price = Double.NaN,
+            verdict = "BUY",
+            entryPullbackMa20 = Double.POSITIVE_INFINITY,
+            sl1xAtr = Double.NaN,
+            tp1 = Double.NEGATIVE_INFINITY,
+            swingSupport = Double.NaN
+        )
+
+        val directive = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            capitalIdr = Double.NaN,
+            riskPerTradePct = Double.POSITIVE_INFINITY
+        )
+
+        assertEquals(AssistantAction.BELI, directive.action)
+        assertEquals(0, directive.recommendedLots)
+        assertNull(directive.entryPriceIdr)
+        assertNull(directive.stopLossIdr)
+        assertNull(directive.takeProfit1Idr)
+    }
+
+    @Test
+    fun buildDailyActionPlan_prioritizesUrgentPortfolioActionsAndExcludesHeldFromBuyOpportunities() {
+        val openPositions = listOf(
+            // Cut loss (priority 1): price <= SL
+            samplePosition(id = 1, ticker = "GOTO", lots = 10, entryPrice = 100.0, stopLoss = 92.0, takeProfit1 = 115.0),
+            // Ambil profit (priority 2): price >= TP1
+            samplePosition(id = 2, ticker = "TLKM", lots = 4, entryPrice = 3000.0, stopLoss = 2850.0, takeProfit1 = 3300.0),
+            // Naikkan SL (priority 3) during Risk-Off with regime-only veto (MUST NOT be Cut Loss!)
+            samplePosition(id = 3, ticker = "BRIS", lots = 5, entryPrice = 2000.0, stopLoss = 1900.0, takeProfit1 = 2300.0)
+        )
+
+        val screenerItems = listOf(
+            ScreenerItemDto(ticker = "GOTO", name = "GoTo", price = 90.0, verdict = "WAIT", powerScore = 40),
+            ScreenerItemDto(ticker = "TLKM", name = "Telkom", price = 3350.0, verdict = "BUY", powerScore = 85, netRiskReward = 2.4),
+            ScreenerItemDto(
+                ticker = "BRIS",
+                name = "BSI",
+                price = 2120.0, // ~+5.58% net PnL
+                verdict = "WAIT",
+                powerScore = 58,
+                rawPower = 75,
+                vetoCapped = true,
+                vetoReasons = listOf(regimeVetoReason)
+            ),
+            // Regular BUY candidate not held -> priority 4
+            ScreenerItemDto(
+                ticker = "BBCA",
+                name = "BCA",
+                price = 9500.0,
+                verdict = "BUY",
+                powerScore = 88,
+                entryPrice = 9500.0,
+                stopLoss = 9100.0,
+                takeProfit1 = 10300.0,
+                netRiskReward = 2.0
+            )
+        )
+
+        val tacticalCand = sampleTacticalCandidate(ticker = "ANTM", price = 1500.0, sl = 1430.0, tp1 = 1650.0)
+        val tacticalSummary = TacticalEvaluationSummary(
+            isRiskOffRegime = true,
+            regimeStatus = "BEARISH",
+            regimeLabel = "Bearish / Defensif",
+            candidates = listOf(tacticalCand)
+        )
+
+        val plan = PersonalAssistantEngine.buildDailyActionPlan(
+            openPositions = openPositions,
+            screenerItems = screenerItems,
+            tacticalSummary = tacticalSummary,
+            regime = riskOffRegime()
+        )
+
+        assertTrue(plan.isRiskOff)
+        assertTrue(plan.hasAnyAction)
+        assertEquals(3, plan.heldPositionsCount)
+
+        // Portfolio actions sorted by priority: 1 (GOTO Cut Loss), 2 (TLKM Ambil Profit), 3 (BRIS Naikkan SL)
+        assertEquals(3, plan.portfolioActions.size)
+        assertEquals("GOTO", plan.portfolioActions[0].ticker)
+        assertEquals(AssistantAction.JUAL_CUT_LOSS, plan.portfolioActions[0].action)
+        assertEquals(1, plan.portfolioActions[0].priority)
+
+        assertEquals("TLKM", plan.portfolioActions[1].ticker)
+        assertEquals(AssistantAction.JUAL_AMBIL_PROFIT, plan.portfolioActions[1].action)
+        assertEquals(2, plan.portfolioActions[1].priority)
+
+        assertEquals("BRIS", plan.portfolioActions[2].ticker)
+        assertEquals(AssistantAction.TAHAN_NAIKKAN_SL, plan.portfolioActions[2].action)
+        assertEquals(3, plan.portfolioActions[2].priority)
+
+        // Buy opportunities exclude held TLKM, include BBCA (priority 4) then ANTM tactical (priority 5)
+        assertEquals(2, plan.buyOpportunities.size)
+        assertEquals("BBCA", plan.buyOpportunities[0].ticker)
+        assertEquals(AssistantAction.BELI, plan.buyOpportunities[0].action)
+        assertEquals(4, plan.buyOpportunities[0].priority)
+
+        assertEquals("ANTM", plan.buyOpportunities[1].ticker)
+        assertEquals(AssistantAction.BELI_TAKTIS, plan.buyOpportunities[1].action)
+        assertEquals(5, plan.buyOpportunities[1].priority)
+        assertFalse(plan.buyOpportunities.any { it.ticker == "TLKM" })
+    }
+}

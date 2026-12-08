@@ -44,6 +44,10 @@ import com.example.data.remote.StockbitEnrichmentDto
 import com.example.data.remote.StockbitKeystatsDto
 import com.example.data.remote.StockbitOrderbookDto
 import com.example.data.remote.StockbitStatusDto
+import com.example.domain.AssistantAction
+import com.example.domain.AssistantStockDirective
+import com.example.domain.DailyActionItem
+import com.example.domain.DailyActionPlan
 import com.example.domain.IdxIcSector
 import com.example.domain.IdxMarketHours
 import com.example.domain.InverseVolAllocation
@@ -1313,5 +1317,221 @@ class ComposeUiSmokeTest {
             .assertIsEnabled()
             .assertTextContains("Suara Channel Alarm")
     }
+
+    @Test
+    fun `stock detail screen renders personal assistant directive card with badge steps and reasons`() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk.",
+            sector = "Financials",
+            board = "Main",
+            isSyariah = false,
+            asOf = "2026-12-08",
+            price = 9800.0,
+            changePercent = 1.25,
+            cek = CekDto(verdict = "BUY", points = 8)
+        )
+        val directive = AssistantStockDirective(
+            ticker = "BBCA",
+            action = AssistantAction.BELI,
+            hasOpenPosition = false,
+            headline = "Peluang beli valid sesuai profil risiko 1%",
+            actionSteps = listOf(
+                "Beli 5 lot di sekitar Rp 9.800",
+                "Pasang Stop Loss disiplin di Rp 9.450"
+            ),
+            reasons = listOf(
+                "Verdict BUY dengan skor kuat",
+                "Risk/Reward bersih > 2.0x"
+            ),
+            recommendedLots = 5,
+            entryPriceIdr = 9800.0,
+            stopLossIdr = 9450.0,
+            takeProfit1Idr = 10500.0,
+            originalVerdict = "BUY"
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "BBCA",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {},
+                    assistantDirective = directive
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("assistant_directive_card"))
+        composeRule.onNodeWithTag("assistant_directive_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_directive_badge")
+            .assertIsDisplayed()
+            .assertTextContains("BELI")
+        composeRule.onNodeWithText("Asisten Trading Pribadi").assertIsDisplayed()
+        composeRule.onNodeWithText("Peluang beli valid sesuai profil risiko 1%").assertIsDisplayed()
+        composeRule.onNodeWithText("Lot 5").assertIsDisplayed()
+        composeRule.onNodeWithText("1. Beli 5 lot di sekitar Rp 9.800").assertIsDisplayed()
+        composeRule.onNodeWithText("• Verdict BUY dengan skor kuat").assertIsDisplayed()
+    }
+
+    @Test
+    fun `stock detail screen omits personal assistant directive card when assistantDirective is null`() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk.",
+            sector = "Financials",
+            board = "Main",
+            isSyariah = false,
+            asOf = "2026-12-08",
+            price = 9800.0,
+            changePercent = 1.25,
+            cek = CekDto(verdict = "WAIT", points = 5)
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "BBCA",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_summary_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_directive_card").assertDoesNotExist()
+    }
+
+    @Test
+    fun `market overview screen renders daily action plan card and opens ticker on row click`() {
+        val clickedTickers = mutableListOf<String>()
+        val plan = DailyActionPlan(
+            regimeLabel = "RISK-ON",
+            isRiskOff = false,
+            summaryHeadline = "1 aksi portofolio mendesak & 1 peluang beli teratas",
+            portfolioActions = listOf(
+                DailyActionItem(
+                    ticker = "TLKM",
+                    name = "Telkom Indonesia Tbk.",
+                    action = AssistantAction.JUAL_CUT_LOSS,
+                    headline = "Harga menyentuh Stop Loss — eksekusi cut loss",
+                    detailLine = "Posisi 10 lot • SL Rp 3.000",
+                    priority = 1,
+                    unrealizedPnlPct = -4.2
+                )
+            ),
+            buyOpportunities = listOf(
+                DailyActionItem(
+                    ticker = "BBCA",
+                    name = "Bank Central Asia Tbk.",
+                    action = AssistantAction.BELI,
+                    headline = "Sinyal BUY teratas dengan R/R kuat",
+                    detailLine = "PowerScore 84 • R/R 2.3x",
+                    priority = 4,
+                    powerScore = 84
+                )
+            ),
+            heldPositionsCount = 1
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                MarketOverviewScreen(
+                    experienceMode = ExperienceMode.PRO,
+                    activeCapitalIdr = 10_000_000.0,
+                    regime = null,
+                    breadth = null,
+                    sectorRotation = emptyList(),
+                    macroNews = null,
+                    isLoadingMacroNews = false,
+                    dividends = emptyList(),
+                    onSelectCapitalPreset = {},
+                    onRefreshMarket = {},
+                    onRefreshMacroNews = {},
+                    onOpenTicker = { clickedTickers += it },
+                    onNavigateTab = {},
+                    dailyActionPlan = plan
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollToIndexAction())
+            .performScrollToNode(hasTestTag("daily_action_plan_card"))
+        composeRule.onNodeWithTag("daily_action_plan_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Rencana Aksi Hari Ini").assertIsDisplayed()
+        composeRule.onNodeWithTag("daily_action_item_TLKM").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("daily_action_item_BBCA").assertIsDisplayed().performClick()
+        assertEquals(listOf("TLKM", "BBCA"), clickedTickers)
+    }
+
+    @Test
+    fun `market overview screen renders calm empty state when daily action plan has no actions`() {
+        composeRule.setContent {
+            SahamBotTheme {
+                MarketOverviewScreen(
+                    experienceMode = ExperienceMode.PRO,
+                    activeCapitalIdr = 10_000_000.0,
+                    regime = null,
+                    breadth = null,
+                    sectorRotation = emptyList(),
+                    macroNews = null,
+                    isLoadingMacroNews = false,
+                    dividends = emptyList(),
+                    onSelectCapitalPreset = {},
+                    onRefreshMarket = {},
+                    onRefreshMacroNews = {},
+                    onOpenTicker = {},
+                    onNavigateTab = {},
+                    dailyActionPlan = DailyActionPlan.EMPTY
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollToIndexAction())
+            .performScrollToNode(hasTestTag("daily_action_plan_card"))
+        composeRule.onNodeWithTag("daily_action_plan_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Rencana Aksi Hari Ini").assertIsDisplayed()
+        composeRule.onNodeWithText("Belum ada aksi mendesak hari ini.").assertIsDisplayed()
+    }
 }
+
 
