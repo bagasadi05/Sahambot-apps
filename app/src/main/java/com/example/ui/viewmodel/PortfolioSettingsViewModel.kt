@@ -26,7 +26,9 @@ import com.example.data.repository.HealthCheckResult
 import com.example.data.repository.RepoResult
 import com.example.data.repository.StockRepository
 import com.example.domain.BeiPricing
+import com.example.notifications.PriceAlertNotifier
 import com.example.notifications.SahamBotMessagingService
+import com.example.workers.LiveSignalMonitorService
 import com.example.workers.MarketAutomationScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -102,6 +104,10 @@ data class SettingsUiState(
     val autoMorningReportEnabled: Boolean = true,
     val autoClosingReportEnabled: Boolean = true,
     val dividendExDateReminderEnabled: Boolean = true,
+    val layakAlarmEnabled: Boolean = true,
+    val layakAlarmInsistent: Boolean = true,
+    val layakAlarmIncludeTactical: Boolean = false,
+    val liveMonitorServiceEnabled: Boolean = false,
     val stockbitAccessToken: String = "",
     val stockbitRefreshToken: String = "",
     val stockbitStatus: StockbitStatusDto? = null,
@@ -246,6 +252,10 @@ class PortfolioSettingsViewModel(
                             autoMorningReportEnabled = prefs.autoMorningReportEnabled,
                             autoClosingReportEnabled = prefs.autoClosingReportEnabled,
                             dividendExDateReminderEnabled = prefs.dividendExDateReminderEnabled,
+                            layakAlarmEnabled = prefs.layakAlarmEnabled,
+                            layakAlarmInsistent = prefs.layakAlarmInsistent,
+                            layakAlarmIncludeTactical = prefs.layakAlarmIncludeTactical,
+                            liveMonitorServiceEnabled = prefs.liveMonitorServiceEnabled,
                             stockbitAccessToken = prefs.stockbitAccessToken,
                             stockbitRefreshToken = prefs.stockbitRefreshToken
                         )
@@ -273,6 +283,10 @@ class PortfolioSettingsViewModel(
                             autoMorningReportEnabled = prefs.autoMorningReportEnabled,
                             autoClosingReportEnabled = prefs.autoClosingReportEnabled,
                             dividendExDateReminderEnabled = prefs.dividendExDateReminderEnabled,
+                            layakAlarmEnabled = prefs.layakAlarmEnabled,
+                            layakAlarmInsistent = prefs.layakAlarmInsistent,
+                            layakAlarmIncludeTactical = prefs.layakAlarmIncludeTactical,
+                            liveMonitorServiceEnabled = prefs.liveMonitorServiceEnabled,
                             stockbitAccessToken = prefs.stockbitAccessToken,
                             stockbitRefreshToken = prefs.stockbitRefreshToken
                         )
@@ -839,6 +853,109 @@ class PortfolioSettingsViewModel(
         )
     }
 
+    fun setLayakAlarmEnabled(enabled: Boolean, context: Context? = null) {
+        _settingsState.update {
+            it.copy(
+                layakAlarmEnabled = enabled,
+                savedBanner = if (enabled) {
+                    "Alarm Sinyal LAYAK aktif — bunyi alarm saat saham baru lolos BUY/ACCUMULATE."
+                } else {
+                    "Alarm Sinyal LAYAK dinonaktifkan."
+                }
+            )
+        }
+        viewModelScope.launch {
+            resolveSettingsDataStore(context)?.setLayakAlarmConfig(enabled = enabled)
+        }
+    }
+
+    fun setLayakAlarmInsistent(insistent: Boolean, context: Context? = null) {
+        _settingsState.update {
+            it.copy(
+                layakAlarmInsistent = insistent,
+                savedBanner = if (insistent) {
+                    "Bunyi alarm berulang (Insistent) aktif hingga dimatikan."
+                } else {
+                    "Bunyi alarm diatur 1x bunyi (non-berulang)."
+                }
+            )
+        }
+        viewModelScope.launch {
+            resolveSettingsDataStore(context)?.setLayakAlarmConfig(insistent = insistent)
+        }
+    }
+
+    fun setLayakAlarmIncludeTactical(includeTactical: Boolean, context: Context? = null) {
+        _settingsState.update {
+            it.copy(
+                layakAlarmIncludeTactical = includeTactical,
+                savedBanner = if (includeTactical) {
+                    "Kandidat Taktis (Risk-Off) ikut memicu alarm sinyal."
+                } else {
+                    "Alarm sinyal hanya untuk kandidat LAYAK (BUY/ACCUMULATE)."
+                }
+            )
+        }
+        viewModelScope.launch {
+            resolveSettingsDataStore(context)?.setLayakAlarmConfig(includeTactical = includeTactical)
+        }
+    }
+
+    fun setLiveMonitorServiceEnabled(enabled: Boolean, context: Context? = null) {
+        val ctx = resolveAppContext(context)
+        if (enabled) {
+            val started = if (ctx != null) LiveSignalMonitorService.startSafely(ctx) else true
+            if (!started) {
+                _settingsState.update {
+                    it.copy(
+                        liveMonitorServiceEnabled = false,
+                        savedBanner = "Android membatasi layanan latar belakang (FGS). Atur Baterai Tanpa Pembatasan lalu coba lagi; pantau otomatis WorkManager tetap aktif."
+                    )
+                }
+                viewModelScope.launch {
+                    resolveSettingsDataStore(context)?.setLayakAlarmConfig(liveMonitorEnabled = false)
+                }
+                return
+            }
+            _settingsState.update {
+                it.copy(
+                    liveMonitorServiceEnabled = true,
+                    savedBanner = "Mode Pantau Live aktif (Sen–Jum 08:45–16:15 WIB; hemat baterai di luar jam bursa)."
+                )
+            }
+            viewModelScope.launch {
+                resolveSettingsDataStore(context)?.setLayakAlarmConfig(liveMonitorEnabled = true)
+            }
+        } else {
+            if (ctx != null) {
+                LiveSignalMonitorService.stopSafely(ctx)
+            }
+            _settingsState.update {
+                it.copy(
+                    liveMonitorServiceEnabled = false,
+                    savedBanner = "Mode Pantau Live dihentikan."
+                )
+            }
+            viewModelScope.launch {
+                resolveSettingsDataStore(context)?.setLayakAlarmConfig(liveMonitorEnabled = false)
+            }
+        }
+    }
+
+    fun triggerTestLayakAlarm(context: Context? = null) {
+        val ctx = resolveAppContext(context)
+        if (ctx != null) {
+            PriceAlertNotifier.notifyTestLayakAlarm(ctx, _settingsState.value.layakAlarmInsistent)
+            _settingsState.update {
+                it.copy(savedBanner = "Tes bunyi alarm dikirim! Ketuk 'Matikan' pada notifikasi untuk menghentikan.")
+            }
+        } else {
+            _settingsState.update {
+                it.copy(savedBanner = "Konteks perangkat tidak tersedia untuk tes bunyi alarm.")
+            }
+        }
+    }
+
     fun exportBackupJson(uri: Uri) {
         viewModelScope.launch {
             _settingsState.update { it.copy(isBackupBusy = true, savedBanner = null) }
@@ -903,6 +1020,10 @@ class PortfolioSettingsViewModel(
                         autoMorningReportEnabled = restoredPrefs.autoMorningReportEnabled,
                         autoClosingReportEnabled = restoredPrefs.autoClosingReportEnabled,
                         dividendExDateReminderEnabled = restoredPrefs.dividendExDateReminderEnabled,
+                        layakAlarmEnabled = restoredPrefs.layakAlarmEnabled,
+                        layakAlarmInsistent = restoredPrefs.layakAlarmInsistent,
+                        layakAlarmIncludeTactical = restoredPrefs.layakAlarmIncludeTactical,
+                        liveMonitorServiceEnabled = restoredPrefs.liveMonitorServiceEnabled,
                         stockbitAccessToken = restoredPrefs.stockbitAccessToken,
                         stockbitRefreshToken = restoredPrefs.stockbitRefreshToken
                     )

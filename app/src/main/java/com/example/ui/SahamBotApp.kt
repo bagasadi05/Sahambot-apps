@@ -86,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -1512,6 +1513,7 @@ private fun SettingsTabSlot(
     onOpenOnboarding: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val settingsState by portfolioSettingsViewModel.settingsState.collectAsStateWithLifecycle()
     val stockbitStatus by portfolioSettingsViewModel.stockbitStatus.collectAsStateWithLifecycle()
     val isCheckingStockbit by portfolioSettingsViewModel.isCheckingStockbit.collectAsStateWithLifecycle()
@@ -1544,6 +1546,11 @@ private fun SettingsTabSlot(
         onAutoMorningReportChanged = { portfolioSettingsViewModel.setAutoMorningReportEnabled(it) },
         onAutoClosingReportChanged = { portfolioSettingsViewModel.setAutoClosingReportEnabled(it) },
         onDividendExDateReminderChanged = { portfolioSettingsViewModel.setDividendExDateReminderEnabled(it) },
+        onLayakAlarmEnabledChanged = { portfolioSettingsViewModel.setLayakAlarmEnabled(it, context) },
+        onLayakAlarmInsistentChanged = { portfolioSettingsViewModel.setLayakAlarmInsistent(it, context) },
+        onLayakAlarmIncludeTacticalChanged = { portfolioSettingsViewModel.setLayakAlarmIncludeTactical(it, context) },
+        onLiveMonitorServiceEnabledChanged = { portfolioSettingsViewModel.setLiveMonitorServiceEnabled(it, context) },
+        onTestLayakAlarm = { portfolioSettingsViewModel.triggerTestLayakAlarm(context) },
         stockbitStatus = stockbitStatus,
         isCheckingStockbit = isCheckingStockbit,
         onSaveStockbitToken = portfolioSettingsViewModel::updateStockbitAccessToken,

@@ -18,7 +18,13 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.SahamBotApplication
+import com.example.data.local.UserSettings
+import com.example.data.remote.ScreenerResponse
+import com.example.data.repository.RepoResult
+import com.example.data.repository.ScreenerFetchEvent
 import com.example.domain.IdxMarketHours
+import com.example.domain.LayakAlarmEvaluator
+import com.example.notifications.PriceAlertNotifier
 import com.example.security.ProductionDiagnostics
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -54,20 +60,43 @@ class PriceAlertBackgroundWorker(
         val forceCheck = inputData.getBoolean(KEY_FORCE_CHECK, false)
 
         val settings = runSuspendCatching { app.settingsDataStore.settingsFlow.first() }.getOrNull()
-        if (!forceCheck && settings?.backgroundAlertsEnabled == false) {
+        val priceAlertsEnabled = settings?.backgroundAlertsEnabled != false
+        val layakAlarmEnabled = settings?.layakAlarmEnabled != false
+
+        if (!forceCheck && !priceAlertsEnabled && !layakAlarmEnabled) {
             PriceAlertWorkScheduler.recordRun(applicationContext, "Nonaktif")
             return Result.success()
         }
 
         val onlyMarketHours = settings?.backgroundAlertsMarketHoursOnly ?: true
-        if (!forceCheck && onlyMarketHours && !IdxMarketHours.isAlertMonitoringWindowWib()) {
-            // Outside BEI trading hours (Mon-Fri 09:00-16:15 WIB): skip network call to save battery
+        val inPriceAlertWindow = IdxMarketHours.isAlertMonitoringWindowWib()
+        val inLayakWindow = LayakAlarmEvaluator.isIdxLiveMonitorWindowWib()
+
+        if (!forceCheck && onlyMarketHours && !inPriceAlertWindow && !inLayakWindow) {
+            // Outside BEI trading hours (Mon-Fri 08:45-16:15 WIB): skip network call to save battery
             PriceAlertWorkScheduler.recordRun(applicationContext, "Di luar jam bursa")
             return Result.success()
         }
 
-        val checkResult = runSuspendCatching { app.repository.checkAllActivePriceAlertsNow() }
-            .getOrElse { err -> kotlin.Result.failure(err) }
+        val checkResult = if (forceCheck || (priceAlertsEnabled && (!onlyMarketHours || inPriceAlertWindow))) {
+            runSuspendCatching { app.repository.checkAllActivePriceAlertsNow() }
+                .getOrElse { err -> kotlin.Result.failure(err) }
+        } else {
+            kotlin.Result.success(Unit)
+        }
+
+        if (settings != null && layakAlarmEnabled && (forceCheck || inLayakWindow)) {
+            runSuspendCatching {
+                runLayakAlarmPass(app, settings)
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                ProductionDiagnostics.recordNonFatal(
+                    "PriceAlertWorker",
+                    err.message ?: "Error saat evaluasi alarm sinyal LAYAK",
+                    err
+                )
+            }
+        }
 
         return if (checkResult.isSuccess) {
             PriceAlertWorkScheduler.recordRun(applicationContext, "Aktif & Normal")
@@ -89,8 +118,59 @@ class PriceAlertBackgroundWorker(
         }
     }
 
+    private suspend fun runLayakAlarmPass(
+        app: SahamBotApplication,
+        settings: UserSettings
+    ) {
+        var completedResult: RepoResult<ScreenerResponse>? = null
+        app.repository.fetchScreenerFlow(
+            syariahOnly = settings.syariahOnlyDefault,
+            signal = "ALL",
+            query = "",
+            forceRefresh = true
+        ).collect { event ->
+            if (event is ScreenerFetchEvent.Completed) {
+                completedResult = event.result
+            }
+        }
+        val screenerData = (completedResult as? RepoResult.Success)?.data ?: return
+        val regimeData = runSuspendCatching {
+            (app.repository.fetchRegime(false) as? RepoResult.Success)?.data
+        }.getOrNull()
+
+        val previousLedger = app.settingsDataStore.getLayakAlarmLedgerJson()
+        val evaluation = LayakAlarmEvaluator.evaluate(
+            items = screenerData.items,
+            regime = regimeData,
+            screenerRegime = screenerData.regime,
+            includeTactical = settings.layakAlarmIncludeTactical,
+            previousLedgerJson = previousLedger
+        )
+        app.settingsDataStore.saveLayakAlarmLedgerJson(evaluation.updatedLedgerJson)
+
+        if (evaluation.newlyQualified.isNotEmpty()) {
+            val (title, body) = LayakAlarmEvaluator.buildAlarmNotificationContent(evaluation.newlyQualified)
+            val firstTicker = if (evaluation.newlyQualified.size == 1) {
+                evaluation.newlyQualified.first().ticker
+            } else {
+                null
+            }
+            val notificationId = LAYAK_WORKER_ALARM_BASE_ID + ((System.currentTimeMillis() % 700L).toInt())
+            PriceAlertNotifier.notifyLayakSignalAlarm(
+                context = applicationContext,
+                notificationId = notificationId,
+                title = title,
+                body = body,
+                ticker = firstTicker,
+                insistent = settings.layakAlarmInsistent,
+                targetTab = PriceAlertNotifier.TARGET_TAB_SCREENER
+            )
+        }
+    }
+
     companion object {
         const val KEY_FORCE_CHECK = "force_check"
+        private const val LAYAK_WORKER_ALARM_BASE_ID = 99_300
     }
 }
 
@@ -200,4 +280,3 @@ object PriceAlertWorkScheduler {
         )
     }
 }
-

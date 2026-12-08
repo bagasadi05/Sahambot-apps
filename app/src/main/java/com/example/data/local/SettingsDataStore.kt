@@ -108,7 +108,11 @@ data class UserSettings(
     val widgetDisplayMode: WidgetDisplayMode = WidgetDisplayMode.COMBINED,
     val widgetPinnedTickers: String = "",
     val widgetHideAmounts: Boolean = false,
-    val freeBalanceIdr: Double = 0.0
+    val freeBalanceIdr: Double = 0.0,
+    val layakAlarmEnabled: Boolean = true,
+    val layakAlarmInsistent: Boolean = true,
+    val layakAlarmIncludeTactical: Boolean = false,
+    val liveMonitorServiceEnabled: Boolean = false
 ) {
     val effectiveFreeBalanceIdr: Double
         get() = if (freeBalanceIdr > 0.0) freeBalanceIdr else defaultCapitalIdr
@@ -143,6 +147,11 @@ class SettingsDataStore(private val context: Context) {
         val WIDGET_HIDE_AMOUNTS = booleanPreferencesKey("widget_hide_amounts")
         val MUSE_SENT_LEDGER_JSON = stringPreferencesKey("muse_sent_ledger_json")
         val CLOUD_DELETION_TOMBSTONES_JSON = stringPreferencesKey("cloud_deletion_tombstones_json")
+        val LAYAK_ALARM_ENABLED = booleanPreferencesKey("layak_alarm_enabled")
+        val LAYAK_ALARM_INSISTENT = booleanPreferencesKey("layak_alarm_insistent")
+        val LAYAK_ALARM_INCLUDE_TACTICAL = booleanPreferencesKey("layak_alarm_include_tactical")
+        val LIVE_MONITOR_SERVICE_ENABLED = booleanPreferencesKey("live_monitor_service_enabled")
+        val LAYAK_ALARM_LEDGER_JSON = stringPreferencesKey("layak_alarm_ledger_json")
     }
 
     private val decryptedSecretCache = ConcurrentHashMap<String, Pair<String, String>>()
@@ -224,7 +233,11 @@ class SettingsDataStore(private val context: Context) {
                 widgetDisplayMode = widgetMode,
                 widgetPinnedTickers = prefs[Keys.WIDGET_PINNED_TICKERS] ?: "",
                 widgetHideAmounts = prefs[Keys.WIDGET_HIDE_AMOUNTS] ?: false,
-                freeBalanceIdr = prefs[Keys.FREE_BALANCE_IDR] ?: 0.0
+                freeBalanceIdr = prefs[Keys.FREE_BALANCE_IDR] ?: 0.0,
+                layakAlarmEnabled = prefs[Keys.LAYAK_ALARM_ENABLED] ?: true,
+                layakAlarmInsistent = prefs[Keys.LAYAK_ALARM_INSISTENT] ?: true,
+                layakAlarmIncludeTactical = prefs[Keys.LAYAK_ALARM_INCLUDE_TACTICAL] ?: false,
+                liveMonitorServiceEnabled = prefs[Keys.LIVE_MONITOR_SERVICE_ENABLED] ?: false
             )
         }
         .distinctUntilChanged()
@@ -301,6 +314,47 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.BACKGROUND_ALERTS_ENABLED] = enabled
             if (marketHoursOnly != null) {
                 prefs[Keys.BACKGROUND_ALERTS_MARKET_HOURS_ONLY] = marketHoursOnly
+            }
+        }
+    }
+
+    suspend fun setLayakAlarmConfig(
+        enabled: Boolean? = null,
+        insistent: Boolean? = null,
+        includeTactical: Boolean? = null,
+        liveMonitorEnabled: Boolean? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            if (enabled != null) {
+                prefs[Keys.LAYAK_ALARM_ENABLED] = enabled
+            }
+            if (insistent != null) {
+                prefs[Keys.LAYAK_ALARM_INSISTENT] = insistent
+            }
+            if (includeTactical != null) {
+                prefs[Keys.LAYAK_ALARM_INCLUDE_TACTICAL] = includeTactical
+            }
+            if (liveMonitorEnabled != null) {
+                prefs[Keys.LIVE_MONITOR_SERVICE_ENABLED] = liveMonitorEnabled
+            }
+        }
+    }
+
+    suspend fun getLayakAlarmLedgerJson(): String {
+        val prefs = context.dataStore.data
+            .catch { exception ->
+                if (exception is IOException) emit(emptyPreferences()) else throw exception
+            }
+            .first()
+        return prefs[Keys.LAYAK_ALARM_LEDGER_JSON] ?: ""
+    }
+
+    suspend fun saveLayakAlarmLedgerJson(json: String) {
+        context.dataStore.edit { prefs ->
+            if (json.isBlank() || json == "[]") {
+                prefs.remove(Keys.LAYAK_ALARM_LEDGER_JSON)
+            } else {
+                prefs[Keys.LAYAK_ALARM_LEDGER_JSON] = json
             }
         }
     }

@@ -58,6 +58,7 @@ import com.example.ui.screens.PortfolioSubTab
 import com.example.ui.screens.PortfolioTrackerScreen
 import com.example.ui.screens.ResearchHubScreen
 import com.example.ui.screens.ScreenerScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StockDetailScreen
 import com.example.ui.theme.LocalTerminalColors
 import com.example.ui.theme.SahamBotTheme
@@ -65,6 +66,7 @@ import com.example.ui.viewmodel.DetailUiState
 import com.example.ui.viewmodel.MuseSendUiState
 import com.example.ui.viewmodel.PortfolioSummary
 import com.example.ui.viewmodel.ScreenerUiState
+import com.example.ui.viewmodel.SettingsUiState
 import com.example.ui.viewmodel.UiLoadState
 import com.example.ui.viewmodel.TrackerUiState
 import org.junit.Assert.assertEquals
@@ -1219,6 +1221,97 @@ class ComposeUiSmokeTest {
 
         composeRule.onNodeWithTag("detail_summary_list").assertIsDisplayed()
         composeRule.onNodeWithTag("detail_tactical_banner").assertDoesNotExist()
+    }
+
+    @Test
+    fun `settings screen renders layak signal alarm and live background monitor controls with callbacks`() {
+        val alarmToggles = mutableListOf<Boolean>()
+        val insistentToggles = mutableListOf<Boolean>()
+        val tacticalToggles = mutableListOf<Boolean>()
+        val liveMonitorToggles = mutableListOf<Boolean>()
+        var testAlarmClicks = 0
+
+        composeRule.setContent {
+            SahamBotTheme {
+                var uiState by remember {
+                    mutableStateOf(
+                        SettingsUiState(
+                            layakAlarmEnabled = true,
+                            layakAlarmInsistent = true,
+                            layakAlarmIncludeTactical = false,
+                            liveMonitorServiceEnabled = false
+                        )
+                    )
+                }
+                SettingsScreen(
+                    uiState = uiState,
+                    onThemeModeSelected = {},
+                    onDataSourceModeSelected = {},
+                    onBaseUrlChanged = {},
+                    onApiKeyChanged = {},
+                    onCapitalChanged = {},
+                    onRiskPctChanged = {},
+                    onSyariahDefaultChanged = {},
+                    onTradingProfileSelected = {},
+                    onTestConnection = {},
+                    onSaveSettings = {},
+                    onClearCaches = {},
+                    onLayakAlarmEnabledChanged = { next ->
+                        alarmToggles += next
+                        uiState = uiState.copy(layakAlarmEnabled = next)
+                    },
+                    onLayakAlarmInsistentChanged = { next ->
+                        insistentToggles += next
+                        uiState = uiState.copy(layakAlarmInsistent = next)
+                    },
+                    onLayakAlarmIncludeTacticalChanged = { next ->
+                        tacticalToggles += next
+                        uiState = uiState.copy(layakAlarmIncludeTactical = next)
+                    },
+                    onLiveMonitorServiceEnabledChanged = { next ->
+                        liveMonitorToggles += next
+                        uiState = uiState.copy(liveMonitorServiceEnabled = next)
+                    },
+                    onTestLayakAlarm = { testAlarmClicks += 1 }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_layak_alarm_card"))
+        composeRule.onNodeWithTag("settings_layak_alarm_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Alarm Sinyal & Pantau Latar Belakang").assertIsDisplayed()
+
+        // Verify all 4 switches and their callbacks
+        composeRule.onNodeWithTag("settings_layak_alarm_switch").performClick()
+        composeRule.onNodeWithTag("settings_layak_alarm_insistent_switch").performClick()
+        composeRule.onNodeWithTag("settings_layak_alarm_tactical_switch").performClick()
+        composeRule.onNodeWithTag("settings_live_monitor_switch").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(false), alarmToggles)
+        assertEquals(listOf(false), insistentToggles)
+        assertEquals(listOf(true), tacticalToggles)
+        assertEquals(listOf(true), liveMonitorToggles)
+
+        // Verify Test Alarm button & Battery/Channel shortcut buttons
+        composeRule.onNodeWithTag("settings_test_layak_alarm_button")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertTextContains("Tes Bunyi Alarm")
+            .performClick()
+        assertEquals(1, testAlarmClicks)
+
+        composeRule.onNodeWithTag("settings_battery_unrestricted_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertTextContains("Baterai Tanpa Pembatasan")
+        composeRule.onNodeWithTag("settings_alarm_channel_sound_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertTextContains("Suara Channel Alarm")
     }
 }
 

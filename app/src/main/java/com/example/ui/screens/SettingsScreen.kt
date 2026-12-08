@@ -170,6 +170,11 @@ fun SettingsScreen(
     onAutoMorningReportChanged: (Boolean) -> Unit = {},
     onAutoClosingReportChanged: (Boolean) -> Unit = {},
     onDividendExDateReminderChanged: (Boolean) -> Unit = {},
+    onLayakAlarmEnabledChanged: (Boolean) -> Unit = {},
+    onLayakAlarmInsistentChanged: (Boolean) -> Unit = {},
+    onLayakAlarmIncludeTacticalChanged: (Boolean) -> Unit = {},
+    onLiveMonitorServiceEnabledChanged: (Boolean) -> Unit = {},
+    onTestLayakAlarm: () -> Unit = {},
     stockbitStatus: StockbitStatusDto? = uiState.stockbitStatus,
     isCheckingStockbit: Boolean = uiState.isCheckingStockbit,
     onSaveStockbitToken: ((String) -> Unit)? = null,
@@ -220,6 +225,14 @@ fun SettingsScreen(
             Unit
         }
     }
+    val openAlarmChannelSettings = remember(context) {
+        {
+            runCatching {
+                context.startActivity(PriceAlertNotifier.openAlarmChannelSettingsIntent(context))
+            }
+            Unit
+        }
+    }
 
     val exportJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -255,7 +268,7 @@ fun SettingsScreen(
         }
     }
     var expandStrategy by rememberSaveable { mutableStateOf(true) }
-    var expandNotifPrivacy by rememberSaveable { mutableStateOf(false) }
+    var expandNotifPrivacy by rememberSaveable { mutableStateOf(true) }
     var expandDataGuide by rememberSaveable { mutableStateOf(false) }
 
     val appearanceSummary = buildString {
@@ -276,13 +289,15 @@ fun SettingsScreen(
     }
     val strategySummary = "${uiState.tradingProfile.label} • Risiko ${uiState.riskPctInput.ifBlank { "1.0" }}%"
     val notifSummary = buildString {
-        append(if (uiState.backgroundAlertsEnabled) "Alert Aktif" else "Alert Nonaktif")
+        append(if (uiState.layakAlarmEnabled) "Alarm Layak Aktif" else "Alarm Nonaktif")
+        if (uiState.liveMonitorServiceEnabled) append(" • Pantau Live")
+        if (uiState.backgroundAlertsEnabled) append(" • Alert Harga")
         if (uiState.appLockEnabled) append(" • Kunci Aktif")
         if (uiState.hidePortfolioBalance) append(" • Saldo Disamarkan")
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().testTag("settings_list"),
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1735,6 +1750,286 @@ fun SettingsScreen(
         }
 
         if (expandNotifPrivacy) {
+        // Layak Signal Alarm & Live Background Monitor Card
+        item(key = "settings_card_layak_alarm") {
+            val requestAlarmNotifIfNeeded = { enabled: Boolean ->
+                if (enabled &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !PriceAlertNotifier.hasNotificationPermission(context)
+                ) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f)),
+                modifier = Modifier.testTag("settings_layak_alarm_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Alarm Sinyal & Pantau Latar Belakang",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Alarm saham baru LAYAK & pantau jam bursa Sen–Jum 08:45–16:15 WIB.",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Alarm Sinyal Layak", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Bunyi alarm saat kandidat baru masuk BUY/ACCUMULATE",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.layakAlarmEnabled,
+                            onCheckedChange = { enabled ->
+                                requestAlarmNotifIfNeeded(enabled)
+                                onLayakAlarmEnabledChanged(enabled)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = EmeraldBullish,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_layak_alarm_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Bunyi Berulang (Insistent)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Berbunyi terus hingga ketuk 'Matikan' pada notifikasi",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.layakAlarmInsistent,
+                            onCheckedChange = onLayakAlarmInsistentChanged,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = WarmAmber,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_layak_alarm_insistent_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Ikutkan Kandidat Taktis", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Sertakan kandidat Taktis (Risk-Off) saat rezim IHSG defensif",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.layakAlarmIncludeTactical,
+                            onCheckedChange = onLayakAlarmIncludeTacticalChanged,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = ElectricCyan,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_layak_alarm_tactical_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Mode Pantau Live", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Aktif tiap 15 mnt jam bursa BEI (jeda di luar jam bursa)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.liveMonitorServiceEnabled,
+                            onCheckedChange = { enabled ->
+                                requestAlarmNotifIfNeeded(enabled)
+                                onLiveMonitorServiceEnabledChanged(enabled)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = ElectricCyan,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_live_monitor_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    FilledTonalButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            requestAlarmNotifIfNeeded(true)
+                            onTestLayakAlarm()
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = ElectricCyan.copy(alpha = 0.16f),
+                            contentColor = ElectricCyan
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_test_layak_alarm_button")
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("Tes Bunyi Alarm", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = openBatterySettings,
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isBatteryOptimized) WarmAmber.copy(alpha = 0.75f) else HairlineBorder.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_battery_unrestricted_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BatteryAlert,
+                                contentDescription = null,
+                                tint = if (isBatteryOptimized) WarmAmber else TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "Baterai Tanpa Pembatasan",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = openAlarmChannelSettings,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_alarm_channel_sound_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "Suara Channel Alarm",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Background Price Alerts Card
         item(key = "settings_card_price_alerts") {
             Card(

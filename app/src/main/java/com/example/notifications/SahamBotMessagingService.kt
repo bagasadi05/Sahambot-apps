@@ -16,6 +16,7 @@ import com.example.data.local.DataSourceMode
 import com.example.data.local.SettingsDataStore
 import com.example.data.remote.DeviceRegisterRequest
 import com.example.data.remote.DynamicServerClient
+import com.example.domain.LayakAlarmEvaluator
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -103,6 +104,35 @@ class SahamBotMessagingService : FirebaseMessagingService() {
             // Dedicated 92_000..98_999 range for FCM push (avoids 10k-59k price alerts, 71k-72k exit alerts,
             // 80k-84k scheduled 9-type alerts, and 90_830 / 91_615 scheduled daily reports).
             val notificationId = 92_000 + ((System.currentTimeMillis() % 7_000L).toInt())
+
+            val isAlarmEligible = LayakAlarmEvaluator.isFcmAlarmEligible(
+                data = data,
+                title = title,
+                body = body
+            )
+            if (isAlarmEligible) {
+                val settings = runCatching {
+                    runBlocking(Dispatchers.IO) {
+                        withTimeoutOrNull(2_000L) {
+                            val dataStore = (context as? SahamBotApplication)?.settingsDataStore
+                                ?: SettingsDataStore(context)
+                            dataStore.settingsFlow.first()
+                        }
+                    }
+                }.getOrNull()
+                if (settings?.layakAlarmEnabled != false) {
+                    PriceAlertNotifier.notifyLayakSignalAlarm(
+                        context = context,
+                        notificationId = notificationId,
+                        title = title,
+                        body = body,
+                        ticker = ticker,
+                        insistent = settings?.layakAlarmInsistent ?: true,
+                        targetTab = resolvedTargetTab ?: PriceAlertNotifier.TARGET_TAB_SCREENER
+                    )
+                    return@runCatching
+                }
+            }
 
             if (messageType == "morning_brief" ||
                 messageType == "closing_brief" ||
