@@ -17,6 +17,8 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.SetOptions
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -31,6 +33,8 @@ data class CloudSyncSnapshot(
     val syariahOverrides: List<SyariahOverrideEntity> = emptyList(),
     val positionUpdatedAtMillis: Map<String, Long> = emptyMap(),
     val alertUpdatedAtMillis: Map<String, Long> = emptyMap(),
+    val realizedTradeUpdatedAtMillis: Map<String, Long> = emptyMap(),
+    val dividendUpdatedAtMillis: Map<String, Long> = emptyMap(),
     val remoteDocsByCollection: Map<String, Map<String, Map<String, Any?>>> = emptyMap()
 )
 
@@ -290,13 +294,33 @@ class CloudSyncRepository(
                 entity
             }
 
-            val realized = snaps.realized
+            val cloudRealized = snaps.realized
                 .toObjects(CloudRealizedTradeItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .map { it.toEntity() }
+            val realizedTradeUpdatedAtMillis = HashMap<String, Long>(cloudRealized.size)
+            val realized = cloudRealized.map { cloudItem ->
+                val entity = cloudItem.toEntity()
+                val remoteUpdatedMs = cloudItem.updatedAt?.toDate()?.time
+                    ?: cloudItem.createdAt?.toDate()?.time
+                    ?: 0L
+                if (remoteUpdatedMs > 0L) {
+                    realizedTradeUpdatedAtMillis["${entity.ticker}_${entity.closedAt}"] = remoteUpdatedMs
+                }
+                entity
+            }
 
-            val dividends = snaps.dividends
+            val cloudDividends = snaps.dividends
                 .toObjects(CloudDividendItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .map { it.toEntity() }
+            val dividendUpdatedAtMillis = HashMap<String, Long>(cloudDividends.size)
+            val dividends = cloudDividends.map { cloudItem ->
+                val entity = cloudItem.toEntity()
+                val remoteUpdatedMs = cloudItem.updatedAt?.toDate()?.time
+                    ?: cloudItem.createdAt?.toDate()?.time
+                    ?: 0L
+                if (remoteUpdatedMs > 0L) {
+                    dividendUpdatedAtMillis["${entity.ticker}_${entity.recordedAt}"] = remoteUpdatedMs
+                }
+                entity
+            }
 
             val cloudAlerts = snaps.alerts
                 .toObjects(CloudPriceAlertItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -335,6 +359,8 @@ class CloudSyncRepository(
                     syariahOverrides = overrides,
                     positionUpdatedAtMillis = positionUpdatedAtMillis,
                     alertUpdatedAtMillis = alertUpdatedAtMillis,
+                    realizedTradeUpdatedAtMillis = realizedTradeUpdatedAtMillis,
+                    dividendUpdatedAtMillis = dividendUpdatedAtMillis,
                     remoteDocsByCollection = remoteDocsByCollection
                 )
             )
@@ -410,6 +436,33 @@ class CloudSyncRepository(
     suspend fun deleteCloudSyariahOverride(ticker: String): Result<Unit> =
         deleteDoc("syariah_overrides", ticker)
 
+    /**
+     * Deletes a specific cloud document by subcollection and raw docId.
+     * Unlike best-effort [deleteDoc], this requires an active authenticated session
+     * so offline/signed-out deletion tombstones are only cleared once confirmed on Firestore.
+     */
+    suspend fun deleteCloudDocument(collection: String, rawDocId: String): Result<Unit> {
+        val normalizedCollection = collection.trim().lowercase()
+        if (normalizedCollection !in CloudDeletionTombstones.ALLOWED_COLLECTIONS) {
+            return Result.failure(IllegalArgumentException("Unsupported cloud collection: $collection"))
+        }
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("Akun Google belum aktif."))
+        }
+        val docId = CloudPayloadBuilder.sanitizeDocId(rawDocId)
+        val ref = db.collection("users").document(uid).collection(normalizedCollection).document(docId)
+        return try {
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, ref.path)
+            Result.failure(e)
+        }
+    }
+
     private suspend fun deleteDoc(subcollection: String, rawId: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         val docId = CloudPayloadBuilder.sanitizeDocId(rawId)
@@ -423,5 +476,124 @@ class CloudSyncRepository(
             handleFirestoreError(e, OperationType.DELETE, ref.path)
             Result.failure(e)
         }
+    }
+}
+
+/**
+ * Pure Kotlin codec and pruning helpers for lightweight offline deletion tombstones.
+ * Stored as a JSON map of `"collection/sanitizedDocId" -> deletedAtMillis` in SettingsDataStore.
+ */
+object CloudDeletionTombstones {
+    const val MAX_TOMBSTONES: Int = 500
+    const val TOMBSTONE_TTL_MS: Long = 90L * 24L * 60L * 60L * 1000L
+
+    val ALLOWED_COLLECTIONS: Set<String> = setOf(
+        CloudSyncRepository.COL_WATCHLIST,
+        CloudSyncRepository.COL_POSITIONS,
+        CloudSyncRepository.COL_REALIZED_TRADES,
+        CloudSyncRepository.COL_DIVIDENDS,
+        CloudSyncRepository.COL_PRICE_ALERTS,
+        CloudSyncRepository.COL_SYARIAH_OVERRIDES
+    )
+
+    data class Entry(
+        val key: String,
+        val collection: String,
+        val docId: String,
+        val deletedAtMillis: Long
+    )
+
+    private val moshi: Moshi = Moshi.Builder().build()
+    private val mapAdapter by lazy {
+        val type = Types.newParameterizedType(
+            Map::class.java,
+            String::class.java,
+            java.lang.Long::class.java
+        )
+        moshi.adapter<Map<String, Long>>(type)
+    }
+
+    fun makeKey(collection: String, rawDocId: String): String {
+        val cleanCollection = collection.trim().lowercase()
+        val cleanDocId = CloudPayloadBuilder.sanitizeDocId(rawDocId)
+        return "$cleanCollection/$cleanDocId"
+    }
+
+    fun parseEntry(key: String, deletedAtMillis: Long): Entry? {
+        val slash = key.indexOf('/')
+        if (slash <= 0 || slash >= key.lastIndex) return null
+        val collection = key.substring(0, slash).trim().lowercase()
+        if (collection !in ALLOWED_COLLECTIONS) return null
+        val docId = key.substring(slash + 1).trim()
+        if (docId.isEmpty()) return null
+        return Entry(
+            key = "$collection/$docId",
+            collection = collection,
+            docId = docId,
+            deletedAtMillis = deletedAtMillis.coerceAtLeast(0L)
+        )
+    }
+
+    fun parseJson(rawJson: String?): Map<String, Long> {
+        if (rawJson.isNullOrBlank()) return emptyMap()
+        val decoded = runCatching { mapAdapter.fromJson(rawJson) }.getOrNull() ?: return emptyMap()
+        val cleaned = LinkedHashMap<String, Long>(decoded.size)
+        for ((k, v) in decoded) {
+            val parsed = parseEntry(k, v) ?: continue
+            cleaned[parsed.key] = parsed.deletedAtMillis
+        }
+        return cleaned
+    }
+
+    fun serializeJson(entries: Map<String, Long>): String {
+        if (entries.isEmpty()) return ""
+        return mapAdapter.toJson(entries)
+    }
+
+    fun addTombstone(
+        existing: Map<String, Long>,
+        collection: String,
+        rawDocId: String,
+        deletedAtMillis: Long = System.currentTimeMillis()
+    ): Map<String, Long> {
+        val cleanCollection = collection.trim().lowercase()
+        if (cleanCollection !in ALLOWED_COLLECTIONS) return existing
+        val key = makeKey(cleanCollection, rawDocId)
+        val merged = LinkedHashMap<String, Long>(existing.size + 1)
+        val cutoff = (deletedAtMillis - TOMBSTONE_TTL_MS).coerceAtLeast(0L)
+        for ((k, ts) in existing) {
+            if (ts >= cutoff) {
+                merged[k] = ts
+            }
+        }
+        merged[key] = deletedAtMillis.coerceAtLeast(1L)
+        if (merged.size <= MAX_TOMBSTONES) return merged
+        return merged.entries
+            .sortedByDescending { it.value }
+            .take(MAX_TOMBSTONES)
+            .associate { it.key to it.value }
+    }
+
+    fun removeTombstone(
+        existing: Map<String, Long>,
+        collection: String,
+        rawDocId: String
+    ): Map<String, Long> {
+        if (existing.isEmpty()) return existing
+        val key = makeKey(collection, rawDocId)
+        if (!existing.containsKey(key)) return existing
+        val copy = LinkedHashMap(existing)
+        copy.remove(key)
+        return copy
+    }
+
+    fun removeKeys(
+        existing: Map<String, Long>,
+        keysToRemove: Set<String>
+    ): Map<String, Long> {
+        if (existing.isEmpty() || keysToRemove.isEmpty()) return existing
+        val copy = LinkedHashMap(existing)
+        keysToRemove.forEach { copy.remove(it) }
+        return copy
     }
 }

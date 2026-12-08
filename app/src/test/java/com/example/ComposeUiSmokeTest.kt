@@ -1092,4 +1092,133 @@ class ComposeUiSmokeTest {
             .performScrollToNode(hasTestTag("screener_card_BBCA"))
         composeRule.onNodeWithTag("screener_card_BBCA").assertIsDisplayed()
     }
+    @Test
+    fun `stock detail screen renders detail tactical banner when tacticalCandidate is provided`() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk.",
+            sector = "Financials",
+            board = "Main",
+            isSyariah = false,
+            asOf = "2026-12-08",
+            price = 9800.0,
+            changePercent = 1.25,
+            cek = CekDto(verdict = "WAIT", points = 6),
+            levels = LevelsDto(
+                entryPullbackMa20 = 9750.0,
+                sl1xAtr = 9450.0,
+                tp1 = 10350.0,
+                netRiskRewardRatio = 2.0
+            )
+        )
+        val tacticalCandidate = TacticalCandidate(
+            item = ScreenerItemDto(
+                ticker = "BBCA",
+                name = "Bank Central Asia Tbk.",
+                isSyariah = false,
+                price = 9800.0,
+                changePercent = 1.25,
+                verdict = "WAIT",
+                powerScore = 52,
+                rawPower = 78,
+                rsIhsg20d = 6.4
+            ),
+            recommendedLotScale = 0.35,
+            lotScaleLabel = "35% LOT",
+            tightStopLossNote = "SL ketat Rp 9.450 (-3.1%)",
+            regimeVetoReason = "Regime IHSG BEARISH / defensif (tahan beli)",
+            effectiveRawPower = 78,
+            rsIhsg20d = 6.4
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "BBCA",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {},
+                    tacticalCandidate = tacticalCandidate
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("detail_tactical_banner"))
+        composeRule.onNodeWithTag("detail_tactical_banner")
+            .assertIsDisplayed()
+            .assertTextContains("Kandidat Taktis (Risk-Off)", substring = true)
+            .assertTextContains("TAKTIS · 35% LOT", substring = true)
+            .assertTextContains("Verdict Asli: WAIT", substring = true)
+            .assertTextContains("RawPower 78", substring = true)
+            .assertTextContains("RS20D +6.40%", substring = true)
+            .assertTextContains("SL ketat Rp 9.450 (-3.1%)", substring = true)
+            .assertTextContains("Bukan sinyal BUY reguler", substring = true)
+    }
+
+    @Test
+    fun `stock detail screen omits detail tactical banner when tacticalCandidate is null`() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk.",
+            sector = "Financials",
+            board = "Main",
+            isSyariah = false,
+            asOf = "2026-12-08",
+            price = 9800.0,
+            changePercent = 1.25,
+            cek = CekDto(verdict = "BUY", points = 8)
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "BBCA",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_summary_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_tactical_banner").assertDoesNotExist()
+    }
 }
+

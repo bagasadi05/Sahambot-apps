@@ -113,6 +113,9 @@ class HealthResponse(BaseModel):
 class AuthenticatedHealthResponse(HealthResponse):
     registeredDevices: int = 0
     prewarm: Dict[str, Any] = Field(default_factory=dict)
+    fcmConfigured: bool = False
+    geminiConfigured: bool = False
+    geminiModel: Optional[str] = None
 
 
 class RegimeResponse(BaseModel):
@@ -927,10 +930,16 @@ def create_app(
             except Exception as exc:
                 logger.debug("Ignoring close_thread_conns() error: %s", exc)
 
+    enable_openapi_docs = (
+        os.getenv("ENABLE_OPENAPI_DOCS", "").strip().lower() in {"1", "true", "yes"}
+    )
     fastapi_kwargs: Dict[str, Any] = {
         "title": "SahamBot IDX Backend Proxy",
         "version": SERVICE_VERSION,
         "description": "Production-ready FastAPI IDX Backend Proxy for SahamBot Android.",
+        "docs_url": "/docs" if enable_openapi_docs else None,
+        "redoc_url": "/redoc" if enable_openapi_docs else None,
+        "openapi_url": "/openapi.json" if enable_openapi_docs else None,
     }
     if "lifespan" in inspect.signature(FastAPI.__init__).parameters:
         fastapi_kwargs["lifespan"] = lifespan
@@ -1066,23 +1075,19 @@ def create_app(
             )
 
     @app.api_route("/", methods=["GET", "HEAD"], tags=["Health"])
-    def root_index(
-        fcm: FcmPushClient = Depends(get_fcm),
-        gemini: GeminiRestClient = Depends(get_gemini),
-    ) -> dict:
+    def root_index() -> dict:
         """Friendly root endpoint for Render, UptimeRobot, and browser GET/HEAD checks."""
-        return {
+        payload: Dict[str, Any] = {
             "status": "ok",
             "service": SERVICE_NAME,
             "version": SERVICE_VERSION,
             "health": "/health",
-            "docs": "/docs",
             "universeCount": len(IDX_UNIVERSE),
             "syariahCount": syariah_universe_count(),
-            "fcmConfigured": fcm.is_configured(),
-            "geminiConfigured": gemini.is_configured(),
-            "geminiModel": gemini.model,
         }
+        if enable_openapi_docs:
+            payload["docs"] = "/docs"
+        return payload
 
     @app.api_route("/health", methods=["GET", "HEAD"], response_model=HealthResponse, tags=["Health"])
     def root_health() -> HealthResponse:
@@ -1104,6 +1109,7 @@ def create_app(
     )
     def api_health(
         fcm: FcmPushClient = Depends(get_fcm),
+        gemini: GeminiRestClient = Depends(get_gemini),
     ) -> AuthenticatedHealthResponse:
         """Authenticated health check matching SahamBotApi.getHealth() plus internal telemetry."""
         with prewarm_lock:
@@ -1118,6 +1124,9 @@ def create_app(
             serverTimeWib=now_wib_iso(),
             registeredDevices=fcm.token_store.count(),
             prewarm=prewarm_snapshot,
+            fcmConfigured=fcm.is_configured(),
+            geminiConfigured=gemini.is_configured(),
+            geminiModel=gemini.model,
         )
 
     @app.get(

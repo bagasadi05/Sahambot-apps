@@ -2,9 +2,11 @@ package com.example.data.repository
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.example.data.cloud.CloudDeletionTombstones
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.CloudSyncResult
 import com.example.data.cloud.CloudSyncSnapshot
+import com.example.data.local.SettingsDataStore
 import com.example.data.local.DividendDao
 import com.example.data.local.DividendEntity
 import com.example.data.local.PortfolioDao
@@ -29,6 +31,7 @@ import kotlinx.coroutines.sync.withLock
  */
 internal class CloudSyncCoordinator(
     private val context: Context,
+    private val settingsDataStore: SettingsDataStore,
     private val watchlistDao: WatchlistDao,
     private val portfolioDao: PortfolioDao,
     private val realizedTradeDao: RealizedTradeDao,
@@ -42,9 +45,126 @@ internal class CloudSyncCoordinator(
 ) {
     private val cloudSyncMutex = Mutex()
 
+    internal data class TombstoneFlushResult(
+        val flushedKeys: Set<String>,
+        val remaining: Map<String, Long>
+    )
+
     companion object {
         private const val PREFS_CLOUD_SYNC_META = "sahambot_cloud_sync_meta"
         private const val KEY_LAST_CLOUD_SYNC_MS = "last_cloud_sync_ms"
+
+        internal suspend fun flushTombstones(
+            tombstones: Map<String, Long>,
+            deleteRemote: suspend (collection: String, docId: String) -> Result<Unit>
+        ): TombstoneFlushResult {
+            if (tombstones.isEmpty()) {
+                return TombstoneFlushResult(flushedKeys = emptySet(), remaining = emptyMap())
+            }
+            val flushedKeys = LinkedHashSet<String>()
+            val remaining = LinkedHashMap<String, Long>()
+            for ((key, deletedAtMs) in tombstones) {
+                val parsed = CloudDeletionTombstones.parseEntry(key, deletedAtMs)
+                if (parsed == null) {
+                    flushedKeys.add(key)
+                    continue
+                }
+                val result = deleteRemote(parsed.collection, parsed.docId)
+                if (result.isSuccess) {
+                    flushedKeys.add(key)
+                } else {
+                    remaining[key] = deletedAtMs
+                }
+            }
+            return TombstoneFlushResult(flushedKeys = flushedKeys, remaining = remaining)
+        }
+
+        internal fun filterTombstonedSnapshot(
+            snapshot: CloudSyncSnapshot,
+            activeTombstoneKeys: Set<String>
+        ): CloudSyncSnapshot {
+            if (activeTombstoneKeys.isEmpty()) return snapshot
+            return snapshot.copy(
+                watchlist = snapshot.watchlist.filterNot { item ->
+                    CloudDeletionTombstones.makeKey(CloudSyncRepository.COL_WATCHLIST, item.ticker) in activeTombstoneKeys
+                },
+                positions = snapshot.positions.filterNot { item ->
+                    CloudDeletionTombstones.makeKey(
+                        CloudSyncRepository.COL_POSITIONS,
+                        "pos_${item.ticker}_${item.createdAt}"
+                    ) in activeTombstoneKeys
+                },
+                realizedTrades = snapshot.realizedTrades.filterNot { item ->
+                    CloudDeletionTombstones.makeKey(
+                        CloudSyncRepository.COL_REALIZED_TRADES,
+                        "tr_${item.ticker}_${item.closedAt}"
+                    ) in activeTombstoneKeys
+                },
+                dividends = snapshot.dividends.filterNot { item ->
+                    CloudDeletionTombstones.makeKey(
+                        CloudSyncRepository.COL_DIVIDENDS,
+                        "div_${item.ticker}_${item.recordedAt}"
+                    ) in activeTombstoneKeys
+                },
+                priceAlerts = snapshot.priceAlerts.filterNot { item ->
+                    CloudDeletionTombstones.makeKey(
+                        CloudSyncRepository.COL_PRICE_ALERTS,
+                        "al_${item.ticker}_${item.createdAt}"
+                    ) in activeTombstoneKeys
+                },
+                syariahOverrides = snapshot.syariahOverrides.filterNot { item ->
+                    CloudDeletionTombstones.makeKey(
+                        CloudSyncRepository.COL_SYARIAH_OVERRIDES,
+                        item.ticker
+                    ) in activeTombstoneKeys
+                }
+            )
+        }
+
+        internal fun mergeRealizedTrade(
+            local: RealizedTradeEntity,
+            remote: RealizedTradeEntity
+        ): RealizedTradeEntity = remote.copy(
+            id = local.id,
+            signalPrice = remote.signalPrice ?: local.signalPrice,
+            slippagePct = remote.slippagePct ?: local.slippagePct,
+            maePct = remote.maePct ?: local.maePct,
+            mfePct = remote.mfePct ?: local.mfePct,
+            rMultiple = remote.rMultiple ?: local.rMultiple,
+            alphaVsIhsgPct = remote.alphaVsIhsgPct ?: local.alphaVsIhsgPct,
+            initialStopLoss = remote.initialStopLoss ?: local.initialStopLoss,
+            thesisSummary = remote.thesisSummary.ifBlank { local.thesisSummary }
+        )
+
+        internal fun shouldApplyRemoteRealizedTrade(
+            local: RealizedTradeEntity,
+            remote: RealizedTradeEntity,
+            remoteUpdatedMs: Long,
+            lastSyncAtMs: Long
+        ): Boolean {
+            val isRemoteNewer = if (lastSyncAtMs > 0L) {
+                remoteUpdatedMs > lastSyncAtMs
+            } else {
+                remoteUpdatedMs > local.closedAt
+            }
+            if (!isRemoteNewer) return false
+            return mergeRealizedTrade(local, remote) != local
+        }
+
+        internal fun shouldApplyRemoteDividend(
+            local: DividendEntity,
+            remote: DividendEntity,
+            remoteUpdatedMs: Long,
+            lastSyncAtMs: Long
+        ): Boolean {
+            val isRemoteNewer = if (lastSyncAtMs > 0L) {
+                remoteUpdatedMs > lastSyncAtMs
+            } else {
+                remoteUpdatedMs > local.recordedAt
+            }
+            if (!isRemoteNewer) return false
+            return remote.copy(id = local.id) != local
+        }
     }
 
     private fun getLastCloudSyncAtMillis(): Long = runCatching {
@@ -74,7 +194,20 @@ internal class CloudSyncCoordinator(
             return@withLock Result.failure(IllegalStateException("Perangkat offline — tidak dapat menyinkronkan ke cloud."))
         }
         try {
-            val remoteSnapshot = cloud.pullAll().getOrElse { return@withLock Result.failure(it) }
+            // Flush offline deletion tombstones to Firestore BEFORE pullAll() so locally deleted
+            // records cannot resurrect on sync.
+            val pendingTombstones = CloudDeletionTombstones.parseJson(
+                settingsDataStore.getCloudDeletionTombstonesJson()
+            )
+            val flushResult = flushTombstones(pendingTombstones) { collection, docId ->
+                cloud.deleteCloudDocument(collection, docId)
+            }
+            if (flushResult.flushedKeys.isNotEmpty()) {
+                settingsDataStore.removeCloudDeletionTombstoneKeys(flushResult.flushedKeys)
+            }
+
+            val rawRemoteSnapshot = cloud.pullAll().getOrElse { return@withLock Result.failure(it) }
+            val remoteSnapshot = filterTombstonedSnapshot(rawRemoteSnapshot, flushResult.remaining.keys)
             val lastSyncAtMs = getLastCloudSyncAtMillis()
             var pulledCount = 0
 
@@ -85,8 +218,16 @@ internal class CloudSyncCoordinator(
                     remoteUpdatedAtMap = remoteSnapshot.positionUpdatedAtMillis,
                     lastSyncAtMs = lastSyncAtMs
                 )
-                pulledCount += reconcileRealizedTrades(remoteSnapshot.realizedTrades)
-                pulledCount += reconcileDividends(remoteSnapshot.dividends)
+                pulledCount += reconcileRealizedTrades(
+                    remoteTrades = remoteSnapshot.realizedTrades,
+                    remoteUpdatedAtMap = remoteSnapshot.realizedTradeUpdatedAtMillis,
+                    lastSyncAtMs = lastSyncAtMs
+                )
+                pulledCount += reconcileDividends(
+                    remoteDividends = remoteSnapshot.dividends,
+                    remoteUpdatedAtMap = remoteSnapshot.dividendUpdatedAtMillis,
+                    lastSyncAtMs = lastSyncAtMs
+                )
                 pulledCount += reconcilePriceAlerts(
                     remoteAlerts = remoteSnapshot.priceAlerts,
                     remoteUpdatedAtMap = remoteSnapshot.alertUpdatedAtMillis,
@@ -182,7 +323,11 @@ internal class CloudSyncCoordinator(
         return pulled
     }
 
-    private suspend fun reconcileRealizedTrades(remoteTrades: List<RealizedTradeEntity>): Int {
+    private suspend fun reconcileRealizedTrades(
+        remoteTrades: List<RealizedTradeEntity>,
+        remoteUpdatedAtMap: Map<String, Long>,
+        lastSyncAtMs: Long
+    ): Int {
         var pulled = 0
         val localRealizedByKey = realizedTradeDao.getAllOnce()
             .associateBy { "${it.ticker}_${it.closedAt}" }
@@ -195,18 +340,9 @@ internal class CloudSyncCoordinator(
                 localRealizedByKey[key] = remote.copy(id = insertedId)
                 pulled++
             } else {
-                val merged = remote.copy(
-                    id = local.id,
-                    signalPrice = remote.signalPrice ?: local.signalPrice,
-                    slippagePct = remote.slippagePct ?: local.slippagePct,
-                    maePct = remote.maePct ?: local.maePct,
-                    mfePct = remote.mfePct ?: local.mfePct,
-                    rMultiple = remote.rMultiple ?: local.rMultiple,
-                    alphaVsIhsgPct = remote.alphaVsIhsgPct ?: local.alphaVsIhsgPct,
-                    initialStopLoss = remote.initialStopLoss ?: local.initialStopLoss,
-                    thesisSummary = remote.thesisSummary.ifBlank { local.thesisSummary }
-                )
-                if (merged != local) {
+                val remoteUpdatedMs = remoteUpdatedAtMap[key] ?: 0L
+                if (shouldApplyRemoteRealizedTrade(local, remote, remoteUpdatedMs, lastSyncAtMs)) {
+                    val merged = mergeRealizedTrade(local, remote)
                     realizedTradeDao.insert(merged)
                     localRealizedByKey[key] = merged
                     pulled++
@@ -216,7 +352,11 @@ internal class CloudSyncCoordinator(
         return pulled
     }
 
-    private suspend fun reconcileDividends(remoteDividends: List<DividendEntity>): Int {
+    private suspend fun reconcileDividends(
+        remoteDividends: List<DividendEntity>,
+        remoteUpdatedAtMap: Map<String, Long>,
+        lastSyncAtMs: Long
+    ): Int {
         var pulled = 0
         val localDividendsByKey = dividendDao.getAllOnce()
             .associateBy { "${it.ticker}_${it.recordedAt}" }
@@ -229,8 +369,9 @@ internal class CloudSyncCoordinator(
                 localDividendsByKey[key] = remote.copy(id = insertedId)
                 pulled++
             } else {
-                val updated = remote.copy(id = local.id)
-                if (updated != local) {
+                val remoteUpdatedMs = remoteUpdatedAtMap[key] ?: 0L
+                if (shouldApplyRemoteDividend(local, remote, remoteUpdatedMs, lastSyncAtMs)) {
+                    val updated = remote.copy(id = local.id)
                     dividendDao.insert(updated)
                     localDividendsByKey[key] = updated
                     pulled++

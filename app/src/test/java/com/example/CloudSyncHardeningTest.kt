@@ -1,14 +1,19 @@
 package com.example
 
+import com.example.data.cloud.CloudDeletionTombstones
 import com.example.data.cloud.CloudPayloadBuilder
 import com.example.data.cloud.CloudPriceAlertItem
 import com.example.data.cloud.CloudRealizedTradeItem
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.cloud.CloudSyncSnapshot
 import com.example.data.cloud.PendingCloudWrite
+import com.example.data.local.DividendEntity
+import com.example.data.local.PortfolioPositionEntity
 import com.example.data.local.PriceAlertEntity
 import com.example.data.local.RealizedTradeEntity
 import com.example.data.local.WatchlistEntity
+import com.example.data.repository.CloudSyncCoordinator
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -288,5 +293,214 @@ class CloudSyncHardeningTest {
         assertEquals(450, chunks[1].size)
         assertEquals(1, chunks[2].size)
         assertTrue(CloudSyncRepository.chunkWrites(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun realizedTradeConflictSafety_onlyOverwritesWhenRemoteUpdatedAtExceedsLastSync() {
+        val local = RealizedTradeEntity(
+            id = 7L,
+            ticker = "BRIS",
+            name = "Bank Syariah Indonesia",
+            isSyariah = true,
+            lots = 10,
+            entryPrice = 2800.0,
+            exitPrice = 3080.0,
+            buyCostIdr = 2_804_200.0,
+            sellProceedsNetIdr = 3_072_300.0,
+            realizedPnlIdr = 268_100.0,
+            realizedPnlPct = 9.56,
+            buyDateWib = "2026-11-20",
+            sellDateWib = "2026-12-05",
+            notes = "Catatan lokal terbaru",
+            closedAt = 1_765_000_000L,
+            alphaVsIhsgPct = 6.8
+        )
+        val remote = local.copy(id = 0L, notes = "Catatan remote berbeda", alphaVsIhsgPct = 7.2)
+
+        // Remote older than or equal to lastSyncAtMs -> do NOT overwrite local edits
+        assertFalse(
+            CloudSyncCoordinator.shouldApplyRemoteRealizedTrade(
+                local = local,
+                remote = remote,
+                remoteUpdatedMs = 1_765_100_000L,
+                lastSyncAtMs = 1_765_200_000L
+            )
+        )
+        assertFalse(
+            CloudSyncCoordinator.shouldApplyRemoteRealizedTrade(
+                local = local,
+                remote = remote,
+                remoteUpdatedMs = 1_765_200_000L,
+                lastSyncAtMs = 1_765_200_000L
+            )
+        )
+
+        // Remote strictly newer than lastSyncAtMs -> apply remote update
+        assertTrue(
+            CloudSyncCoordinator.shouldApplyRemoteRealizedTrade(
+                local = local,
+                remote = remote,
+                remoteUpdatedMs = 1_765_300_000L,
+                lastSyncAtMs = 1_765_200_000L
+            )
+        )
+
+        // First sync (lastSyncAtMs == 0): only overwrite if remoteUpdatedMs > local.closedAt
+        assertFalse(
+            CloudSyncCoordinator.shouldApplyRemoteRealizedTrade(
+                local = local,
+                remote = remote,
+                remoteUpdatedMs = 1_765_000_000L,
+                lastSyncAtMs = 0L
+            )
+        )
+        assertTrue(
+            CloudSyncCoordinator.shouldApplyRemoteRealizedTrade(
+                local = local,
+                remote = remote,
+                remoteUpdatedMs = 1_765_000_500L,
+                lastSyncAtMs = 0L
+            )
+        )
+    }
+
+    @Test
+    fun dividendConflictSafety_onlyOverwritesWhenRemoteUpdatedAtExceedsLastSync() {
+        val local = DividendEntity(
+            id = 4L,
+            ticker = "BBCA",
+            name = "Bank Central Asia",
+            lots = 20,
+            dividendPerShare = 250.0,
+            grossAmountIdr = 500_000.0,
+            taxPct = 10.0,
+            netAmountIdr = 450_000.0,
+            payDateWib = "2026-12-01",
+            notes = "Dividen interim lokal",
+            recordedAt = 1_765_000_000L
+        )
+        val remote = local.copy(id = 0L, notes = "Dividen interim remote")
+
+        // Stale remote <= lastSyncAtMs -> preserve local
+        assertFalse(
+            CloudSyncCoordinator.shouldApplyRemoteDividend(
+                local = local,
+                remote = remote,
+                remoteUpdatedMs = 1_765_100_000L,
+                lastSyncAtMs = 1_765_200_000L
+            )
+        )
+        // Fresh remote > lastSyncAtMs -> apply
+        assertTrue(
+            CloudSyncCoordinator.shouldApplyRemoteDividend(
+                local = local,
+                remote = remote,
+                remoteUpdatedMs = 1_765_250_000L,
+                lastSyncAtMs = 1_765_200_000L
+            )
+        )
+        // Identical content even when remote is newer -> no-op
+        assertFalse(
+            CloudSyncCoordinator.shouldApplyRemoteDividend(
+                local = local,
+                remote = local.copy(id = 0L),
+                remoteUpdatedMs = 1_765_250_000L,
+                lastSyncAtMs = 1_765_200_000L
+            )
+        )
+    }
+
+    @Test
+    fun deletionTombstones_roundTripJsonAndReAddCancellation() {
+        var map = emptyMap<String, Long>()
+        map = CloudDeletionTombstones.addTombstone(
+            existing = map,
+            collection = CloudSyncRepository.COL_WATCHLIST,
+            rawDocId = "bbca",
+            deletedAtMillis = 1_765_000_000L
+        )
+        map = CloudDeletionTombstones.addTombstone(
+            existing = map,
+            collection = CloudSyncRepository.COL_POSITIONS,
+            rawDocId = "pos_ADRO_1765000000",
+            deletedAtMillis = 1_765_000_100L
+        )
+        val json = CloudDeletionTombstones.serializeJson(map)
+        val restored = CloudDeletionTombstones.parseJson(json)
+        assertEquals(2, restored.size)
+        assertEquals(1_765_000_000L, restored["watchlist/BBCA"])
+        assertEquals(1_765_000_100L, restored["positions/POS_ADRO_1765000000"])
+
+        // Re-adding watchlist ticker cancels its pending tombstone
+        val afterReAdd = CloudDeletionTombstones.removeTombstone(
+            existing = restored,
+            collection = CloudSyncRepository.COL_WATCHLIST,
+            rawDocId = "BBCA"
+        )
+        assertEquals(1, afterReAdd.size)
+        assertFalse(afterReAdd.containsKey("watchlist/BBCA"))
+        assertTrue(afterReAdd.containsKey("positions/POS_ADRO_1765000000"))
+    }
+
+    @Test
+    fun deletionTombstones_flushBeforePullClearsSucceededAndBlocksFailedResurrection() = runBlocking {
+        val tombstones = linkedMapOf(
+            CloudDeletionTombstones.makeKey(CloudSyncRepository.COL_WATCHLIST, "GOTO") to 1_765_000_000L,
+            CloudDeletionTombstones.makeKey(CloudSyncRepository.COL_POSITIONS, "pos_BBCA_1765000001") to 1_765_000_050L,
+            CloudDeletionTombstones.makeKey(CloudSyncRepository.COL_PRICE_ALERTS, "al_TLKM_1765000002") to 1_765_000_100L
+        )
+        val deletedRemote = mutableListOf<Pair<String, String>>()
+        val flushResult = CloudSyncCoordinator.flushTombstones(tombstones) { collection, docId ->
+            if (collection == CloudSyncRepository.COL_POSITIONS) {
+                Result.failure(IllegalStateException("Transient Firestore error"))
+            } else {
+                deletedRemote.add(collection to docId)
+                Result.success(Unit)
+            }
+        }
+
+        // Watchlist & alert succeeded -> flushed; position failed -> retained
+        assertEquals(2, flushResult.flushedKeys.size)
+        assertEquals(1, flushResult.remaining.size)
+        assertTrue(flushResult.remaining.containsKey("positions/POS_BBCA_1765000001"))
+        assertEquals(
+            listOf("watchlist" to "GOTO", "price_alerts" to "AL_TLKM_1765000002"),
+            deletedRemote
+        )
+
+        // Even if the failed position delete is still returned by pullAll(), filterTombstonedSnapshot blocks resurrection
+        val rawSnapshot = CloudSyncSnapshot(
+            positions = listOf(
+                PortfolioPositionEntity(
+                    ticker = "BBCA",
+                    name = "Bank Central Asia",
+                    isSyariah = false,
+                    status = "MATCHED",
+                    orderValidity = "GTC",
+                    lots = 5,
+                    entryPrice = 9500.0,
+                    stopLoss = 9100.0,
+                    takeProfit1 = 10200.0,
+                    orderDateWib = "2026-12-01",
+                    createdAt = 1_765_000_001L
+                ),
+                PortfolioPositionEntity(
+                    ticker = "BRIS",
+                    name = "Bank Syariah Indonesia",
+                    isSyariah = true,
+                    status = "MATCHED",
+                    orderValidity = "GTC",
+                    lots = 10,
+                    entryPrice = 2800.0,
+                    stopLoss = 2660.0,
+                    takeProfit1 = 3100.0,
+                    orderDateWib = "2026-12-02",
+                    createdAt = 1_765_000_999L
+                )
+            )
+        )
+        val filtered = CloudSyncCoordinator.filterTombstonedSnapshot(rawSnapshot, flushResult.remaining.keys)
+        assertEquals(1, filtered.positions.size)
+        assertEquals("BRIS", filtered.positions.first().ticker)
     }
 }

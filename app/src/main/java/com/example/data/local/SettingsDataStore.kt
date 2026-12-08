@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.backup.BackupAppSettings
+import com.example.data.cloud.CloudDeletionTombstones
 import com.example.data.remote.DynamicServerClient
 import java.io.IOException
 import java.util.Locale
@@ -141,6 +142,7 @@ class SettingsDataStore(private val context: Context) {
         val WIDGET_PINNED_TICKERS = stringPreferencesKey("widget_pinned_tickers")
         val WIDGET_HIDE_AMOUNTS = booleanPreferencesKey("widget_hide_amounts")
         val MUSE_SENT_LEDGER_JSON = stringPreferencesKey("muse_sent_ledger_json")
+        val CLOUD_DELETION_TOMBSTONES_JSON = stringPreferencesKey("cloud_deletion_tombstones_json")
     }
 
     private val decryptedSecretCache = ConcurrentHashMap<String, Pair<String, String>>()
@@ -493,6 +495,69 @@ class SettingsDataStore(private val context: Context) {
     suspend fun saveMuseSentLedgerJson(json: String) {
         context.dataStore.edit { prefs ->
             prefs[Keys.MUSE_SENT_LEDGER_JSON] = json
+        }
+    }
+
+    suspend fun getCloudDeletionTombstonesJson(): String {
+        val prefs = context.dataStore.data
+            .catch { exception ->
+                if (exception is IOException) emit(emptyPreferences()) else throw exception
+            }
+            .first()
+        return prefs[Keys.CLOUD_DELETION_TOMBSTONES_JSON] ?: ""
+    }
+
+    suspend fun saveCloudDeletionTombstonesJson(json: String) {
+        context.dataStore.edit { prefs ->
+            if (json.isBlank() || json == "{}") {
+                prefs.remove(Keys.CLOUD_DELETION_TOMBSTONES_JSON)
+            } else {
+                prefs[Keys.CLOUD_DELETION_TOMBSTONES_JSON] = json
+            }
+        }
+    }
+
+    suspend fun recordCloudDeletionTombstone(
+        collection: String,
+        rawDocId: String,
+        deletedAtMillis: Long = System.currentTimeMillis()
+    ) {
+        context.dataStore.edit { prefs ->
+            val current = CloudDeletionTombstones.parseJson(prefs[Keys.CLOUD_DELETION_TOMBSTONES_JSON])
+            val updated = CloudDeletionTombstones.addTombstone(current, collection, rawDocId, deletedAtMillis)
+            val serialized = CloudDeletionTombstones.serializeJson(updated)
+            if (serialized.isBlank()) {
+                prefs.remove(Keys.CLOUD_DELETION_TOMBSTONES_JSON)
+            } else {
+                prefs[Keys.CLOUD_DELETION_TOMBSTONES_JSON] = serialized
+            }
+        }
+    }
+
+    suspend fun removeCloudDeletionTombstone(collection: String, rawDocId: String) {
+        context.dataStore.edit { prefs ->
+            val current = CloudDeletionTombstones.parseJson(prefs[Keys.CLOUD_DELETION_TOMBSTONES_JSON])
+            val updated = CloudDeletionTombstones.removeTombstone(current, collection, rawDocId)
+            val serialized = CloudDeletionTombstones.serializeJson(updated)
+            if (serialized.isBlank()) {
+                prefs.remove(Keys.CLOUD_DELETION_TOMBSTONES_JSON)
+            } else {
+                prefs[Keys.CLOUD_DELETION_TOMBSTONES_JSON] = serialized
+            }
+        }
+    }
+
+    suspend fun removeCloudDeletionTombstoneKeys(keysToRemove: Set<String>) {
+        if (keysToRemove.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = CloudDeletionTombstones.parseJson(prefs[Keys.CLOUD_DELETION_TOMBSTONES_JSON])
+            val updated = CloudDeletionTombstones.removeKeys(current, keysToRemove)
+            val serialized = CloudDeletionTombstones.serializeJson(updated)
+            if (serialized.isBlank()) {
+                prefs.remove(Keys.CLOUD_DELETION_TOMBSTONES_JSON)
+            } else {
+                prefs[Keys.CLOUD_DELETION_TOMBSTONES_JSON] = serialized
+            }
         }
     }
 }

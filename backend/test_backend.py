@@ -309,10 +309,16 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
                 "serverTimeWib",
                 "registeredDevices",
                 "prewarm",
+                "fcmConfigured",
+                "geminiConfigured",
+                "geminiModel",
             },
         )
         self.assertEqual(data_auth["status"], "ok")
         self.assertGreater(data_auth["syariahCount"], 0)
+        self.assertFalse(data_auth["fcmConfigured"])
+        self.assertFalse(data_auth["geminiConfigured"])
+        self.assertEqual(data_auth["geminiModel"], DEFAULT_GEMINI_MODEL)
 
     def test_api_key_authentication(self) -> None:
         os.environ["SAHAMBOT_API_KEY"] = "secret-sahambot-key"
@@ -797,27 +803,26 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
                 "service",
                 "version",
                 "health",
-                "docs",
                 "universeCount",
                 "syariahCount",
-                "fcmConfigured",
-                "geminiConfigured",
-                "geminiModel",
             },
         )
-        self.assertNotIn("registeredDevices", data)
-        self.assertNotIn("prewarm", data)
+        for hidden_key in (
+            "registeredDevices",
+            "prewarm",
+            "fcmConfigured",
+            "geminiConfigured",
+            "geminiModel",
+            "docs",
+        ):
+            self.assertNotIn(hidden_key, data)
         self.assertEqual(data["status"], "ok")
         self.assertEqual(data["service"], SERVICE_NAME)
         self.assertEqual(data["version"], "2.0.0")
         self.assertEqual(SERVICE_VERSION, "2.0.0")
         self.assertEqual(data["health"], "/health")
-        self.assertEqual(data["docs"], "/docs")
         self.assertEqual(data["universeCount"], 290)
         self.assertEqual(data["syariahCount"], 242)
-        self.assertFalse(data["fcmConfigured"])
-        self.assertFalse(data["geminiConfigured"])
-        self.assertEqual(data["geminiModel"], DEFAULT_GEMINI_MODEL)
 
         res_head = self.client.head("/")
         self.assertEqual(res_head.status_code, 200)
@@ -826,6 +831,30 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
         os.environ["SAHAMBOT_API_KEY"] = "secret-sahambot-key"
         self.assertEqual(self.client.get("/").status_code, 200)
         self.assertEqual(self.client.head("/").status_code, 200)
+
+    def test_openapi_docs_gated_by_env_flag(self) -> None:
+        old_val = os.environ.pop("ENABLE_OPENAPI_DOCS", None)
+        try:
+            # Default (unset): OpenAPI endpoints are disabled (404)
+            client_disabled = TestClient(create_app(service=self.service, api_key=""))
+            self.assertEqual(client_disabled.get("/docs").status_code, 404)
+            self.assertEqual(client_disabled.get("/redoc").status_code, 404)
+            self.assertEqual(client_disabled.get("/openapi.json").status_code, 404)
+            self.assertNotIn("docs", client_disabled.get("/").json())
+
+            # Explicitly enabled: OpenAPI endpoints return 200
+            for truthy in ("1", "true", "yes"):
+                os.environ["ENABLE_OPENAPI_DOCS"] = truthy
+                client_enabled = TestClient(create_app(service=self.service, api_key=""))
+                self.assertEqual(client_enabled.get("/docs").status_code, 200)
+                self.assertEqual(client_enabled.get("/redoc").status_code, 200)
+                self.assertEqual(client_enabled.get("/openapi.json").status_code, 200)
+                self.assertEqual(client_enabled.get("/").json().get("docs"), "/docs")
+        finally:
+            if old_val is None:
+                os.environ.pop("ENABLE_OPENAPI_DOCS", None)
+            else:
+                os.environ["ENABLE_OPENAPI_DOCS"] = old_val
 
     def test_idx_universe_sync_290_tickers(self) -> None:
         self.assertEqual(len(IDX_UNIVERSE), 290)
@@ -1029,12 +1058,15 @@ class TestFcmPushAndCronEndpoints(unittest.TestCase):
         self.assertEqual(r2.status_code, 200)
         self.assertEqual(r2.json()["registeredDevices"], 1)
 
-        # Public root hides registeredDevices; authenticated /api/health reflects it
+        # Public root hides internal flags & registeredDevices; authenticated /api/health retains them
         root = client.get("/").json()
         self.assertNotIn("registeredDevices", root)
-        self.assertFalse(root["fcmConfigured"])
+        self.assertNotIn("fcmConfigured", root)
+        self.assertNotIn("geminiConfigured", root)
+        self.assertNotIn("geminiModel", root)
         health_auth = client.get("/api/health").json()
         self.assertEqual(health_auth["registeredDevices"], 1)
+        self.assertFalse(health_auth["fcmConfigured"])
 
         # API key protection
         os.environ["SAHAMBOT_API_KEY"] = "cron-secret-key"
@@ -1153,11 +1185,12 @@ class TestFcmPushAndCronEndpoints(unittest.TestCase):
         )
         client = TestClient(create_app(service=self.service, fcm_client=fcm, api_key=""))
 
-        # Root reports fcmConfigured=True without leaking device count; /api/health reports 3 devices
+        # Public root hides fcmConfigured and registeredDevices; /api/health reports both
         root = client.get("/").json()
-        self.assertTrue(root["fcmConfigured"])
+        self.assertNotIn("fcmConfigured", root)
         self.assertNotIn("registeredDevices", root)
         health_auth = client.get("/api/health").json()
+        self.assertTrue(health_auth["fcmConfigured"])
         self.assertEqual(health_auth["registeredDevices"], 3)
 
         # Trigger test-push -> 1 sent, 2 failed & auto-removed
@@ -1372,22 +1405,36 @@ class TestGeminiAiProxyEndpoints(unittest.TestCase):
         os.environ.pop("GEMINI_API_KEY", None)
         os.environ.pop("GEMINI_MODEL", None)
 
-    def test_root_reports_gemini_configured_and_model(self) -> None:
-        # Unconfigured by default
+    def test_root_omits_and_api_health_reports_gemini_configured_and_model(self) -> None:
+        # Unconfigured by default: GET / omits internal config flags, /api/health retains them
         client_unconf = TestClient(
-            create_app(service=self.service, fcm_client=self.fcm, gemini_client=GeminiRestClient(api_key=""))
+            create_app(
+                service=self.service,
+                fcm_client=self.fcm,
+                gemini_client=GeminiRestClient(api_key=""),
+                api_key="health-secret",
+            )
         )
         root_unconf = client_unconf.get("/").json()
-        self.assertFalse(root_unconf["geminiConfigured"])
-        self.assertEqual(root_unconf["geminiModel"], DEFAULT_GEMINI_MODEL)
+        self.assertNotIn("fcmConfigured", root_unconf)
+        self.assertNotIn("geminiConfigured", root_unconf)
+        self.assertNotIn("geminiModel", root_unconf)
+        health_unconf = client_unconf.get("/api/health", headers={"X-API-Key": "health-secret"}).json()
+        self.assertFalse(health_unconf["geminiConfigured"])
+        self.assertEqual(health_unconf["geminiModel"], DEFAULT_GEMINI_MODEL)
 
         # Configured via env vars
         os.environ["GEMINI_API_KEY"] = "test-gemini-secret"
         os.environ["GEMINI_MODEL"] = "gemini-3.8-flash"
-        client_conf = TestClient(create_app(service=self.service, fcm_client=self.fcm))
+        client_conf = TestClient(
+            create_app(service=self.service, fcm_client=self.fcm, api_key="health-secret")
+        )
         root_conf = client_conf.get("/").json()
-        self.assertTrue(root_conf["geminiConfigured"])
-        self.assertEqual(root_conf["geminiModel"], "gemini-3.8-flash")
+        self.assertNotIn("geminiConfigured", root_conf)
+        self.assertNotIn("geminiModel", root_conf)
+        health_conf = client_conf.get("/api/health", headers={"X-API-Key": "health-secret"}).json()
+        self.assertTrue(health_conf["geminiConfigured"])
+        self.assertEqual(health_conf["geminiModel"], "gemini-3.8-flash")
 
     def test_ai_endpoints_return_503_when_unconfigured_and_enforce_api_key(self) -> None:
         gemini = GeminiRestClient(api_key="")

@@ -121,6 +121,7 @@ import com.example.data.remote.StockDetailResponse
 import com.example.domain.BeiPricing
 import com.example.domain.SevenLayerProEngine
 import com.example.domain.SevenLayerStockReport
+import com.example.domain.TacticalCandidate
 import com.example.ui.components.AiStockDecisionCard
 import com.example.ui.components.AnalysisSevenLayerDeepPanel
 import com.example.ui.components.BacktestSummaryCard
@@ -217,7 +218,8 @@ fun StockDetailScreen(
     onCopiedStockbitTicket: (String) -> Unit = {},
     onRefreshStockbit: (() -> Unit)? = null,
     onSavePositionWithStatus: ((lots: Int, entry: Double, sl: Double, tp1: Double, validity: String, status: String) -> Unit)? = null,
-    onSendToMuse: () -> Unit = {}
+    onSendToMuse: () -> Unit = {},
+    tacticalCandidate: TacticalCandidate? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -561,6 +563,7 @@ fun StockDetailScreen(
                             uiState = uiState,
                             userSettings = userSettings,
                             sevenLayerReport = sevenLayerReport,
+                            tacticalCandidate = tacticalCandidate,
                             listState = summaryListState,
                             onRefresh = onRefresh,
                             onSelectTradingProfile = onSelectTradingProfile,
@@ -793,12 +796,118 @@ private fun DetailSegmentedBar(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun DetailTacticalBanner(
+    candidate: TacticalCandidate,
+    fallbackVerdict: String?,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalTerminalColors.current.isDark
+    val originalVerdict = candidate.item.verdict?.takeIf { it.isNotBlank() }
+        ?: fallbackVerdict?.takeIf { it.isNotBlank() }
+        ?: "WAIT"
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
+            .testTag("detail_tactical_banner"),
+        color = AmberSurface.copy(alpha = 0.52f),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.48f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Kandidat Taktis (Risk-Off)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = WarmAmber,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Verdict Asli: $originalVerdict",
+                    style = MonoLabelSmallStyle,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextMuted,
+                    maxLines = 1
+                )
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    color = WarmAmber,
+                    shape = CircleShape
+                ) {
+                    Text(
+                        text = "TAKTIS · ${candidate.lotScaleLabel}",
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark) ObsidianBg else TextPrimary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Text(
+                    text = "RawPower ${candidate.effectiveRawPower}",
+                    style = MonoLabelSmallStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = EmeraldBullish,
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
+                Text(
+                    text = "RS20D ${BeiPricing.formatPercent(candidate.rsIhsg20d)}",
+                    style = MonoLabelSmallStyle,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ElectricCyan,
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
+            }
+
+            if (candidate.tightStopLossNote.isNotBlank()) {
+                Text(
+                    text = candidate.tightStopLossNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = TextPrimary
+                )
+            }
+
+            Text(
+                text = "Bukan sinyal BUY reguler — disiplin ukuran lot defensif (25–50% lot normal) dan Stop Loss ketat selama rezim IHSG Risk-Off.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun SummaryAndAiSubTab(
     detail: StockDetailResponse,
     dState: UiLoadState.Ready<StockDetailResponse>,
     uiState: DetailUiState,
     userSettings: UserSettings,
     sevenLayerReport: SevenLayerStockReport?,
+    tacticalCandidate: TacticalCandidate? = null,
     listState: LazyListState,
     onRefresh: () -> Unit,
     onSelectTradingProfile: (TradingProfile) -> Unit,
@@ -828,6 +937,14 @@ private fun SummaryAndAiSubTab(
         if (heroHeaderContent != null) {
             item(key = "detail_scrollable_hero_header", contentType = "hero_header") {
                 heroHeaderContent()
+            }
+        }
+        if (tacticalCandidate != null) {
+            item(key = "detail_tactical_banner", contentType = "tactical_banner") {
+                DetailTacticalBanner(
+                    candidate = tacticalCandidate,
+                    fallbackVerdict = detail.cek?.verdict
+                )
             }
         }
         item(key = "detail_compact_status_strip", contentType = "data_source") {

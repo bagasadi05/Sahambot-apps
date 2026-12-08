@@ -1275,10 +1275,28 @@ private fun AnalysisTabSlot(
     modifier: Modifier = Modifier
 ) {
     val detailState by screenerDetailViewModel.detailState.collectAsStateWithLifecycle()
+    val screenerUiState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
     val isSelectedWatchlisted by screenerDetailViewModel.isSelectedWatchlisted.collectAsStateWithLifecycle()
     val selectedTickerAlerts by screenerDetailViewModel.selectedTickerAlerts.collectAsStateWithLifecycle()
     val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
     val detailData = (detailState.detailState as? UiLoadState.Ready)?.data
+    val activeDetailTicker = (detailData?.ticker ?: detailState.selectedTicker)
+        ?.trim()
+        ?.uppercase()
+        ?.removeSuffix(".JK")
+        ?.takeIf { it.isNotBlank() }
+    val matchedTacticalCandidate = remember(activeDetailTicker, screenerUiState.tacticalSummary.candidates) {
+        if (activeDetailTicker == null) {
+            null
+        } else {
+            screenerUiState.tacticalSummary.candidates.firstOrNull { candidate ->
+                candidate.item.ticker
+                    .trim()
+                    .uppercase()
+                    .removeSuffix(".JK") == activeDetailTicker
+            }
+        }
+    }
 
     CompositionLocalProvider(
         LocalPrecomputedQuantReport provides sevenLayerState.activeQuantReport,
@@ -1332,7 +1350,8 @@ private fun AnalysisTabSlot(
                 (detailData?.ticker ?: detailState.selectedTicker)?.let {
                     screenerDetailViewModel.refreshStockbitEnrichment(it)
                 }
-            }
+            },
+            tacticalCandidate = matchedTacticalCandidate
         )
     }
 }

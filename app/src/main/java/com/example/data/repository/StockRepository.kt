@@ -38,6 +38,7 @@ import com.example.data.local.WatchlistDao
 import com.example.data.local.WatchlistEntity
 import com.example.data.local.WidgetDisplayMode
 import com.example.domain.BeiPricing
+import com.example.domain.ExecutionAlphaCalculator
 import com.example.domain.MuseSignalDispatcher
 import com.example.widget.SahamBotWidgetProvider
 import com.example.workers.MarketAutomationScheduler
@@ -186,6 +187,7 @@ class StockRepository(
     private val cloudSyncCoordinator by lazy {
         CloudSyncCoordinator(
             context = context,
+            settingsDataStore = settingsDataStore,
             watchlistDao = watchlistDao,
             portfolioDao = portfolioDao,
             realizedTradeDao = realizedTradeDao,
@@ -506,6 +508,29 @@ class StockRepository(
             }
             bars
         }
+    }
+
+    private suspend fun getCachedOrFetchIhsgBarsBestEffort(): List<RawBar> {
+        val cached = ihsgMutex.withLock { cachedIhsgBars }
+        if (cached.isNotEmpty()) return cached
+        if (!isNetworkAvailable()) return emptyList()
+        return runSuspendCatching { getIhsgBarsStandalone(forceRefresh = false) }
+            .getOrDefault(emptyList())
+    }
+
+    private suspend fun recordAndTryCloudDelete(collection: String, rawDocId: String) {
+        runSuspendCatching { settingsDataStore.recordCloudDeletionTombstone(collection, rawDocId) }
+        if (!isNetworkAvailable()) return
+        val deleted = runSuspendCatching {
+            cloudSyncRepository?.deleteCloudDocument(collection, rawDocId)?.isSuccess == true
+        }.getOrDefault(false)
+        if (deleted) {
+            runSuspendCatching { settingsDataStore.removeCloudDeletionTombstone(collection, rawDocId) }
+        }
+    }
+
+    private suspend fun clearDeletionTombstone(collection: String, rawDocId: String) {
+        runSuspendCatching { settingsDataStore.removeCloudDeletionTombstone(collection, rawDocId) }
     }
 
     suspend fun fetchRealTimeQuote(rawTicker: String): RepoResult<RealTimeTickerQuote> {
@@ -1499,7 +1524,7 @@ class StockRepository(
         val exists = watchlistDao.observeIsWatchlisted(cleanTicker).first()
         if (exists) {
             watchlistDao.deleteByTicker(cleanTicker)
-            runSuspendCatching { cloudSyncRepository?.deleteCloudWatchlist(cleanTicker) }
+            recordAndTryCloudDelete(CloudSyncRepository.COL_WATCHLIST, cleanTicker)
         } else {
             watchlistDao.upsert(
                 WatchlistEntity(
@@ -1513,6 +1538,7 @@ class StockRepository(
                     asOf = item.asOf
                 )
             )
+            clearDeletionTombstone(CloudSyncRepository.COL_WATCHLIST, cleanTicker)
         }
         SahamBotWidgetProvider.requestUpdate(context)
     }
@@ -1522,7 +1548,7 @@ class StockRepository(
         val exists = watchlistDao.observeIsWatchlisted(cleanTicker).first()
         if (exists) {
             watchlistDao.deleteByTicker(cleanTicker)
-            runSuspendCatching { cloudSyncRepository?.deleteCloudWatchlist(cleanTicker) }
+            recordAndTryCloudDelete(CloudSyncRepository.COL_WATCHLIST, cleanTicker)
         } else {
             watchlistDao.upsert(
                 WatchlistEntity(
@@ -1536,6 +1562,7 @@ class StockRepository(
                     asOf = detail.asOf
                 )
             )
+            clearDeletionTombstone(CloudSyncRepository.COL_WATCHLIST, cleanTicker)
         }
         SahamBotWidgetProvider.requestUpdate(context)
     }
@@ -1543,7 +1570,7 @@ class StockRepository(
     suspend fun removeWatchlist(ticker: String) {
         val cleanTicker = ticker.uppercase().trim()
         watchlistDao.deleteByTicker(cleanTicker)
-        runSuspendCatching { cloudSyncRepository?.deleteCloudWatchlist(cleanTicker) }
+        recordAndTryCloudDelete(CloudSyncRepository.COL_WATCHLIST, cleanTicker)
         SahamBotWidgetProvider.requestUpdate(context)
     }
 
@@ -1661,6 +1688,14 @@ class StockRepository(
             }
         }
 
+        val ihsgBars = getCachedOrFetchIhsgBarsBestEffort()
+        val resolvedAlphaVsIhsgPct = ExecutionAlphaCalculator.computeAlphaVsIhsgPct(
+            realizedPnlPct = realizedPct,
+            buyDateWib = buyDateWib,
+            sellDateWib = sellDateWib,
+            ihsgBars = ihsgBars
+        )
+
         val trade = RealizedTradeEntity(
             ticker = position.ticker,
             name = position.name,
@@ -1680,6 +1715,7 @@ class StockRepository(
             maePct = resolvedMaePct,
             mfePct = resolvedMfePct,
             rMultiple = resolvedRMultiple,
+            alphaVsIhsgPct = resolvedAlphaVsIhsgPct,
             initialStopLoss = resolvedInitialSl,
             thesisSummary = resolvedThesis
         )
@@ -1700,7 +1736,7 @@ class StockRepository(
         }
         if (remainingLots <= 0) {
             clearExitBindingDedupPrefs(position.id)
-            runSuspendCatching { cloudSyncRepository?.deleteCloudPosition(position.ticker, position.createdAt) }
+            recordAndTryCloudDelete(CloudSyncRepository.COL_POSITIONS, "pos_${position.ticker}_${position.createdAt}")
         }
         SahamBotWidgetProvider.requestUpdate(context)
         return trade
@@ -1710,7 +1746,7 @@ class StockRepository(
         val existing = realizedTradeDao.getById(id)
         realizedTradeDao.deleteById(id)
         if (existing != null) {
-            runSuspendCatching { cloudSyncRepository?.deleteCloudRealizedTrade(existing.ticker, existing.closedAt) }
+            recordAndTryCloudDelete(CloudSyncRepository.COL_REALIZED_TRADES, "tr_${existing.ticker}_${existing.closedAt}")
         }
     }
 
@@ -1748,7 +1784,7 @@ class StockRepository(
         val existing = dividendDao.getById(id)
         dividendDao.deleteById(id)
         if (existing != null) {
-            runSuspendCatching { cloudSyncRepository?.deleteCloudDividend(existing.ticker, existing.recordedAt) }
+            recordAndTryCloudDelete(CloudSyncRepository.COL_DIVIDENDS, "div_${existing.ticker}_${existing.recordedAt}")
         }
         SahamBotWidgetProvider.requestUpdate(context)
     }
@@ -1770,6 +1806,7 @@ class StockRepository(
                 updatedAt = System.currentTimeMillis()
             )
         )
+        clearDeletionTombstone(CloudSyncRepository.COL_SYARIAH_OVERRIDES, cleanTicker)
         refreshSyariahOverridesInMemory()
         cacheDao.clearScreenerCache()
         cacheDao.clearDetailCache()
@@ -1778,7 +1815,7 @@ class StockRepository(
     suspend fun deleteSyariahOverride(rawTicker: String) {
         val cleanTicker = rawTicker.uppercase().trim().removeSuffix(".JK")
         syariahOverrideDao.deleteByTicker(cleanTicker)
-        runSuspendCatching { cloudSyncRepository?.deleteCloudSyariahOverride(cleanTicker) }
+        recordAndTryCloudDelete(CloudSyncRepository.COL_SYARIAH_OVERRIDES, cleanTicker)
         refreshSyariahOverridesInMemory()
         cacheDao.clearScreenerCache()
         cacheDao.clearDetailCache()
@@ -1788,7 +1825,7 @@ class StockRepository(
         val all = syariahOverrideDao.getAllOnce()
         syariahOverrideDao.clearAll()
         all.forEach { override ->
-            runSuspendCatching { cloudSyncRepository?.deleteCloudSyariahOverride(override.ticker) }
+            recordAndTryCloudDelete(CloudSyncRepository.COL_SYARIAH_OVERRIDES, override.ticker)
         }
         refreshSyariahOverridesInMemory()
         cacheDao.clearScreenerCache()
@@ -1866,7 +1903,7 @@ class StockRepository(
         portfolioDao.deleteById(id)
         clearExitBindingDedupPrefs(id)
         if (existing != null) {
-            runSuspendCatching { cloudSyncRepository?.deleteCloudPosition(existing.ticker, existing.createdAt) }
+            recordAndTryCloudDelete(CloudSyncRepository.COL_POSITIONS, "pos_${existing.ticker}_${existing.createdAt}")
         }
         SahamBotWidgetProvider.requestUpdate(context)
     }
@@ -2393,9 +2430,7 @@ class StockRepository(
             runSuspendCatching {
                 database.alertStatusLogDao().deleteByKey("PRICE_TARGET_${cleanTicker}_$id")
             }
-            runSuspendCatching {
-                cloudSyncRepository?.deleteCloudAlert(existing.ticker, existing.createdAt)
-            }
+            recordAndTryCloudDelete(CloudSyncRepository.COL_PRICE_ALERTS, "al_${existing.ticker}_${existing.createdAt}")
         }
     }
 
