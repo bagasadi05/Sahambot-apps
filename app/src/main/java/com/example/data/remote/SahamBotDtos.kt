@@ -155,7 +155,8 @@ data class HealthResponse(
     val service: String? = null,
     val version: String? = null,
     val syariahCount: Int? = null,
-    val serverTimeWib: String? = null
+    val serverTimeWib: String? = null,
+    val overlayFlags: Map<String, Boolean>? = null
 )
 
 @Immutable
@@ -499,7 +500,8 @@ data class TrackerRecordRequest(
     val rawPower: Int? = null,
     val vetoReasons: List<String>? = null,
     val appRegime: String? = null,
-    val schemaVersion: String = "1.1"
+    val schemaVersion: String = "1.1",
+    val overlaySnapshot: String? = null
 )
 
 @Immutable
@@ -716,4 +718,55 @@ data class AlphaWarehouseStatusDto(
     @Json(name = "foreign_flow_rows") val foreignFlowRows: Int = 0,
     @Json(name = "corporate_catalysts_archived") val corporateCatalystsArchived: Int = 0,
     @Json(name = "checked_at_wib") val checkedAtWib: String? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class StockbitBrokerTrendDto(
+    val schemaVersion: String? = "1.0",
+    val ticker: String = "",
+    val daysRequested: Int = 5,
+    val dataStatus: String? = null,
+    val sessionsAvailable: Int = 0,
+    val accSessionsCount: Int = 0,
+    val distSessionsCount: Int = 0,
+    val cumulativeNetForeignIdr: Double? = null,
+    val top3ConsistencyPct: Double? = null,
+    val latestBrokerAvgPrice: Double? = null,
+    val trendLabel: String? = null,
+    val summaryNote: String? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class ForensicFundamentalDto(
+    val schemaVersion: String? = "1.0",
+    val ticker: String = "",
+    val sector: String? = null,
+    val isFinancialSector: Boolean? = null,
+    val dataStatus: String? = null,
+    val availableMetricsCount: Int = 0,
+    val totalMetricsCount: Int = 5,
+    val operatingCashflowIdr: Double? = null,
+    val netIncomeTtmIdr: Double? = null,
+    val ocfToNetIncomeRatio: Double? = null,
+    val freeCashflowIdr: Double? = null,
+    val payoutRatioPct: Double? = null,
+    val dividendToFcfPct: Double? = null,
+    val ebitIdr: Double? = null,
+    val ebitdaIdr: Double? = null,
+    val interestExpenseIdr: Double? = null,
+    val interestCoverageRatio: Double? = null,
+    val totalDebtIdr: Double? = null,
+    val netDebtToEbitda: Double? = null,
+    val roePct: Double? = null,
+    val npmPct: Double? = null,
+    val per: Double? = null,
+    val pbv: Double? = null,
+    val sectorMedianPer: Double? = null,
+    val sectorMedianPbv: Double? = null,
+    val sectorMedianRoe: Double? = null,
+    val relativePerDiscountPct: Double? = null,
+    val relativePbvDiscountPct: Double? = null,
+    val fetchedAt: String? = null
 )

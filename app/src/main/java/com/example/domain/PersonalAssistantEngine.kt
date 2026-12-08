@@ -23,6 +23,15 @@ enum class AssistantAction(
 }
 
 @Immutable
+data class AssistantOverlayWarning(
+    val level: Int,
+    val severity: String,
+    val category: String,
+    val title: String,
+    val explanation: String
+)
+
+@Immutable
 data class AssistantStockDirective(
     val ticker: String,
     val action: AssistantAction,
@@ -40,7 +49,9 @@ data class AssistantStockDirective(
     val positionAvgEntryIdr: Double? = null,
     val unrealizedPnlPct: Double? = null,
     val unrealizedPnlIdr: Double? = null,
-    val originalVerdict: String? = null
+    val originalVerdict: String? = null,
+    val overlayWarnings: List<AssistantOverlayWarning> = emptyList(),
+    val overlayShadowMode: Boolean = true
 )
 
 @Immutable
@@ -138,14 +149,22 @@ object PersonalAssistantEngine {
         tacticalCandidate: TacticalCandidate? = null,
         capitalIdr: Double = DEFAULT_CAPITAL_IDR,
         riskPerTradePct: Double = DEFAULT_RISK_PCT,
-        regime: RegimeResponse? = null
+        regime: RegimeResponse? = null,
+        bandarOverlay: BandarOverlayResult? = null,
+        forensicReport: ForensicQualityReport? = null,
+        liquidityGuard: LiquidityGuardResult? = null,
+        shadowMode: Boolean = true
     ): AssistantStockDirective = evaluateStockDirective(
         detail = detail,
         openPosition = aggregatePositionsForTicker(openPositions, detail.ticker),
         tacticalCandidate = tacticalCandidate,
         capitalIdr = capitalIdr,
         riskPerTradePct = riskPerTradePct,
-        regime = regime
+        regime = regime,
+        bandarOverlay = bandarOverlay,
+        forensicReport = forensicReport,
+        liquidityGuard = liquidityGuard,
+        shadowMode = shadowMode
     )
 
     fun evaluateStockDirective(
@@ -154,7 +173,11 @@ object PersonalAssistantEngine {
         tacticalCandidate: TacticalCandidate? = null,
         capitalIdr: Double = DEFAULT_CAPITAL_IDR,
         riskPerTradePct: Double = DEFAULT_RISK_PCT,
-        regime: RegimeResponse? = null
+        regime: RegimeResponse? = null,
+        bandarOverlay: BandarOverlayResult? = null,
+        forensicReport: ForensicQualityReport? = null,
+        liquidityGuard: LiquidityGuardResult? = null,
+        shadowMode: Boolean = true
     ): AssistantStockDirective {
         val ticker = normalizeTicker(detail.ticker).ifEmpty { detail.ticker.trim().uppercase() }
         val originalVerdict = detail.cek?.verdict
@@ -182,8 +205,14 @@ object PersonalAssistantEngine {
             openPosition.entryPrice.isFinite() &&
             openPosition.entryPrice > 0.0
 
-        if (isHolding) {
-            return evaluateHoldingBranch(
+        val overlayWarnings = buildOverlayWarnings(
+            bandarOverlay = bandarOverlay,
+            forensicReport = forensicReport,
+            liquidityGuard = liquidityGuard
+        )
+
+        val baseDirective = if (isHolding) {
+            evaluateHoldingBranch(
                 ticker = ticker,
                 detail = detail,
                 position = openPosition!!,
@@ -195,26 +224,120 @@ object PersonalAssistantEngine {
                 nonRegimeVetoReasons = nonRegimeVetoReasons,
                 vetoReasons = vetoReasons
             )
+        } else {
+            evaluateNonHoldingBranch(
+                ticker = ticker,
+                detail = detail,
+                tacticalCandidate = tacticalCandidate,
+                capitalIdr = capitalIdr,
+                riskPerTradePct = riskPerTradePct,
+                regime = regime,
+                currentPrice = currentPrice,
+                originalVerdict = originalVerdict,
+                verdictBuy = verdictBuy,
+                verdictAvoid = verdictAvoid,
+                vetoCapped = vetoCapped,
+                nonRegimeFatalVeto = nonRegimeFatalVeto,
+                regimeOnlyVeto = regimeOnlyVeto,
+                nonRegimeVetoReasons = nonRegimeVetoReasons,
+                vetoReasons = vetoReasons,
+                isFca = isFca
+            )
         }
 
-        return evaluateNonHoldingBranch(
-            ticker = ticker,
-            detail = detail,
-            tacticalCandidate = tacticalCandidate,
-            capitalIdr = capitalIdr,
-            riskPerTradePct = riskPerTradePct,
-            regime = regime,
-            currentPrice = currentPrice,
-            originalVerdict = originalVerdict,
-            verdictBuy = verdictBuy,
-            verdictAvoid = verdictAvoid,
-            vetoCapped = vetoCapped,
-            nonRegimeFatalVeto = nonRegimeFatalVeto,
-            regimeOnlyVeto = regimeOnlyVeto,
-            nonRegimeVetoReasons = nonRegimeVetoReasons,
-            vetoReasons = vetoReasons,
-            isFca = isFca
+        // Shadow Mode invariant (v23.1–v23.2): NEVER mutate v1 verdict, action, or lot sizing.
+        return baseDirective.copy(
+            overlayWarnings = overlayWarnings,
+            overlayShadowMode = shadowMode
         )
+    }
+
+    /**
+     * Builds deterministic v23.1 overlay warnings ordered by Master Plan Section 5.1 hierarchy:
+     * Level 1 (Liquidity/Safety CRITICAL/CAUTION) -> Level 3 (Bandar HIGH/MEDIUM) -> Level 4 (Forensic MEDIUM).
+     * Capped at top 3 warnings so PersonalAssistantDirectiveCard stays focused and readable.
+     */
+    fun buildOverlayWarnings(
+        bandarOverlay: BandarOverlayResult? = null,
+        forensicReport: ForensicQualityReport? = null,
+        liquidityGuard: LiquidityGuardResult? = null
+    ): List<AssistantOverlayWarning> {
+        val list = mutableListOf<AssistantOverlayWarning>()
+
+        // Level 1: Hard Tradeability & Safety (Liquidity / FCA / UMA / ARB Gap)
+        if (liquidityGuard != null) {
+            when (liquidityGuard.severity) {
+                LiquiditySeverity.CRITICAL -> {
+                    list += AssistantOverlayWarning(
+                        level = 1,
+                        severity = "CRITICAL",
+                        category = "LIQUIDITY",
+                        title = liquidityGuard.alertTitle ?: LiquidityTradeabilityGuard.MERGED_CRITICAL_TITLE,
+                        explanation = liquidityGuard.explanation
+                    )
+                }
+                LiquiditySeverity.CAUTION -> {
+                    list += AssistantOverlayWarning(
+                        level = 1,
+                        severity = "CAUTION",
+                        category = "LIQUIDITY",
+                        title = liquidityGuard.alertTitle ?: "Waspada Likuiditas & Spread",
+                        explanation = liquidityGuard.explanation
+                    )
+                }
+                LiquiditySeverity.OK -> Unit
+            }
+        }
+
+        // Level 3: Bandarmologi 3D/5D
+        if (bandarOverlay != null) {
+            if (bandarOverlay.isSevereDistribution) {
+                list += AssistantOverlayWarning(
+                    level = 3,
+                    severity = "HIGH",
+                    category = "BANDAR",
+                    title = "Distribusi Berat Broker 3D/5D",
+                    explanation = bandarOverlay.explanation
+                )
+            } else if (bandarOverlay.isProfitTakingRisk && !bandarOverlay.avgPriceCautionNote.isNullOrBlank()) {
+                list += AssistantOverlayWarning(
+                    level = 3,
+                    severity = "MEDIUM",
+                    category = "BANDAR",
+                    title = "Harga Jauh Di Atas Avg Broker",
+                    explanation = bandarOverlay.avgPriceCautionNote
+                )
+            }
+        }
+
+        // Level 4: Forensic Fundamental (>= 2 red flags)
+        if (forensicReport != null &&
+            forensicReport.dataStatus != DataAvailabilityStatus.UNAVAILABLE &&
+            forensicReport.redFlags.size >= 2
+        ) {
+            list += AssistantOverlayWarning(
+                level = 4,
+                severity = "MEDIUM",
+                category = "FORENSIC",
+                title = "Forensik Fundamental: ${forensicReport.redFlags.size} Red Flag (Grade ${forensicReport.grade.name})",
+                explanation = forensicReport.explanation
+            )
+        }
+
+        return list
+            .sortedWith(
+                compareBy<AssistantOverlayWarning> { it.level }
+                    .thenBy { overlaySeverityRank(it.severity) }
+            )
+            .take(3)
+    }
+
+    private fun overlaySeverityRank(severity: String): Int = when (severity.uppercase()) {
+        "CRITICAL" -> 0
+        "HIGH" -> 1
+        "MEDIUM" -> 2
+        "CAUTION" -> 3
+        else -> 4
     }
 
     fun buildDailyActionPlan(

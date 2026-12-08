@@ -112,7 +112,11 @@ data class UserSettings(
     val layakAlarmEnabled: Boolean = true,
     val layakAlarmInsistent: Boolean = true,
     val layakAlarmIncludeTactical: Boolean = false,
-    val liveMonitorServiceEnabled: Boolean = false
+    val liveMonitorServiceEnabled: Boolean = false,
+    val overlayBandarEnabled: Boolean = true,
+    val overlayForensicEnabled: Boolean = true,
+    val overlayLiquidityEnabled: Boolean = true,
+    val overlayShadowMode: Boolean = true
 ) {
     val effectiveFreeBalanceIdr: Double
         get() = if (freeBalanceIdr > 0.0) freeBalanceIdr else defaultCapitalIdr
@@ -152,6 +156,10 @@ class SettingsDataStore(private val context: Context) {
         val LAYAK_ALARM_INCLUDE_TACTICAL = booleanPreferencesKey("layak_alarm_include_tactical")
         val LIVE_MONITOR_SERVICE_ENABLED = booleanPreferencesKey("live_monitor_service_enabled")
         val LAYAK_ALARM_LEDGER_JSON = stringPreferencesKey("layak_alarm_ledger_json")
+        val OVERLAY_BANDAR_ENABLED = booleanPreferencesKey("overlay_bandar_enabled")
+        val OVERLAY_FORENSIC_ENABLED = booleanPreferencesKey("overlay_forensic_enabled")
+        val OVERLAY_LIQUIDITY_ENABLED = booleanPreferencesKey("overlay_liquidity_enabled")
+        val OVERLAY_SHADOW_MODE = booleanPreferencesKey("overlay_shadow_mode")
     }
 
     private val decryptedSecretCache = ConcurrentHashMap<String, Pair<String, String>>()
@@ -237,7 +245,11 @@ class SettingsDataStore(private val context: Context) {
                 layakAlarmEnabled = prefs[Keys.LAYAK_ALARM_ENABLED] ?: true,
                 layakAlarmInsistent = prefs[Keys.LAYAK_ALARM_INSISTENT] ?: true,
                 layakAlarmIncludeTactical = prefs[Keys.LAYAK_ALARM_INCLUDE_TACTICAL] ?: false,
-                liveMonitorServiceEnabled = prefs[Keys.LIVE_MONITOR_SERVICE_ENABLED] ?: false
+                liveMonitorServiceEnabled = prefs[Keys.LIVE_MONITOR_SERVICE_ENABLED] ?: false,
+                overlayBandarEnabled = prefs[Keys.OVERLAY_BANDAR_ENABLED] ?: true,
+                overlayForensicEnabled = prefs[Keys.OVERLAY_FORENSIC_ENABLED] ?: true,
+                overlayLiquidityEnabled = prefs[Keys.OVERLAY_LIQUIDITY_ENABLED] ?: true,
+                overlayShadowMode = prefs[Keys.OVERLAY_SHADOW_MODE] ?: true
             )
         }
         .distinctUntilChanged()
@@ -336,6 +348,28 @@ class SettingsDataStore(private val context: Context) {
             }
             if (liveMonitorEnabled != null) {
                 prefs[Keys.LIVE_MONITOR_SERVICE_ENABLED] = liveMonitorEnabled
+            }
+        }
+    }
+
+    suspend fun setOverlayConfig(
+        bandarEnabled: Boolean? = null,
+        forensicEnabled: Boolean? = null,
+        liquidityEnabled: Boolean? = null,
+        shadowMode: Boolean? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            if (bandarEnabled != null) {
+                prefs[Keys.OVERLAY_BANDAR_ENABLED] = bandarEnabled
+            }
+            if (forensicEnabled != null) {
+                prefs[Keys.OVERLAY_FORENSIC_ENABLED] = forensicEnabled
+            }
+            if (liquidityEnabled != null) {
+                prefs[Keys.OVERLAY_LIQUIDITY_ENABLED] = liquidityEnabled
+            }
+            if (shadowMode != null) {
+                prefs[Keys.OVERLAY_SHADOW_MODE] = shadowMode
             }
         }
     }

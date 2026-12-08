@@ -175,6 +175,10 @@ fun SettingsScreen(
     onLayakAlarmIncludeTacticalChanged: (Boolean) -> Unit = {},
     onLiveMonitorServiceEnabledChanged: (Boolean) -> Unit = {},
     onTestLayakAlarm: () -> Unit = {},
+    onOverlayBandarChanged: (Boolean) -> Unit = {},
+    onOverlayForensicChanged: (Boolean) -> Unit = {},
+    onOverlayLiquidityChanged: (Boolean) -> Unit = {},
+    onOverlayShadowModeChanged: (Boolean) -> Unit = {},
     stockbitStatus: StockbitStatusDto? = uiState.stockbitStatus,
     isCheckingStockbit: Boolean = uiState.isCheckingStockbit,
     onSaveStockbitToken: ((String) -> Unit)? = null,
@@ -1732,6 +1736,178 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
                         Text("Bersihkan Cache Data", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    }
+                }
+            }
+        }
+
+        item(key = "settings_card_overlay_flags") {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f)),
+                modifier = Modifier.testTag("settings_overlay_flags_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Overlay Analisis & Shadow Mode (v23.1)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Kill-switch lokal untuk overlay aditif tanpa menyentuh verdict v1.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Bandarmologi 3D/5D", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Tren akumulasi/distribusi broker & foreign flow 5 sesi",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.overlayBandarEnabled,
+                            onCheckedChange = onOverlayBandarChanged,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = EmeraldBullish,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_overlay_bandar_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Forensik Fundamental", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Cek kas OCF/FCF, payout, utang & valuasi vs median sektor",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.overlayForensicEnabled,
+                            onCheckedChange = onOverlayForensicChanged,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = EmeraldBullish,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_overlay_forensic_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Guard Likuiditas", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Peringatan ADTV 20D tipis, spread lebar & papan FCA/UMA",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.overlayLiquidityEnabled,
+                            onCheckedChange = onOverlayLiquidityChanged,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = EmeraldBullish,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_overlay_liquidity_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Shadow Mode (Advisory-Only)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Tampilkan warning & catat log counterfactual tanpa mengubah verdict/lot v1",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.overlayShadowMode,
+                            onCheckedChange = onOverlayShadowModeChanged,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = WarmAmber,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_overlay_shadow_switch")
+                        )
                     }
                 }
             }

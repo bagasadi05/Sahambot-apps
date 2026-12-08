@@ -1,11 +1,13 @@
 package com.example.data.remote
 
+import com.example.domain.ForensicQualityEvaluator
 import com.example.domain.RawBar
 import com.squareup.moshi.JsonClass
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
 import retrofit2.http.GET
@@ -265,6 +267,7 @@ data class YahooSummaryDetail(
     val forwardPE: YahooRawValue? = null,
     val dividendYield: YahooRawValue? = null,
     val trailingAnnualDividendYield: YahooRawValue? = null,
+    val payoutRatio: YahooRawValue? = null,
     val marketCap: YahooRawValue? = null,
     val fiftyTwoWeekHigh: YahooRawValue? = null,
     val fiftyTwoWeekLow: YahooRawValue? = null,
@@ -285,6 +288,9 @@ data class YahooFinancialData(
     val profitMargins: YahooRawValue? = null,
     val freeCashflow: YahooRawValue? = null,
     val operatingCashflow: YahooRawValue? = null,
+    val ebitda: YahooRawValue? = null,
+    val totalDebt: YahooRawValue? = null,
+    val totalCash: YahooRawValue? = null,
     val revenueGrowth: YahooRawValue? = null,
     val earningsGrowth: YahooRawValue? = null,
     val financialCurrency: String? = null
@@ -299,7 +305,10 @@ data class YahooIncomeStatementHistory(
 data class YahooIncomeStatement(
     val endDate: YahooRawValue? = null,
     val totalRevenue: YahooRawValue? = null,
-    val netIncome: YahooRawValue? = null
+    val netIncome: YahooRawValue? = null,
+    val ebit: YahooRawValue? = null,
+    val operatingIncome: YahooRawValue? = null,
+    val interestExpense: YahooRawValue? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -384,6 +393,7 @@ data class StockEventsBundle(
 
 object YahooFinanceMapper {
     private val jakartaTz: TimeZone = TimeZone.getTimeZone("Asia/Jakarta")
+    private val rawSummaryByDtoIdentity = ConcurrentHashMap<Int, YahooQuoteSummaryResult>()
 
     fun toOhlcvCandles(
         result: YahooChartResult,
@@ -776,7 +786,7 @@ object YahooFinanceMapper {
         val noteParts = mutableListOf("Sumber otomatis Yahoo Finance ($currency)")
         if (sectorNote != null) noteParts.add(sectorNote)
 
-        return FundamentalDto(
+        val dto = FundamentalDto(
             currency = currency,
             per = per,
             forwardPer = forwardPer,
@@ -793,6 +803,160 @@ object YahooFinanceMapper {
             highlights = highlights,
             bankRatios = null,
             quarterly = quarterly
+        )
+        if (rawSummaryByDtoIdentity.size >= 64) {
+            rawSummaryByDtoIdentity.clear()
+        }
+        rawSummaryByDtoIdentity[System.identityHashCode(dto)] = summary
+        return dto
+    }
+
+    fun findRawSummaryFor(fundamental: FundamentalDto): YahooQuoteSummaryResult? =
+        rawSummaryByDtoIdentity[System.identityHashCode(fundamental)]
+
+    /**
+     * Maps Yahoo Finance quoteSummary payload into backward-compatible [ForensicFundamentalDto]
+     * for Standalone mode (using operatingCashflow, netIncome, totalDebt, payoutRatio, ebitda).
+     */
+    fun toForensicFundamentalDto(
+        ticker: String,
+        summary: YahooQuoteSummaryResult,
+        sectorFallback: String? = null
+    ): ForensicFundamentalDto {
+        val cleanTicker = ticker.trim().uppercase(Locale.US).removeSuffix(".JK")
+        val sd = summary.summaryDetail
+        val ks = summary.defaultKeyStatistics
+        val fd = summary.financialData
+        val profile = summary.assetProfile
+        val sector = profile?.sector?.takeIf { it.isNotBlank() } ?: sectorFallback
+        val isFinancial = ForensicQualityEvaluator.isFinancialSector(
+            sector = sector,
+            industry = profile?.industry
+        )
+
+        val ocf = fd?.operatingCashflow?.raw?.takeIf { it.isFinite() }
+        val fcf = fd?.freeCashflow?.raw?.takeIf { it.isFinite() }
+        val payoutRatioPct = sd?.payoutRatio?.raw?.takeIf { it.isFinite() && it >= 0.0 }?.times(100.0)
+        val ebitda = fd?.ebitda?.raw?.takeIf { it.isFinite() }
+        val latestBalance = summary.balanceSheetHistoryQuarterly?.balanceSheetStatements?.firstOrNull()
+        val totalDebt = fd?.totalDebt?.raw?.takeIf { it.isFinite() && it >= 0.0 }
+            ?: latestBalance?.totalDebt?.raw?.takeIf { it.isFinite() && it >= 0.0 }
+            ?: latestBalance?.longTermDebt?.raw?.takeIf { it.isFinite() && it >= 0.0 }
+        val totalCash = fd?.totalCash?.raw?.takeIf { it.isFinite() && it >= 0.0 }
+
+        val qStmts = summary.incomeStatementHistoryQuarterly?.incomeStatementHistory.orEmpty().take(4)
+        val qNetIncomes = qStmts.mapNotNull { it.netIncome?.raw?.takeIf { v -> v.isFinite() } }
+        val netIncomeTtm = if (qNetIncomes.isNotEmpty()) qNetIncomes.sum() else null
+
+        val qEbits = qStmts.mapNotNull { (it.ebit?.raw ?: it.operatingIncome?.raw)?.takeIf { v -> v.isFinite() } }
+        val ebitTtm = if (qEbits.isNotEmpty()) qEbits.sum() else null
+
+        val qIntExps = qStmts.mapNotNull { it.interestExpense?.raw?.takeIf { v -> v.isFinite() } }
+        val interestExpTtm = if (qIntExps.isNotEmpty()) qIntExps.sum() else null
+
+        val ocfToNi = if (ocf != null && netIncomeTtm != null && kotlin.math.abs(netIncomeTtm) > 1.0) {
+            ocf / netIncomeTtm
+        } else null
+        val icr = if (ebitTtm != null && interestExpTtm != null && kotlin.math.abs(interestExpTtm) > 1.0) {
+            ebitTtm / kotlin.math.abs(interestExpTtm)
+        } else null
+        val netDebtToEbitda = if (totalDebt != null && ebitda != null && ebitda > 1.0) {
+            val netDebt = if (totalCash != null) totalDebt - totalCash else totalDebt
+            netDebt / ebitda
+        } else null
+
+        val roePct = fd?.returnOnEquity?.raw?.takeIf { it.isFinite() }?.times(100.0)
+        val npmPct = fd?.profitMargins?.raw?.takeIf { it.isFinite() }?.times(100.0)
+        val per = sd?.trailingPE?.raw?.takeIf { it.isFinite() }
+        val pbv = ks?.priceToBook?.raw?.takeIf { it.isFinite() }
+
+        val available = if (isFinancial) {
+            listOf(roePct != null, pbv != null, npmPct != null).count { it }
+        } else {
+            listOf(
+                ocfToNi != null || (ocf != null && netIncomeTtm != null),
+                fcf != null,
+                payoutRatioPct != null,
+                icr != null || netDebtToEbitda != null,
+                false // sector median unavailable in pure single-ticker standalone
+            ).count { it }
+        }
+        val totalMetrics = if (isFinancial) 3 else 5
+        val dataStatus = when {
+            available >= 3 -> "COMPLETE"
+            available in 1..2 -> "PARTIAL"
+            else -> "UNAVAILABLE"
+        }
+
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'+07:00'", Locale.US).apply { timeZone = jakartaTz }
+        return ForensicFundamentalDto(
+            schemaVersion = "1.0",
+            ticker = cleanTicker,
+            sector = sector,
+            isFinancialSector = isFinancial,
+            dataStatus = dataStatus,
+            availableMetricsCount = available,
+            totalMetricsCount = totalMetrics,
+            operatingCashflowIdr = ocf,
+            netIncomeTtmIdr = netIncomeTtm,
+            ocfToNetIncomeRatio = ocfToNi,
+            freeCashflowIdr = fcf,
+            payoutRatioPct = payoutRatioPct,
+            dividendToFcfPct = null,
+            ebitIdr = ebitTtm,
+            ebitdaIdr = ebitda,
+            interestExpenseIdr = interestExpTtm,
+            interestCoverageRatio = icr,
+            totalDebtIdr = totalDebt,
+            netDebtToEbitda = netDebtToEbitda,
+            roePct = roePct,
+            npmPct = npmPct,
+            per = per,
+            pbv = pbv,
+            fetchedAt = sdf.format(Date())
+        )
+    }
+
+    /**
+     * Best-effort fallback mapping from an already-cached [FundamentalDto] when raw quoteSummary is unavailable.
+     */
+    fun toForensicFundamentalDtoFromFundamental(
+        ticker: String,
+        fundamental: FundamentalDto,
+        sectorFallback: String? = null
+    ): ForensicFundamentalDto {
+        val cleanTicker = ticker.trim().uppercase(Locale.US).removeSuffix(".JK")
+        val isFinancial = ForensicQualityEvaluator.isFinancialSector(sector = sectorFallback)
+        val fcf = if (fundamental.fcfYieldPct != null && fundamental.marketCapIdr != null &&
+            fundamental.fcfYieldPct.isFinite() && fundamental.marketCapIdr.isFinite() && fundamental.marketCapIdr > 0.0
+        ) {
+            (fundamental.fcfYieldPct / 100.0) * fundamental.marketCapIdr
+        } else null
+
+        val available = if (isFinancial) {
+            listOf(fundamental.roePct != null, fundamental.pbv != null, fundamental.npmPct != null).count { it }
+        } else {
+            listOf(fcf != null).count { it }
+        }
+        val totalMetrics = if (isFinancial) 3 else 5
+        val dataStatus = when {
+            available >= 3 -> "COMPLETE"
+            available in 1..2 -> "PARTIAL"
+            else -> "UNAVAILABLE"
+        }
+        return ForensicFundamentalDto(
+            schemaVersion = "1.0",
+            ticker = cleanTicker,
+            sector = sectorFallback,
+            isFinancialSector = isFinancial,
+            dataStatus = dataStatus,
+            availableMetricsCount = available,
+            totalMetricsCount = totalMetrics,
+            freeCashflowIdr = fcf,
+            roePct = fundamental.roePct,
+            npmPct = fundamental.npmPct,
+            per = fundamental.per,
+            pbv = fundamental.pbv
         )
     }
 }

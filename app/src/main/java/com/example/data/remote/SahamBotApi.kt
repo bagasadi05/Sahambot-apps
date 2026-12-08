@@ -71,4 +71,15 @@ interface SahamBotApi {
 
     @GET("report/warehouse-status")
     suspend fun getAlphaWarehouseStatus(): AlphaWarehouseStatusDto
+
+    @GET("api/stockbit/broker-trend/{ticker}")
+    suspend fun getStockbitBrokerTrend(
+        @Path("ticker") ticker: String,
+        @Query("days") days: Int = 5
+    ): StockbitBrokerTrendDto
+
+    @GET("api/stocks/{ticker}/forensic")
+    suspend fun getStockForensic(
+        @Path("ticker") ticker: String
+    ): ForensicFundamentalDto
 }

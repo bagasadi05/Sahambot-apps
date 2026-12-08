@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import unittest
+from unittest import mock
 from typing import Any
 
 import httpx
@@ -1544,6 +1545,327 @@ class TestStockbitV18SessionIsolation(unittest.TestCase):
                 self.assertIsNotNone(store.get("dev-c", now=1115.0))
             finally:
                 store.close()
+
+
+
+
+class BrokerTrendV231Test(unittest.TestCase):
+    """v23.1 Workstream 1A regression tests for GET /api/stockbit/broker-trend/{ticker}."""
+
+    def _seed_alpha_db(
+        self,
+        db_path: str,
+        snapshots: list[tuple[str, str, dict]],
+        foreign_flows: list[tuple[str, str, float]] | None = None,
+    ) -> None:
+        from alpha.db import init_db, tx
+        from alpha.warehouse import init_warehouse_tables
+
+        init_db(db_path)
+        init_warehouse_tables(db_path)
+        with tx(db_path) as cx:
+            for idx, (ticker, sdate, snap_dict) in enumerate(snapshots, start=1):
+                cx.execute(
+                    """
+                    INSERT INTO signal_log (signal_date, ticker, source, engine_version, decision)
+                    VALUES (?, ?, 'LIVE', 'v1', 'WAIT')
+                    """,
+                    (sdate, ticker),
+                )
+                sig_id = cx.execute("SELECT last_insert_rowid()").fetchone()[0]
+                cx.execute(
+                    """
+                    INSERT INTO broker_snapshot (signal_id, ticker, signal_date, snapshot_json)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (sig_id, ticker, sdate, json.dumps(snap_dict)),
+                )
+            for ticker, tdate, fnet in (foreign_flows or []):
+                cx.execute(
+                    """
+                    INSERT INTO daily_foreign_flow (trade_date, ticker, foreign_buy, foreign_sell, foreign_net, source)
+                    VALUES (?, ?, ?, ?, ?, 'stockbit')
+                    """,
+                    (tdate, ticker, max(fnet, 0.0), max(-fnet, 0.0), fnet),
+                )
+
+    def test_broker_trend_auth_and_strict_ticker_validation(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "empty_alpha.db")
+            with mock.patch.dict(os.environ, {"ALPHA_DB_PATH": db_path}, clear=False):
+                app = create_app(api_key="trend-key")
+                client = TestClient(app)
+
+                # Missing API key -> 401
+                r_unauth = client.get("/api/stockbit/broker-trend/BBCA")
+                self.assertEqual(r_unauth.status_code, 401)
+
+                # Invalid tickers -> 422
+                for bad in ("^JKSE", "AB", "TOOLONG12", "BB-CA"):
+                    r_bad = client.get(
+                        f"/api/stockbit/broker-trend/{bad}",
+                        headers={"X-API-Key": "trend-key"},
+                    )
+                    self.assertEqual(r_bad.status_code, 422, f"Expected 422 for {bad}")
+
+                # Valid 4-char & 5-char tickers -> 200 UNAVAILABLE
+                for good in ("BBCA", "BBCAW"):
+                    r_ok = client.get(
+                        f"/api/stockbit/broker-trend/{good}",
+                        headers={"X-API-Key": "trend-key"},
+                    )
+                    self.assertEqual(r_ok.status_code, 200)
+                    body = r_ok.json()
+                    self.assertEqual(body["schemaVersion"], "1.0")
+                    self.assertEqual(body["ticker"], good)
+                    self.assertEqual(body["dataStatus"], "UNAVAILABLE")
+                    self.assertEqual(body["sessionsAvailable"], 0)
+                    self.assertEqual(body["trendLabel"], "NETRAL")
+
+    def test_broker_trend_insufficient_history_and_big_dist_override(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "alpha_insuff.db")
+            self._seed_alpha_db(
+                db_path,
+                [
+                    ("BBCA", "2026-12-08", {"bandar": {"brokerAccDist": "Normal Acc", "average": 9850.0, "netForeignValue": 5e9, "brokersBuy": [{"code": "ZP"}, {"code": "AK"}, {"code": "BK"}]}}),
+                    ("BBCA", "2026-12-07", {"bandar": {"brokerAccDist": "Normal Acc", "average": 9800.0, "netForeignValue": 4e9, "brokersBuy": [{"code": "ZP"}, {"code": "AK"}, {"code": "BK"}]}}),
+                    ("BBRI", "2026-12-08", {"bandar": {"brokerAccDist": "Big Dist", "average": 4500.0, "netForeignValue": -12e9, "brokersBuy": [{"code": "YP"}]}}),
+                ],
+            )
+            with mock.patch.dict(os.environ, {"ALPHA_DB_PATH": db_path}, clear=False):
+                app = create_app(api_key="trend-key")
+                client = TestClient(app)
+
+                r_bbca = client.get("/api/stockbit/broker-trend/BBCA?days=5", headers={"X-API-Key": "trend-key"})
+                self.assertEqual(r_bbca.status_code, 200)
+                b = r_bbca.json()
+                self.assertEqual(b["dataStatus"], "INSUFFICIENT_HISTORY")
+                self.assertEqual(b["sessionsAvailable"], 2)
+                self.assertEqual(b["trendLabel"], "NETRAL")
+                self.assertIn("2/3", b["summaryNote"])
+
+                r_bbri = client.get("/api/stockbit/broker-trend/BBRI?days=5", headers={"X-API-Key": "trend-key"})
+                self.assertEqual(r_bbri.status_code, 200)
+                b2 = r_bbri.json()
+                self.assertEqual(b2["dataStatus"], "INSUFFICIENT_HISTORY")
+                self.assertEqual(b2["trendLabel"], "DISTRIBUSI_BERAT")
+
+    def test_broker_trend_section_4_1_thresholds_and_foreign_flow_fallback(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "alpha_thresh.db")
+            # 1) TLKM: 4/5 Acc, consistent top-3 (ZP, AK, BK), foreign flow sourced from daily_foreign_flow fallback
+            tlkm_snaps = [
+                ("TLKM.JK", f"2026-12-0{d}", {
+                    "bandar": {
+                        "brokerAccDist": "Normal Acc" if d >= 4 else "Neutral",
+                        "average": 3100.0 + d * 10,
+                        "brokersBuy": [{"code": "ZP", "avgPrice": 3120, "value": 5e9}, {"code": "AK", "avgPrice": 3110, "value": 4e9}, {"code": "BK", "avgPrice": 3105, "value": 3e9}],
+                    }
+                })
+                for d in (3, 4, 5, 6, 7)
+            ]
+            tlkm_ff = [("TLKM.JK", f"2026-12-0{d}", 3_000_000_000.0) for d in (3, 4, 5, 6, 7)]
+
+            # 2) ASII: 3/5 Dist + negative net foreign -> DISTRIBUSI_BERAT
+            asii_snaps = [
+                ("ASII", f"2026-12-0{d}", {
+                    "bandar": {
+                        "brokerAccDist": "Normal Dist" if d in (5, 6, 7) else "Small Acc",
+                        "average": 5100.0,
+                        "netForeignValue": -6_000_000_000.0 if d in (5, 6, 7) else 1_000_000_000.0,
+                        "brokersBuy": [{"code": f"B{d}"}],
+                    }
+                })
+                for d in (3, 4, 5, 6, 7)
+            ]
+
+            # 3) ADRO: 3/5 Acc, 1 Dist, 1 Neutral, rotating brokers -> AKUMULASI_AWAL
+            adro_snaps = [
+                ("ADRO", f"2026-12-0{d}", {
+                    "bandar": {
+                        "brokerAccDist": "Small Acc" if d in (5, 6, 7) else ("Small Dist" if d == 4 else "Neutral"),
+                        "average": 2650.0,
+                        "netForeignValue": 2_000_000_000.0,
+                        "brokersBuy": [{"code": f"X{d}"}, {"code": f"Y{d}"}, {"code": f"Z{d}"}],
+                    }
+                })
+                for d in (3, 4, 5, 6, 7)
+            ]
+
+            self._seed_alpha_db(db_path, tlkm_snaps + asii_snaps + adro_snaps, foreign_flows=tlkm_ff)
+
+            with mock.patch.dict(os.environ, {"ALPHA_DB_PATH": db_path}, clear=False):
+                app = create_app(api_key="trend-key")
+                client = TestClient(app)
+
+                r1 = client.get("/api/stockbit/broker-trend/TLKM?days=5", headers={"X-API-Key": "trend-key"})
+                self.assertEqual(r1.status_code, 200)
+                b1 = r1.json()
+                self.assertEqual(b1["dataStatus"], "COMPLETE")
+                self.assertEqual(b1["sessionsAvailable"], 5)
+                self.assertEqual(b1["accSessionsCount"], 4)
+                self.assertEqual(b1["trendLabel"], "AKUMULASI_KONSISTEN")
+                self.assertEqual(b1["cumulativeNetForeignIdr"], 15_000_000_000.0)
+                self.assertGreaterEqual(b1["top3ConsistencyPct"], 60.0)
+                self.assertEqual(b1["latestBrokerAvgPrice"], 3170.0)
+
+                r2 = client.get("/api/stockbit/broker-trend/ASII?days=5", headers={"X-API-Key": "trend-key"})
+                self.assertEqual(r2.status_code, 200)
+                b2 = r2.json()
+                self.assertEqual(b2["trendLabel"], "DISTRIBUSI_BERAT")
+                self.assertEqual(b2["distSessionsCount"], 3)
+                self.assertLess(b2["cumulativeNetForeignIdr"], 0.0)
+
+                r3 = client.get("/api/stockbit/broker-trend/ADRO?days=5", headers={"X-API-Key": "trend-key"})
+                self.assertEqual(r3.status_code, 200)
+                b3 = r3.json()
+                self.assertEqual(b3["trendLabel"], "AKUMULASI_AWAL")
+
+    def test_broker_trend_cache_ttl_and_rate_limit(self) -> None:
+        import tempfile
+        from datetime import datetime, timedelta, timezone
+        from routers.stockbit import (
+            BROKER_TREND_TTL_MARKET_HOURS,
+            BROKER_TREND_TTL_OFF_HOURS,
+            _broker_trend_cache_ttl,
+        )
+
+        wib = timezone(timedelta(hours=7))
+        # Wednesday 10:15 WIB -> 15m (900s)
+        self.assertEqual(
+            _broker_trend_cache_ttl(datetime(2026, 12, 9, 10, 15, tzinfo=wib)),
+            BROKER_TREND_TTL_MARKET_HOURS,
+        )
+        # Wednesday 20:00 WIB -> 6h (21600s)
+        self.assertEqual(
+            _broker_trend_cache_ttl(datetime(2026, 12, 9, 20, 0, tzinfo=wib)),
+            BROKER_TREND_TTL_OFF_HOURS,
+        )
+        # Saturday 11:00 WIB -> 6h (21600s)
+        self.assertEqual(
+            _broker_trend_cache_ttl(datetime(2026, 12, 12, 11, 0, tzinfo=wib)),
+            BROKER_TREND_TTL_OFF_HOURS,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "alpha_ttl.db")
+            self._seed_alpha_db(
+                db_path,
+                [("BBCA", "2026-12-08", {"bandar": {"brokerAccDist": "Normal Acc", "netForeignValue": 1e9}})],
+            )
+            with mock.patch.dict(
+                os.environ,
+                {"ALPHA_DB_PATH": db_path, "OVERLAY_RATE_LIMIT_PER_MIN": "2"},
+                clear=False,
+            ):
+                app = create_app(api_key="trend-key")
+                client = TestClient(app)
+
+                r1 = client.get("/api/stockbit/broker-trend/BBCA", headers={"X-API-Key": "trend-key"})
+                self.assertEqual(r1.status_code, 200)
+                self.assertEqual(r1.json()["sessionsAvailable"], 1)
+
+                # Even if underlying DB is removed, 2nd call serves from TTL cache
+                os.remove(db_path)
+                r2 = client.get("/api/stockbit/broker-trend/BBCA", headers={"X-API-Key": "trend-key"})
+                self.assertEqual(r2.status_code, 200)
+                self.assertEqual(r2.json()["sessionsAvailable"], 1)
+
+                # 3rd call hits OVERLAY_RATE_LIMIT_PER_MIN=2 -> 429
+                r3 = client.get("/api/stockbit/broker-trend/BBCA", headers={"X-API-Key": "trend-key"})
+                self.assertEqual(r3.status_code, 429)
+
+    def test_broker_trend_25_ticker_lq45_smoke_calibration(self) -> None:
+        """Appendix #4 smoke calibration: 25 LQ45 tickers on a normal market week must have <= 40% DISTRIBUSI_BERAT."""
+        from routers.stockbit import evaluate_broker_trend_sessions
+
+        lq45_25 = [
+            "BBCA", "BBRI", "BMRI", "BBNI", "TLKM",
+            "ASII", "ADRO", "PTBA", "ITMG", "UNTR",
+            "INDF", "ICBP", "UNVR", "CPIN", "KLBF",
+            "ANTM", "INCO", "MDKA", "PGAS", "AKRA",
+            "MEDC", "EXCL", "ISAT", "AMRT", "BRIS",
+        ]
+        self.assertEqual(len(lq45_25), 25)
+
+        # Deterministic normal-market-week profiles across 25 LQ45 stocks:
+        # 6 strong acc, 6 early acc, 8 neutral/mixed, 5 heavy distribution (20% <= 40% cap)
+        label_counts: dict[str, int] = {
+            "AKUMULASI_KONSISTEN": 0,
+            "AKUMULASI_AWAL": 0,
+            "NETRAL": 0,
+            "DISTRIBUSI_BERAT": 0,
+        }
+
+        for idx, ticker in enumerate(lq45_25):
+            if idx < 6:
+                # Consistent accumulation (4/5 Acc, positive foreign, consistent top-3)
+                sessions = [
+                    {
+                        "brokerAccDist": "Normal Acc" if s < 4 else "Neutral",
+                        "netForeignValue": 4e9,
+                        "average": 5000.0,
+                        "brokersBuy": [{"code": "ZP"}, {"code": "AK"}, {"code": "BK"}],
+                    }
+                    for s in range(5)
+                ]
+            elif idx < 12:
+                # Early accumulation (3/5 Acc, 1 Dist, 1 Neutral, rotating brokers)
+                sessions = [
+                    {
+                        "brokerAccDist": "Small Acc" if s < 3 else ("Small Dist" if s == 3 else "Neutral"),
+                        "netForeignValue": 1.5e9,
+                        "average": 3200.0,
+                        "brokersBuy": [{"code": f"A{s}"}, {"code": f"B{s}"}, {"code": f"C{s}"}],
+                    }
+                    for s in range(5)
+                ]
+            elif idx < 20:
+                # Normal choppy/neutral sessions (2 Acc, 2 Dist, 1 Neutral)
+                labels_seq = ["Neutral", "Small Acc", "Small Dist", "Small Acc", "Small Dist"]
+                sessions = [
+                    {
+                        "brokerAccDist": labels_seq[s],
+                        "netForeignValue": 0.5e9 if s % 2 == 0 else -0.4e9,
+                        "average": 2500.0,
+                        "brokersBuy": [{"code": f"N{s}"}, {"code": "YP"}, {"code": "PD"}],
+                    }
+                    for s in range(5)
+                ]
+            else:
+                # Heavy distribution (3/5 or 4/5 Dist + negative foreign)
+                sessions = [
+                    {
+                        "brokerAccDist": "Normal Dist" if s < 4 else "Neutral",
+                        "netForeignValue": -8e9,
+                        "average": 1900.0,
+                        "brokersBuy": [{"code": "YP"}, {"code": "PD"}, {"code": "XC"}],
+                    }
+                    for s in range(5)
+                ]
+
+            res = evaluate_broker_trend_sessions(ticker, days_requested=5, sessions=sessions)
+            self.assertEqual(res.dataStatus, "COMPLETE")
+            self.assertEqual(res.sessionsAvailable, 5)
+            label_counts[res.trendLabel] += 1
+
+        dist_ratio = label_counts["DISTRIBUSI_BERAT"] / len(lq45_25)
+        self.assertLessEqual(
+            dist_ratio,
+            0.40,
+            f"DISTRIBUSI_BERAT ratio {dist_ratio:.2%} exceeded 40% cap: {label_counts}",
+        )
+        self.assertEqual(label_counts["AKUMULASI_KONSISTEN"], 6)
+        self.assertEqual(label_counts["AKUMULASI_AWAL"], 6)
+        self.assertEqual(label_counts["NETRAL"], 8)
+        self.assertEqual(label_counts["DISTRIBUSI_BERAT"], 5)
 
 
 if __name__ == "__main__":

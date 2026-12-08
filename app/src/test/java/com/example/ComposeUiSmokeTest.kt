@@ -45,7 +45,15 @@ import com.example.data.remote.StockbitKeystatsDto
 import com.example.data.remote.StockbitOrderbookDto
 import com.example.data.remote.StockbitStatusDto
 import com.example.domain.AssistantAction
+import com.example.domain.AssistantOverlayWarning
 import com.example.domain.AssistantStockDirective
+import com.example.domain.BandarOverlayResult
+import com.example.domain.BandarTrendLabel
+import com.example.domain.DataAvailabilityStatus
+import com.example.domain.ForensicGrade
+import com.example.domain.ForensicMetricStatus
+import com.example.domain.ForensicPillarCheck
+import com.example.domain.ForensicQualityReport
 import com.example.domain.DailyActionItem
 import com.example.domain.DailyActionPlan
 import com.example.domain.IdxIcSector
@@ -1531,6 +1539,251 @@ class ComposeUiSmokeTest {
         composeRule.onNodeWithTag("daily_action_plan_card").assertIsDisplayed()
         composeRule.onNodeWithText("Rencana Aksi Hari Ini").assertIsDisplayed()
         composeRule.onNodeWithText("Belum ada aksi mendesak hari ini.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `stock detail screen renders forensic quality card with completeness grade checklist valuation and bandar trend chip`() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "ASII",
+            name = "Astra International Tbk.",
+            sector = "Industrials",
+            board = "Main",
+            isSyariah = true,
+            asOf = "2026-12-09",
+            price = 5200.0,
+            changePercent = 1.4,
+            cek = CekDto(verdict = "BUY", points = 8)
+        )
+        val report = ForensicQualityReport(
+            ticker = "ASII",
+            sector = "Industrials",
+            isFinancialSector = false,
+            dataStatus = DataAvailabilityStatus.COMPLETE,
+            availableMetricsCount = 5,
+            totalMetricsCount = 5,
+            grade = ForensicGrade.A,
+            scorePct = 88,
+            checks = listOf(
+                ForensicPillarCheck("ocf_ni", "OCF / Laba Bersih", "1.12x", ForensicMetricStatus.HEALTHY, "Arus kas operasi mengonfirmasi laba."),
+                ForensicPillarCheck("fcf", "Free Cash Flow", "Rp 18,4 T", ForensicMetricStatus.HEALTHY, "FCF positif & sehat."),
+                ForensicPillarCheck("payout", "Payout Sustainability", "48%", ForensicMetricStatus.HEALTHY, "Dividen tertutup FCF."),
+                ForensicPillarCheck("debt", "Debt Service", "IC 7.2x", ForensicMetricStatus.HEALTHY, "Beban bunga sangat aman."),
+                ForensicPillarCheck("valuation", "Valuasi Relatif Sektor", "PER 6.8x", ForensicMetricStatus.HEALTHY, "Diskon 28% di bawah median sektor.")
+            ),
+            redFlags = emptyList(),
+            positives = listOf("Arus kas kuat"),
+            per = 6.8,
+            pbv = 1.05,
+            sectorMedianPer = 9.5,
+            sectorMedianPbv = 1.45,
+            relativePerDiscountPct = -28.0,
+            relativePbvDiscountPct = -27.5,
+            completenessLabel = "5/5 metrik tersedia",
+            explanation = "Kualitas kas dan valuasi relatif sektor sangat solid."
+        )
+        val bandar = BandarOverlayResult(
+            dataStatus = DataAvailabilityStatus.COMPLETE,
+            trendLabel = BandarTrendLabel.AKUMULASI_KONSISTEN,
+            sessionsAvailable = 5,
+            daysRequested = 5,
+            accSessionsCount = 4,
+            distSessionsCount = 1,
+            cumulativeNetForeignIdr = 42_000_000_000.0,
+            top3ConsistencyPct = 72.0,
+            statusBadgeText = "Akumulasi Konsisten (4/5)",
+            explanation = "Broker top konsisten akumulasi dalam 4 dari 5 sesi terakhir."
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "ASII",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {},
+                    bandarOverlay = bandar,
+                    forensicReport = report
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("detail_forensic_quality_card"))
+        composeRule.onNodeWithTag("detail_forensic_quality_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Kualitas & Forensik Fundamental").assertIsDisplayed()
+        composeRule.onNodeWithText("Data: Lengkap").assertIsDisplayed()
+        composeRule.onNodeWithText("Grade A • 88%").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_bandar_trend_chip").assertIsDisplayed()
+        composeRule.onNodeWithText("OCF / Laba Bersih").assertIsDisplayed()
+        composeRule.onNodeWithText("PER vs Median Sektor").assertIsDisplayed()
+    }
+
+    @Test
+    fun `stock detail screen renders ordered overlay warnings with shadow mode badge inside personal assistant card`() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "FREN",
+            name = "Smartfren Telecom Tbk.",
+            sector = "Infrastructures",
+            board = "Watchlist",
+            isSyariah = false,
+            asOf = "2026-12-09",
+            price = 52.0,
+            changePercent = -3.7,
+            cek = CekDto(verdict = "WAIT", points = 4)
+        )
+        val directive = AssistantStockDirective(
+            ticker = "FREN",
+            action = AssistantAction.TAHAN_TUNGGU,
+            hasOpenPosition = false,
+            headline = "Tunggu konfirmasi sebelum entry",
+            actionSteps = listOf("Pantau likuiditas dan distribusi broker"),
+            reasons = listOf("Verdict v1 masih WAIT"),
+            originalVerdict = "WAIT",
+            overlayWarnings = listOf(
+                AssistantOverlayWarning(
+                    level = 1,
+                    severity = "CRITICAL",
+                    category = "LIQUIDITY",
+                    title = "Tidak Layak Ditradingkan",
+                    explanation = "ADTV 20D di bawah Rp 2M dan berada di papan FCA/PPK."
+                ),
+                AssistantOverlayWarning(
+                    level = 3,
+                    severity = "HIGH",
+                    category = "BANDAR",
+                    title = "Distribusi Berat 5 Sesi",
+                    explanation = "Broker top mengalami distribusi 4/5 sesi terakhir dengan net foreign negatif."
+                )
+            ),
+            overlayShadowMode = true
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "FREN",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {},
+                    assistantDirective = directive
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("assistant_directive_card"))
+        composeRule.onNodeWithTag("assistant_overlay_warnings_section").assertIsDisplayed()
+        composeRule.onNodeWithTag("assistant_overlay_shadow_badge")
+            .assertIsDisplayed()
+            .assertTextContains("Shadow Mode", substring = true)
+        composeRule.onNodeWithText("Tidak Layak Ditradingkan").assertIsDisplayed()
+        composeRule.onNodeWithText("ADTV 20D di bawah Rp 2M dan berada di papan FCA/PPK.").assertExists()
+        composeRule.onNodeWithText("Distribusi Berat 5 Sesi").assertExists()
+    }
+
+    @Test
+    fun `settings screen renders overlay analysis and shadow mode kill-switch card with callbacks`() {
+        val bandarEvents = mutableListOf<Boolean>()
+        val forensicEvents = mutableListOf<Boolean>()
+        val liquidityEvents = mutableListOf<Boolean>()
+        val shadowEvents = mutableListOf<Boolean>()
+
+        composeRule.setContent {
+            SahamBotTheme {
+                var uiState by remember {
+                    mutableStateOf(
+                        SettingsUiState(
+                            overlayBandarEnabled = true,
+                            overlayForensicEnabled = true,
+                            overlayLiquidityEnabled = true,
+                            overlayShadowMode = true
+                        )
+                    )
+                }
+                SettingsScreen(
+                    uiState = uiState,
+                    onThemeModeSelected = {},
+                    onDataSourceModeSelected = {},
+                    onBaseUrlChanged = {},
+                    onApiKeyChanged = {},
+                    onCapitalChanged = {},
+                    onRiskPctChanged = {},
+                    onSyariahDefaultChanged = {},
+                    onTradingProfileSelected = {},
+                    onTestConnection = {},
+                    onSaveSettings = {},
+                    onClearCaches = {},
+                    onOverlayBandarChanged = { next ->
+                        bandarEvents += next
+                        uiState = uiState.copy(overlayBandarEnabled = next)
+                    },
+                    onOverlayForensicChanged = { next ->
+                        forensicEvents += next
+                        uiState = uiState.copy(overlayForensicEnabled = next)
+                    },
+                    onOverlayLiquidityChanged = { next ->
+                        liquidityEvents += next
+                        uiState = uiState.copy(overlayLiquidityEnabled = next)
+                    },
+                    onOverlayShadowModeChanged = { next ->
+                        shadowEvents += next
+                        uiState = uiState.copy(overlayShadowMode = next)
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_overlay_flags_card"))
+        composeRule.onNodeWithTag("settings_overlay_flags_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Overlay Analisis & Shadow Mode (v23.1)").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_overlay_bandar_switch").performClick()
+        composeRule.onNodeWithTag("settings_overlay_forensic_switch").performClick()
+        composeRule.onNodeWithTag("settings_overlay_liquidity_switch").performClick()
+        composeRule.onNodeWithTag("settings_overlay_shadow_switch").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(false), bandarEvents)
+        assertEquals(listOf(false), forensicEvents)
+        assertEquals(listOf(false), liquidityEvents)
+        assertEquals(listOf(false), shadowEvents)
     }
 }
 

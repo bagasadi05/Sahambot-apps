@@ -9,6 +9,7 @@ import os
 import tempfile
 import time
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -312,6 +313,7 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
                 "fcmConfigured",
                 "geminiConfigured",
                 "geminiModel",
+                "overlayFlags",
             },
         )
         self.assertEqual(data_auth["status"], "ok")
@@ -3209,3 +3211,298 @@ def test_daily_briefing_excludes_falling_knife_from_top_watchlist():
     assert body["counts"]["buy"] == 0
     tickers = [x["ticker"] for x in body["topWatchlist"]]
     assert tickers == ["SMRA"]
+
+
+class ForensicAndOverlayV231Test(unittest.TestCase):
+    """v23.1 Workstream 1A regression tests for /api/stocks/{ticker}/forensic, overlay_events, and overlayFlags."""
+
+    def _make_mock_response(self, status_code: int, payload: dict):
+        resp = mock.MagicMock()
+        resp.status_code = status_code
+        resp.json.return_value = payload
+        if status_code >= 400:
+            resp.raise_for_status.side_effect = RuntimeError(f"HTTP {status_code}")
+        else:
+            resp.raise_for_status.return_value = None
+        return resp
+
+    def test_forensic_non_financial_complete_with_sector_medians_and_401_retry(self) -> None:
+        svc = IDXMarketDataService(cache=TTLCache(default_ttl=300.0))
+        # Seed cached sector peers in Communication Services
+        svc.cache.set("yf:fund:EXCL", {"per": 20.0, "pbv": 2.0, "roePct": 10.0}, ttl=3600.0)
+        svc.cache.set("yf:fund:ISAT", {"per": 18.0, "pbv": 2.4, "roePct": 12.0}, ttl=3600.0)
+        svc.cache.set("yf:fund:TLKM", {"per": 12.0, "pbv": 1.8, "roePct": 18.0}, ttl=3600.0)
+
+        yahoo_payload = {
+            "quoteSummary": {
+                "result": [
+                    {
+                        "assetProfile": {"sector": "Communication Services", "industry": "Telecom Services"},
+                        "financialData": {
+                            "operatingCashflow": {"raw": 60_000_000_000_000.0},
+                            "freeCashflow": {"raw": 30_000_000_000_000.0},
+                            "ebitda": {"raw": 75_000_000_000_000.0},
+                            "totalDebt": {"raw": 70_000_000_000_000.0},
+                            "totalCash": {"raw": 25_000_000_000_000.0},
+                            "returnOnEquity": {"raw": 0.185},
+                            "profitMargins": {"raw": 0.165},
+                        },
+                        "summaryDetail": {
+                            "trailingPE": {"raw": 12.0},
+                            "payoutRatio": {"raw": 0.68},
+                        },
+                        "cashflowStatementHistory": {
+                            "cashflowStatements": [
+                                {"dividendsPaid": {"raw": -15_000_000_000_000.0}}
+                            ]
+                        },
+                        "incomeStatementHistory": {
+                            "incomeStatementHistory": [
+                                {
+                                    "netIncome": {"raw": 25_000_000_000_000.0},
+                                    "ebit": {"raw": 45_000_000_000_000.0},
+                                    "interestExpense": {"raw": -4_500_000_000_000.0},
+                                }
+                            ]
+                        },
+                    }
+                ]
+            }
+        }
+
+        svc.yahoo._ensure_crumb = mock.MagicMock(side_effect=["stale-crumb", "fresh-crumb"])
+        svc.yahoo._client = mock.MagicMock()
+        svc.yahoo._client.get.side_effect = [
+            self._make_mock_response(401, {}),
+            self._make_mock_response(200, yahoo_payload),
+        ]
+
+        app = create_app(service=svc, api_key="forensic-key")
+        client = TestClient(app)
+
+        r = client.get("/api/stocks/TLKM/forensic", headers={"X-API-Key": "forensic-key"})
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["schemaVersion"], "1.0")
+        self.assertEqual(body["ticker"], "TLKM")
+        self.assertEqual(body["sector"], "Communication Services")
+        self.assertFalse(body["isFinancialSector"])
+        self.assertEqual(body["dataStatus"], "COMPLETE")
+        self.assertEqual(body["availableMetricsCount"], 5)
+        self.assertEqual(body["totalMetricsCount"], 5)
+        self.assertAlmostEqual(body["ocfToNetIncomeRatio"], 2.4, places=2)
+        self.assertAlmostEqual(body["payoutRatioPct"], 68.0, places=2)
+        self.assertAlmostEqual(body["dividendToFcfPct"], 50.0, places=2)
+        self.assertAlmostEqual(body["interestCoverageRatio"], 10.0, places=2)
+        self.assertAlmostEqual(body["netDebtToEbitda"], 0.6, places=2)
+        self.assertAlmostEqual(body["sectorMedianPer"], 18.0, places=2)
+        self.assertAlmostEqual(body["sectorMedianPbv"], 2.0, places=2)
+        self.assertAlmostEqual(body["sectorMedianRoe"], 12.0, places=2)
+        # PER 12 vs median 18 -> +33.33% discount
+        self.assertAlmostEqual(body["relativePerDiscountPct"], 33.33, places=2)
+        # PBV 1.8 (cached fallback) vs median 2.0 -> +10.0% discount
+        self.assertAlmostEqual(body["relativePbvDiscountPct"], 10.0, places=2)
+        self.assertEqual(svc.yahoo._client.get.call_count, 2)
+
+        # Second call hits 24h TTL cache (zero extra Yahoo HTTP calls)
+        r2 = client.get("/api/stocks/TLKM/forensic", headers={"X-API-Key": "forensic-key"})
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(svc.yahoo._client.get.call_count, 2)
+
+    def test_forensic_financial_sector_and_partial_unavailable_states(self) -> None:
+        svc = IDXMarketDataService(cache=TTLCache(default_ttl=300.0))
+        svc.cache.set("yf:fund:BBRI", {"per": 12.0, "pbv": 2.4, "roePct": 19.0}, ttl=3600.0)
+        svc.cache.set("yf:fund:BMRI", {"per": 11.0, "pbv": 2.2, "roePct": 20.0}, ttl=3600.0)
+        svc.cache.set("yf:fund:BBCA", {"per": 22.0, "pbv": 4.4, "roePct": 21.0, "npmPct": 48.0}, ttl=3600.0)
+
+        # Financial sector (BBCA): no OCF/FCF/interestCoverage, but ROE/PBV/NPM/PER present -> COMPLETE
+        bbca_payload = {
+            "quoteSummary": {
+                "result": [
+                    {
+                        "assetProfile": {"sector": "Financial Services", "industry": "Banks - Regional"},
+                        "financialData": {
+                            "returnOnEquity": {"raw": 0.215},
+                            "profitMargins": {"raw": 0.485},
+                        },
+                        "summaryDetail": {"trailingPE": {"raw": 22.0}},
+                    }
+                ]
+            }
+        }
+        svc.yahoo._ensure_crumb = mock.MagicMock(return_value="crumb-ok")
+        svc.yahoo._client = mock.MagicMock()
+        svc.yahoo._client.get.side_effect = [
+            self._make_mock_response(200, bbca_payload),
+            RuntimeError("Yahoo timeout"),
+        ]
+
+        app = create_app(service=svc, api_key="forensic-key")
+        client = TestClient(app)
+
+        r_bank = client.get("/api/stocks/BBCA/forensic", headers={"X-API-Key": "forensic-key"})
+        self.assertEqual(r_bank.status_code, 200)
+        bb = r_bank.json()
+        self.assertTrue(bb["isFinancialSector"])
+        self.assertEqual(bb["dataStatus"], "COMPLETE")
+        self.assertGreaterEqual(bb["availableMetricsCount"], 4)
+        self.assertIsNone(bb["ocfToNetIncomeRatio"])
+        self.assertIsNone(bb["interestCoverageRatio"])
+        self.assertAlmostEqual(bb["roePct"], 21.5, places=2)
+
+        # Yahoo error + empty cache -> UNAVAILABLE (graceful 200, never 500)
+        r_unavail = client.get("/api/stocks/ASII/forensic", headers={"X-API-Key": "forensic-key"})
+        self.assertEqual(r_unavail.status_code, 200)
+        bu = r_unavail.json()
+        self.assertEqual(bu["dataStatus"], "UNAVAILABLE")
+        self.assertEqual(bu["availableMetricsCount"], 0)
+        self.assertFalse(bu["isFinancialSector"])
+
+    def test_forensic_auth_ticker_validation_and_rate_limit(self) -> None:
+        svc = IDXMarketDataService(cache=TTLCache(default_ttl=300.0))
+        svc.yahoo._ensure_crumb = mock.MagicMock(return_value="crumb-ok")
+        svc.yahoo._client = mock.MagicMock()
+        svc.yahoo._client.get.return_value = self._make_mock_response(200, {"quoteSummary": {"result": [{}]}})
+
+        with mock.patch.dict(os.environ, {"OVERLAY_RATE_LIMIT_PER_MIN": "2"}, clear=False):
+            app = create_app(service=svc, api_key="forensic-key")
+            client = TestClient(app)
+
+            self.assertEqual(client.get("/api/stocks/BBCA/forensic").status_code, 401)
+            self.assertEqual(
+                client.get("/api/stocks/^JKSE/forensic", headers={"X-API-Key": "forensic-key"}).status_code,
+                422,
+            )
+            self.assertEqual(
+                client.get("/api/stocks/BBCA/forensic", headers={"X-API-Key": "forensic-key"}).status_code,
+                200,
+            )
+            self.assertEqual(
+                client.get("/api/stocks/BBCA/forensic", headers={"X-API-Key": "forensic-key"}).status_code,
+                429,
+            )
+
+    def test_overlay_events_counterfactual_logging_and_180_day_auto_prune(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tracker_db = os.path.join(tmpdir, "tracker_overlay.db")
+            tracker = SignalTrackerStore(tracker_db)
+            svc = IDXMarketDataService(cache=TTLCache(default_ttl=60.0), tracker=tracker)
+            app = create_app(service=svc, api_key="ov-key")
+            client = TestClient(app)
+
+            # Reject overlaySnapshot exceeding max_length=2048
+            r_too_long = client.post(
+                "/api/tracker/record",
+                headers={"X-API-Key": "ov-key"},
+                json={
+                    "ticker": "BBCA",
+                    "verdict": "BUY",
+                    "powerScore": 80,
+                    "overlaySnapshot": "x" * 2049,
+                },
+            )
+            self.assertEqual(r_too_long.status_code, 422)
+
+            # First valid record creates overlay_events table & inserts snapshot
+            r1 = client.post(
+                "/api/tracker/record",
+                headers={"X-API-Key": "ov-key"},
+                json={
+                    "ticker": "BBCA",
+                    "verdict": "BUY",
+                    "powerScore": 82,
+                    "priceTime": "2026-12-08T16:00:00+07:00",
+                    "overlaySnapshot": json.dumps({"shadowMode": True, "warnings": ["BANDAR_OK"]}),
+                },
+            )
+            self.assertEqual(r1.status_code, 200)
+
+            # Inject 1 old row (>180 days) and 1 recent row (10 days)
+            with tracker._lock:
+                tracker._conn.execute(
+                    """
+                    INSERT INTO overlay_events (signal_record_id, ticker, event_time, verdict, overlay_snapshot, created_at)
+                    VALUES (NULL, 'TLKM', '2026-05-01T10:00:00+07:00', 'WAIT', '{"old":true}', datetime('now', '-185 days'))
+                    """
+                )
+                tracker._conn.execute(
+                    """
+                    INSERT INTO overlay_events (signal_record_id, ticker, event_time, verdict, overlay_snapshot, created_at)
+                    VALUES (NULL, 'ASII', '2026-11-28T10:00:00+07:00', 'BUY', '{"recent":true}', datetime('now', '-10 days'))
+                    """
+                )
+                tracker._conn.commit()
+
+            # Trigger another record with overlaySnapshot -> auto-prunes >180d row
+            r2 = client.post(
+                "/api/tracker/record",
+                headers={"X-API-Key": "ov-key"},
+                json={
+                    "ticker": "BBRI",
+                    "verdict": "ACCUMULATE",
+                    "powerScore": 75,
+                    "priceTime": "2026-12-08T16:05:00+07:00",
+                    "overlaySnapshot": json.dumps({"shadowMode": True, "warnings": ["LIQUIDITY_OK"]}),
+                },
+            )
+            self.assertEqual(r2.status_code, 200)
+
+            with tracker._lock:
+                rows = tracker._conn.execute(
+                    "SELECT ticker, overlay_snapshot FROM overlay_events ORDER BY id ASC"
+                ).fetchall()
+            tickers = [r[0] for r in rows]
+            self.assertNotIn("TLKM", tickers, "Row older than 180 days must be auto-pruned")
+            self.assertIn("ASII", tickers, "Recent 10-day row must be retained")
+            self.assertIn("BBCA", tickers)
+            self.assertIn("BBRI", tickers)
+            tracker._conn.close()
+
+    def test_authenticated_health_exposes_overlay_flags(self) -> None:
+        app = create_app(api_key="health-key")
+        client = TestClient(app)
+
+        # Defaults: all true
+        with mock.patch.dict(
+            os.environ,
+            {
+                "ENABLE_OVERLAY_BANDAR": "",
+                "ENABLE_OVERLAY_FORENSIC": "",
+                "ENABLE_OVERLAY_LIQUIDITY": "",
+                "ENABLE_OVERLAY_SHADOW_MODE": "",
+            },
+            clear=False,
+        ):
+            r = client.get("/api/health", headers={"X-API-Key": "health-key"})
+            self.assertEqual(r.status_code, 200)
+            flags = r.json()["overlayFlags"]
+            self.assertEqual(
+                flags,
+                {
+                    "overlayBandar": True,
+                    "overlayForensic": True,
+                    "overlayLiquidity": True,
+                    "overlayShadowMode": True,
+                },
+            )
+
+        # Env overrides
+        with mock.patch.dict(
+            os.environ,
+            {
+                "ENABLE_OVERLAY_BANDAR": "false",
+                "ENABLE_OVERLAY_FORENSIC": "true",
+                "ENABLE_OVERLAY_LIQUIDITY": "0",
+                "ENABLE_OVERLAY_SHADOW_MODE": "false",
+            },
+            clear=False,
+        ):
+            r2 = client.get("/api/health", headers={"X-API-Key": "health-key"})
+            self.assertEqual(r2.status_code, 200)
+            flags2 = r2.json()["overlayFlags"]
+            self.assertFalse(flags2["overlayBandar"])
+            self.assertTrue(flags2["overlayForensic"])
+            self.assertFalse(flags2["overlayLiquidity"])
+            self.assertFalse(flags2["overlayShadowMode"])

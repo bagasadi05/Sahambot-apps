@@ -111,7 +111,11 @@ data class SettingsUiState(
     val stockbitAccessToken: String = "",
     val stockbitRefreshToken: String = "",
     val stockbitStatus: StockbitStatusDto? = null,
-    val isCheckingStockbit: Boolean = false
+    val isCheckingStockbit: Boolean = false,
+    val overlayBandarEnabled: Boolean = true,
+    val overlayForensicEnabled: Boolean = true,
+    val overlayLiquidityEnabled: Boolean = true,
+    val overlayShadowMode: Boolean = true
 )
 
 class PortfolioSettingsViewModel(
@@ -257,7 +261,11 @@ class PortfolioSettingsViewModel(
                             layakAlarmIncludeTactical = prefs.layakAlarmIncludeTactical,
                             liveMonitorServiceEnabled = prefs.liveMonitorServiceEnabled,
                             stockbitAccessToken = prefs.stockbitAccessToken,
-                            stockbitRefreshToken = prefs.stockbitRefreshToken
+                            stockbitRefreshToken = prefs.stockbitRefreshToken,
+                            overlayBandarEnabled = prefs.overlayBandarEnabled,
+                            overlayForensicEnabled = prefs.overlayForensicEnabled,
+                            overlayLiquidityEnabled = prefs.overlayLiquidityEnabled,
+                            overlayShadowMode = prefs.overlayShadowMode
                         )
                     } else {
                         current.copy(
@@ -288,7 +296,11 @@ class PortfolioSettingsViewModel(
                             layakAlarmIncludeTactical = prefs.layakAlarmIncludeTactical,
                             liveMonitorServiceEnabled = prefs.liveMonitorServiceEnabled,
                             stockbitAccessToken = prefs.stockbitAccessToken,
-                            stockbitRefreshToken = prefs.stockbitRefreshToken
+                            stockbitRefreshToken = prefs.stockbitRefreshToken,
+                            overlayBandarEnabled = prefs.overlayBandarEnabled,
+                            overlayForensicEnabled = prefs.overlayForensicEnabled,
+                            overlayLiquidityEnabled = prefs.overlayLiquidityEnabled,
+                            overlayShadowMode = prefs.overlayShadowMode
                         )
                     }
                 }
@@ -956,6 +968,70 @@ class PortfolioSettingsViewModel(
         }
     }
 
+    fun setOverlayBandarEnabled(enabled: Boolean) {
+        _settingsState.update {
+            it.copy(
+                overlayBandarEnabled = enabled,
+                savedBanner = if (enabled) {
+                    "Overlay Bandarmologi 3D/5D diaktifkan."
+                } else {
+                    "Overlay Bandarmologi 3D/5D dimatikan (kill-switch)."
+                }
+            )
+        }
+        viewModelScope.launch {
+            repository.setOverlayConfig(bandarEnabled = enabled)
+        }
+    }
+
+    fun setOverlayForensicEnabled(enabled: Boolean) {
+        _settingsState.update {
+            it.copy(
+                overlayForensicEnabled = enabled,
+                savedBanner = if (enabled) {
+                    "Overlay Forensik Fundamental diaktifkan."
+                } else {
+                    "Overlay Forensik Fundamental dimatikan (kill-switch)."
+                }
+            )
+        }
+        viewModelScope.launch {
+            repository.setOverlayConfig(forensicEnabled = enabled)
+        }
+    }
+
+    fun setOverlayLiquidityEnabled(enabled: Boolean) {
+        _settingsState.update {
+            it.copy(
+                overlayLiquidityEnabled = enabled,
+                savedBanner = if (enabled) {
+                    "Guard Likuiditas & Tradeability diaktifkan."
+                } else {
+                    "Guard Likuiditas & Tradeability dimatikan (kill-switch)."
+                }
+            )
+        }
+        viewModelScope.launch {
+            repository.setOverlayConfig(liquidityEnabled = enabled)
+        }
+    }
+
+    fun setOverlayShadowMode(enabled: Boolean) {
+        _settingsState.update {
+            it.copy(
+                overlayShadowMode = enabled,
+                savedBanner = if (enabled) {
+                    "Shadow Mode aktif (advisory-only, tanpa mengubah verdict/lot v1)."
+                } else {
+                    "Shadow Mode dimatikan (warning overlay tetap tampil sebagai panduan)."
+                }
+            )
+        }
+        viewModelScope.launch {
+            repository.setOverlayConfig(shadowMode = enabled)
+        }
+    }
+
     fun exportBackupJson(uri: Uri) {
         viewModelScope.launch {
             _settingsState.update { it.copy(isBackupBusy = true, savedBanner = null) }
@@ -1025,7 +1101,11 @@ class PortfolioSettingsViewModel(
                         layakAlarmIncludeTactical = restoredPrefs.layakAlarmIncludeTactical,
                         liveMonitorServiceEnabled = restoredPrefs.liveMonitorServiceEnabled,
                         stockbitAccessToken = restoredPrefs.stockbitAccessToken,
-                        stockbitRefreshToken = restoredPrefs.stockbitRefreshToken
+                        stockbitRefreshToken = restoredPrefs.stockbitRefreshToken,
+                        overlayBandarEnabled = restoredPrefs.overlayBandarEnabled,
+                        overlayForensicEnabled = restoredPrefs.overlayForensicEnabled,
+                        overlayLiquidityEnabled = restoredPrefs.overlayLiquidityEnabled,
+                        overlayShadowMode = restoredPrefs.overlayShadowMode
                     )
                 } else {
                     current

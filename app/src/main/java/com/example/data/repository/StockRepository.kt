@@ -44,12 +44,14 @@ import com.example.widget.SahamBotWidgetProvider
 import com.example.workers.MarketAutomationScheduler
 import com.example.workers.PriceAlertWorkScheduler
 import com.example.data.remote.DynamicServerClient
+import com.example.data.remote.ForensicFundamentalDto
 import com.example.data.remote.HealthResponse
 import com.example.data.remote.RealTimeTickerQuote
 import com.example.data.remote.RegimeResponse
 import com.example.data.remote.ScreenerItemDto
 import com.example.data.remote.ScreenerResponse
 import com.example.data.remote.StockDetailResponse
+import com.example.data.remote.StockbitBrokerTrendDto
 import com.example.data.remote.StockbitEnrichmentDto
 import com.example.data.remote.StockbitRefreshResponseDto
 import com.example.data.remote.StockbitRefreshedTokensDto
@@ -69,6 +71,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -183,6 +186,8 @@ class StockRepository(
     private val ihsgMutex = Mutex()
     private val stockbitTokenMutex = Mutex()
     private val museDispatchMutex = Mutex()
+    private val forensicCache = ConcurrentHashMap<String, Pair<Long, ForensicFundamentalDto>>()
+    private val brokerTrendCache = ConcurrentHashMap<String, Pair<Long, StockbitBrokerTrendDto>>()
 
     private val cloudSyncCoordinator by lazy {
         CloudSyncCoordinator(
@@ -217,6 +222,9 @@ class StockRepository(
         private const val STOCKBIT_SERVER_REQUIRED_MSG =
             "Aktifkan mode Server Pribadi & isi URL Server untuk menggunakan Stockbit."
         private const val SERVER_DETAIL_CACHE_TTL_MS = 2L * 60L * 1000L
+        private const val FORENSIC_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+        private const val BROKER_TREND_MARKET_TTL_MS = 15L * 60L * 1000L
+        private const val BROKER_TREND_OFF_HOURS_TTL_MS = 6L * 60L * 60L * 1000L
 
         fun museServerScope(baseUrl: String): String {
             val normalized = DynamicServerClient.normalizeBaseUrl(baseUrl) ?: baseUrl
@@ -299,13 +307,20 @@ class StockRepository(
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private fun currentCacheTtlMs(): Long {
+    private fun isIdxMarketHoursNow(): Boolean {
         val tz = TimeZone.getTimeZone("Asia/Jakarta")
         val cal = Calendar.getInstance(tz)
         val day = cal.get(Calendar.DAY_OF_WEEK)
         val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val isMarketHours = day in Calendar.MONDAY..Calendar.FRIDAY && mins in (9 * 60)..(16 * 60 + 30)
-        return if (isMarketHours) 15L * 60L * 1000L else 4L * 60L * 60L * 1000L
+        return day in Calendar.MONDAY..Calendar.FRIDAY && mins in (9 * 60)..(16 * 60 + 30)
+    }
+
+    private fun currentCacheTtlMs(): Long {
+        return if (isIdxMarketHoursNow()) 15L * 60L * 1000L else 4L * 60L * 60L * 1000L
+    }
+
+    private fun currentBrokerTrendTtlMs(): Long {
+        return if (isIdxMarketHoursNow()) BROKER_TREND_MARKET_TTL_MS else BROKER_TREND_OFF_HOURS_TTL_MS
     }
 
     private fun currentWibStamp(): String {
@@ -450,6 +465,139 @@ class StockRepository(
             } catch (_: Throwable) {
                 null
             }
+        }
+    }
+
+    suspend fun setOverlayConfig(
+        bandarEnabled: Boolean? = null,
+        forensicEnabled: Boolean? = null,
+        liquidityEnabled: Boolean? = null,
+        shadowMode: Boolean? = null
+    ) {
+        settingsDataStore.setOverlayConfig(
+            bandarEnabled = bandarEnabled,
+            forensicEnabled = forensicEnabled,
+            liquidityEnabled = liquidityEnabled,
+            shadowMode = shadowMode
+        )
+    }
+
+    /**
+     * Fetches 3D/5D Stockbit broker trend overlay with 15m (IDX hours) / 6h (off-hours) TTL cache.
+     * Gracefully returns an explicit UNAVAILABLE DTO in Standalone mode or on network/server failure.
+     */
+    suspend fun fetchStockbitBrokerTrend(
+        ticker: String,
+        days: Int = 5,
+        forceRefresh: Boolean = false
+    ): StockbitBrokerTrendDto? = withContext(Dispatchers.IO) {
+        val cleanTicker = ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
+        if (cleanTicker.isEmpty()) return@withContext null
+        val safeDays = days.coerceIn(1, 20)
+        val cacheKey = "$cleanTicker|$safeDays"
+        val now = System.currentTimeMillis()
+        val cached = brokerTrendCache[cacheKey]
+        if (!forceRefresh && cached != null && (now - cached.first) < currentBrokerTrendTtlMs()) {
+            return@withContext cached.second
+        }
+
+        val settings = settingsDataStore.settingsFlow.first()
+        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
+            return@withContext StockbitBrokerTrendDto(
+                ticker = cleanTicker,
+                daysRequested = safeDays,
+                dataStatus = "UNAVAILABLE",
+                summaryNote = "Mode Standalone — data broker 3D/5D membutuhkan Server saham-bot."
+            )
+        }
+        if (!isNetworkAvailable()) {
+            return@withContext cached?.second ?: StockbitBrokerTrendDto(
+                ticker = cleanTicker,
+                daysRequested = safeDays,
+                dataStatus = "UNAVAILABLE",
+                summaryNote = "Perangkat sedang offline."
+            )
+        }
+        try {
+            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
+            val fresh = api.getStockbitBrokerTrend(ticker = cleanTicker, days = safeDays)
+            brokerTrendCache[cacheKey] = now to fresh
+            fresh
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            cached?.second ?: StockbitBrokerTrendDto(
+                ticker = cleanTicker,
+                daysRequested = safeDays,
+                dataStatus = "UNAVAILABLE",
+                summaryNote = "Tren broker Stockbit belum tersedia saat ini."
+            )
+        }
+    }
+
+    /**
+     * Fetches forensic fundamental overlay with 24h TTL cache.
+     * In Server mode queries GET /api/stocks/{ticker}/forensic; in Standalone mode (or server fallback)
+     * extracts operatingCashflow, netIncome, totalDebt, payoutRatio, and ebitda from Yahoo quoteSummary.
+     */
+    suspend fun fetchStockForensic(
+        ticker: String,
+        forceRefresh: Boolean = false
+    ): ForensicFundamentalDto? = withContext(Dispatchers.IO) {
+        val cleanTicker = ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
+        if (cleanTicker.isEmpty()) return@withContext null
+        val now = System.currentTimeMillis()
+        val cached = forensicCache[cleanTicker]
+        if (!forceRefresh && cached != null && (now - cached.first) < FORENSIC_CACHE_TTL_MS) {
+            return@withContext cached.second
+        }
+
+        val settings = settingsDataStore.settingsFlow.first()
+        val sectorFallback = IdxSyariahUniverse.findMeta(cleanTicker)?.sector
+
+        if (settings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER && settings.baseUrl.isNotBlank()) {
+            if (isNetworkAvailable()) {
+                try {
+                    val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
+                    val fresh = api.getStockForensic(cleanTicker)
+                    forensicCache[cleanTicker] = now to fresh
+                    return@withContext fresh
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Fall through to cached or standalone Yahoo best-effort
+                }
+            }
+            if (cached != null) return@withContext cached.second
+        }
+
+        if (!isNetworkAvailable()) {
+            return@withContext cached?.second
+        }
+
+        try {
+            val yahooSymbol = YahooFinanceClient.toYahooIdxSymbol(cleanTicker)
+            val fundamental = YahooFinanceClient.fetchFundamentalSummary(yahooSymbol)
+            val rawSummary = YahooFinanceMapper.findRawSummaryFor(fundamental)
+            val mapped = if (rawSummary != null) {
+                YahooFinanceMapper.toForensicFundamentalDto(
+                    ticker = cleanTicker,
+                    summary = rawSummary,
+                    sectorFallback = sectorFallback
+                )
+            } else {
+                YahooFinanceMapper.toForensicFundamentalDtoFromFundamental(
+                    ticker = cleanTicker,
+                    fundamental = fundamental,
+                    sectorFallback = sectorFallback
+                )
+            }
+            forensicCache[cleanTicker] = now to mapped
+            mapped
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            cached?.second
         }
     }
 
@@ -1324,7 +1472,11 @@ class StockRepository(
         }
     }
 
-    suspend fun recordToTracker(detail: StockDetailResponse, regime: String?): Result<TrackerActionResponse> {
+    suspend fun recordToTracker(
+        detail: StockDetailResponse,
+        regime: String?,
+        overlaySnapshot: String? = null
+    ): Result<TrackerActionResponse> {
         val settings = settingsDataStore.settingsFlow.first()
         if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
             return Result.failure(
@@ -1344,7 +1496,7 @@ class StockRepository(
                 detail = detail,
                 regime = regime,
                 nowMillis = nowMillis
-            )
+            ).copy(overlaySnapshot = overlaySnapshot?.takeIf { it.isNotBlank() }?.take(2048))
             val response = api.recordToTracker(req)
             val serverScope = museServerScope(settings.baseUrl)
             museDispatchMutex.withLock {
@@ -1371,7 +1523,8 @@ class StockRepository(
      */
     suspend fun dispatchDetailSignalToMuse(
         detail: StockDetailResponse,
-        regime: String?
+        regime: String?,
+        overlaySnapshot: String? = null
     ): MuseDispatchResult = withContext(Dispatchers.IO) {
         val cleanTicker = MuseSignalDispatcher.normalizeTicker(detail.ticker)
         if (cleanTicker.isEmpty()) {
@@ -1415,7 +1568,7 @@ class StockRepository(
                     detail = detail,
                     regime = regime,
                     nowMillis = nowMillis
-                )
+                ).copy(overlaySnapshot = overlaySnapshot?.takeIf { it.isNotBlank() }?.take(2048))
                 val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
                 val response = api.recordToTracker(req)
                 val nextLedger = MuseSignalDispatcher.updateLedger(
@@ -2209,6 +2362,8 @@ class StockRepository(
     suspend fun clearAllCaches() {
         cachedIhsgBars = emptyList()
         cachedIhsgFetchedAt = 0L
+        forensicCache.clear()
+        brokerTrendCache.clear()
         YahooFinanceClient.clearRuntimeCaches()
         cacheDao.clearScreenerCache()
         cacheDao.clearDetailCache()

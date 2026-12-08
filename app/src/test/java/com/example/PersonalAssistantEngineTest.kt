@@ -1,7 +1,11 @@
 package com.example
 
 import com.example.data.local.PortfolioPositionEntity
+import com.example.data.local.UserSettings
+import com.example.data.remote.CandleDto
 import com.example.data.remote.CekDto
+import com.example.data.remote.ForensicFundamentalDto
+import com.example.data.remote.StockbitBrokerTrendDto
 import com.example.data.remote.LevelsDto
 import com.example.data.remote.PowerScoreDto
 import com.example.data.remote.RegimeResponse
@@ -10,6 +14,9 @@ import com.example.data.remote.StockDetailResponse
 import com.example.domain.AssistantAction
 import com.example.domain.BeiPricing
 import com.example.domain.BeiRoundingMode
+import com.example.domain.BandarOverlayEvaluator
+import com.example.domain.ForensicQualityEvaluator
+import com.example.domain.LiquidityTradeabilityGuard
 import com.example.domain.PersonalAssistantEngine
 import com.example.domain.TacticalCandidate
 import com.example.domain.TacticalCandidateEvaluator
@@ -529,5 +536,93 @@ class PersonalAssistantEngineTest {
         assertEquals(AssistantAction.BELI_TAKTIS, plan.buyOpportunities[1].action)
         assertEquals(5, plan.buyOpportunities[1].priority)
         assertFalse(plan.buyOpportunities.any { it.ticker == "TLKM" })
+    }
+
+    @Test
+    fun evaluateStockDirective_v231OverlayShadowMode_neverMutatesV1VerdictOrLotSizingAndOrdersWarnings() {
+        val detail = sampleDetail(
+            ticker = "TLKM",
+            price = 3000.0,
+            verdict = "LAYAK BELI",
+            entryPullbackMa20 = 3000.0,
+            sl1xAtr = 2850.0,
+            tp1 = 3300.0
+        )
+
+        val baseline = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            capitalIdr = 10_000_000.0,
+            riskPerTradePct = 1.5,
+            regime = riskOnRegime()
+        )
+
+        val liqCritical = LiquidityTradeabilityGuard.evaluate(
+            candles = (1..20).map { CandleDto("2026-11-${it.toString().padStart(2, '0')}", close = 100.0, volume = 5_000_000L) },
+            board = "Pemantauan Khusus (FCA)"
+        )
+        val bandarDist = BandarOverlayEvaluator.evaluate(
+            StockbitBrokerTrendDto(
+                ticker = "TLKM",
+                dataStatus = "COMPLETE",
+                sessionsAvailable = 5,
+                accSessionsCount = 1,
+                distSessionsCount = 4,
+                cumulativeNetForeignIdr = -18_000_000_000.0,
+                top3ConsistencyPct = 65.0
+            )
+        )
+        val forensicBad = ForensicQualityEvaluator.evaluate(
+            ticker = "TLKM",
+            forensicDto = ForensicFundamentalDto(
+                ticker = "TLKM",
+                sector = "Communication Services",
+                isFinancialSector = false,
+                operatingCashflowIdr = -200_000_000_000.0,
+                netIncomeTtmIdr = 100_000_000_000.0,
+                payoutRatioPct = 140.0,
+                interestCoverageRatio = 1.0
+            )
+        )
+
+        val shadowed = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            capitalIdr = 10_000_000.0,
+            riskPerTradePct = 1.5,
+            regime = riskOnRegime(),
+            bandarOverlay = bandarDist,
+            forensicReport = forensicBad,
+            liquidityGuard = liqCritical,
+            shadowMode = true
+        )
+
+        // Strict Shadow Mode invariant: zero mutation of v1 action, verdict, or lot sizing
+        assertTrue(shadowed.overlayShadowMode)
+        assertEquals(baseline.action, shadowed.action)
+        assertEquals(baseline.originalVerdict, shadowed.originalVerdict)
+        assertEquals(baseline.recommendedLots, shadowed.recommendedLots)
+        assertEquals(baseline.entryPriceIdr, shadowed.entryPriceIdr)
+        assertEquals(baseline.stopLossIdr, shadowed.stopLossIdr)
+        assertEquals(baseline.takeProfit1Idr, shadowed.takeProfit1Idr)
+
+        // Section 5.1 deterministic hierarchy: Level 1 -> Level 3 -> Level 4, capped at 3
+        assertEquals(3, shadowed.overlayWarnings.size)
+        assertEquals(1, shadowed.overlayWarnings[0].level)
+        assertEquals("CRITICAL", shadowed.overlayWarnings[0].severity)
+        assertEquals("Tidak Layak Ditradingkan", shadowed.overlayWarnings[0].title)
+        assertEquals(3, shadowed.overlayWarnings[1].level)
+        assertEquals("BANDAR", shadowed.overlayWarnings[1].category)
+        assertEquals(4, shadowed.overlayWarnings[2].level)
+        assertEquals("FORENSIC", shadowed.overlayWarnings[2].category)
+    }
+
+    @Test
+    fun userSettings_releaseDefaults_enableAllOverlaysAndShadowModeTrue() {
+        val defaults = UserSettings()
+        assertTrue(defaults.overlayBandarEnabled)
+        assertTrue(defaults.overlayForensicEnabled)
+        assertTrue(defaults.overlayLiquidityEnabled)
+        assertTrue(defaults.overlayShadowMode)
     }
 }

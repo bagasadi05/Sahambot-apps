@@ -52,6 +52,7 @@ from stockbit_provider import (
     redact_token,
 )
 from routers import (
+    create_forensic_router,
     AlphaBackfillRequest,
     AlphaRefreshRequest,
     CronPushResponse,
@@ -116,6 +117,7 @@ class AuthenticatedHealthResponse(HealthResponse):
     fcmConfigured: bool = False
     geminiConfigured: bool = False
     geminiModel: Optional[str] = None
+    overlayFlags: Dict[str, bool] = Field(default_factory=dict)
 
 
 class RegimeResponse(BaseModel):
@@ -414,6 +416,7 @@ class TrackerRecordRequest(BaseModel):
     vetoReasons: Optional[List[str]] = None
     appRegime: Optional[str] = Field(default=None, max_length=64)
     schemaVersion: Optional[str] = Field(default="1.1", max_length=16)
+    overlaySnapshot: Optional[str] = Field(default=None, max_length=2048)
 
     @pydantic.validator("vetoReasons")
     def _validate_veto_reasons(cls, v: Optional[List[str]]) -> Optional[List[str]]:
@@ -606,6 +609,46 @@ def _safe_int_env(
     if maximum is not None:
         val = min(maximum, val)
     return val
+
+
+_OVERLAY_EVENTS_RETENTION_DAYS = 180
+
+
+def _env_bool_flag(name: str, default: bool = True) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    norm = raw.strip().lower()
+    if norm in {"false", "0", "no", "off"}:
+        return False
+    if norm in {"true", "1", "yes", "on"}:
+        return True
+    return default
+
+
+def _get_overlay_flags() -> Dict[str, bool]:
+    return {
+        "overlayBandar": _env_bool_flag("ENABLE_OVERLAY_BANDAR", True),
+        "overlayForensic": _env_bool_flag("ENABLE_OVERLAY_FORENSIC", True),
+        "overlayLiquidity": _env_bool_flag("ENABLE_OVERLAY_LIQUIDITY", True),
+        "overlayShadowMode": _env_bool_flag("ENABLE_OVERLAY_SHADOW_MODE", True),
+    }
+
+
+def _prune_overlay_events(tracker: object, retention_days: int = _OVERLAY_EVENTS_RETENTION_DAYS) -> int:
+    """Auto-prune counterfactual overlay_events older than `retention_days` (default 180d)."""
+    conn = getattr(tracker, "_conn", None)
+    lock = getattr(tracker, "_lock", None)
+    if conn is None or lock is None:
+        return 0
+    days = max(1, int(retention_days))
+    with lock:
+        cur = conn.execute(
+            "DELETE FROM overlay_events WHERE created_at < datetime('now', ?)",
+            (f"-{days} days",),
+        )
+        conn.commit()
+        return int(cur.rowcount or 0)
 
 
 def _sanitize_error_detail(exc: BaseException | str, max_len: int = 160) -> str:
@@ -1019,10 +1062,12 @@ def create_app(
     ai_rate_limiter = _SlidingWindowRateLimiter(window_seconds=60.0)
     stockbit_rate_limiter = _SlidingWindowRateLimiter(window_seconds=60.0)
     screener_rate_limiter = _SlidingWindowRateLimiter(window_seconds=60.0)
+    overlay_rate_limiter = _SlidingWindowRateLimiter(window_seconds=60.0)
     app.state.api_rate_limiter = api_rate_limiter
     app.state.ai_rate_limiter = ai_rate_limiter
     app.state.stockbit_rate_limiter = stockbit_rate_limiter
     app.state.screener_rate_limiter = screener_rate_limiter
+    app.state.overlay_rate_limiter = overlay_rate_limiter
 
     app.state.admin_job_locks = admin_job_locks
     app.state.tracker_evaluate_lock = tracker_evaluate_lock
@@ -1104,6 +1149,15 @@ def create_app(
                 detail=f"Terlalu banyak permintaan Screener (maksimal {limit} permintaan/menit). Coba lagi sebentar.",
             )
 
+    def enforce_overlay_rate_limit(request: Request) -> None:
+        limit = _safe_int_env("OVERLAY_RATE_LIMIT_PER_MIN", 60)
+        client_ip = _extract_client_ip(request)
+        if not overlay_rate_limiter.check(client_ip, limit):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Terlalu banyak permintaan Overlay (maksimal {limit} permintaan/menit). Coba lagi sebentar.",
+            )
+
     @app.api_route("/", methods=["GET", "HEAD"], tags=["Health"])
     def root_index() -> dict:
         """Friendly root endpoint for Render, UptimeRobot, and browser GET/HEAD checks."""
@@ -1157,6 +1211,7 @@ def create_app(
             fcmConfigured=fcm.is_configured(),
             geminiConfigured=gemini.is_configured(),
             geminiModel=gemini.model,
+            overlayFlags=_get_overlay_flags(),
         )
 
     @app.get(
@@ -1276,6 +1331,25 @@ def create_app(
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_signal_records_ticker_id ON signal_records(ticker, id DESC)"
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS overlay_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    signal_record_id INTEGER,
+                    ticker TEXT NOT NULL,
+                    event_time TEXT NOT NULL,
+                    verdict TEXT,
+                    overlay_snapshot TEXT NOT NULL,
+                    created_at TEXT DEFAULT (datetime('now'))
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_overlay_events_created ON overlay_events(created_at)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_overlay_events_ticker ON overlay_events(ticker, id DESC)"
+            )
             conn.commit()
             _migrated_tracker_conn_ids.add(conn_id)
 
@@ -1391,6 +1465,26 @@ def create_app(
                             rec_id,
                         ),
                     )
+                    raw_overlay = payload.get("overlaySnapshot")
+                    if isinstance(raw_overlay, str) and raw_overlay.strip():
+                        conn.execute(
+                            """
+                            INSERT INTO overlay_events
+                            (signal_record_id, ticker, event_time, verdict, overlay_snapshot)
+                            VALUES (?, ?, ?, ?, ?)
+                            """,
+                            (
+                                int(rec_id),
+                                ticker,
+                                signal_time,
+                                verdict_norm or None,
+                                raw_overlay.strip()[:2048],
+                            ),
+                        )
+                        conn.execute(
+                            "DELETE FROM overlay_events WHERE created_at < datetime('now', ?)",
+                            (f"-{_OVERLAY_EVENTS_RETENTION_DAYS} days",),
+                        )
                     conn.commit()
             return int(rec_id), False
 
@@ -1704,6 +1798,15 @@ def create_app(
             verify_api_key=verify_api_key,
             enforce_stockbit_rate_limit=enforce_stockbit_rate_limit,
             validate_ticker=_validate_ticker,
+            enforce_broker_trend_rate_limit=enforce_overlay_rate_limit,
+        )
+    )
+
+    app.include_router(
+        create_forensic_router(
+            get_service=get_service,
+            verify_api_key=verify_api_key,
+            enforce_overlay_rate_limit=enforce_overlay_rate_limit,
         )
     )
 

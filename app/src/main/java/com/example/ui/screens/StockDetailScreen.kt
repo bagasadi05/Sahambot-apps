@@ -119,8 +119,17 @@ import com.example.data.local.TradingProfile
 import com.example.data.local.UserSettings
 import com.example.data.remote.StockDetailResponse
 import com.example.domain.AssistantAction
+import com.example.domain.AssistantOverlayWarning
 import com.example.domain.AssistantStockDirective
+import com.example.domain.BandarOverlayEvaluator
+import com.example.domain.BandarOverlayResult
+import com.example.domain.BandarTrendLabel
 import com.example.domain.BeiPricing
+import com.example.domain.DataAvailabilityStatus
+import com.example.domain.ForensicGrade
+import com.example.domain.ForensicMetricStatus
+import com.example.domain.ForensicQualityEvaluator
+import com.example.domain.ForensicQualityReport
 import com.example.domain.SevenLayerProEngine
 import com.example.domain.SevenLayerStockReport
 import com.example.domain.TacticalCandidate
@@ -222,7 +231,9 @@ fun StockDetailScreen(
     onSavePositionWithStatus: ((lots: Int, entry: Double, sl: Double, tp1: Double, validity: String, status: String) -> Unit)? = null,
     onSendToMuse: () -> Unit = {},
     tacticalCandidate: TacticalCandidate? = null,
-    assistantDirective: AssistantStockDirective? = null
+    assistantDirective: AssistantStockDirective? = null,
+    bandarOverlay: BandarOverlayResult? = null,
+    forensicReport: ForensicQualityReport? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -568,6 +579,8 @@ fun StockDetailScreen(
                             sevenLayerReport = sevenLayerReport,
                             tacticalCandidate = tacticalCandidate,
                             assistantDirective = assistantDirective,
+                            bandarOverlay = bandarOverlay,
+                            forensicReport = forensicReport,
                             listState = summaryListState,
                             onRefresh = onRefresh,
                             onSelectTradingProfile = onSelectTradingProfile,
@@ -992,6 +1005,80 @@ private fun PersonalAssistantDirectiveCard(
                 }
             }
 
+            if (directive.overlayWarnings.isNotEmpty()) {
+                var showAllOverlayWarnings by remember(directive.ticker, directive.overlayWarnings.size) {
+                    mutableStateOf(false)
+                }
+                val visibleWarnings = if (showAllOverlayWarnings) {
+                    directive.overlayWarnings
+                } else {
+                    directive.overlayWarnings.take(3)
+                }
+                val hiddenCount = (directive.overlayWarnings.size - 3).coerceAtLeast(0)
+
+                HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.7f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("assistant_overlay_warnings_section"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Peringatan Overlay (${directive.overlayWarnings.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (directive.overlayShadowMode) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = AmberSurface.copy(alpha = 0.85f),
+                                shape = CircleShape,
+                                border = BorderStroke(0.75.dp, WarmAmber.copy(alpha = 0.6f)),
+                                modifier = Modifier.semantics(mergeDescendants = true) {}.testTag("assistant_overlay_shadow_badge")
+                            ) {
+                                Text(
+                                    text = "Shadow Mode • Advisory",
+                                    style = MonoLabelSmallStyle,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = WarmAmber,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    visibleWarnings.forEach { warning ->
+                        OverlayWarningItemRow(warning = warning)
+                    }
+
+                    if (hiddenCount > 0) {
+                        Text(
+                            text = if (showAllOverlayWarnings) {
+                                "Sembunyikan peringatan tambahan"
+                            } else {
+                                "Lihat $hiddenCount peringatan lainnya"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ElectricCyan,
+                            modifier = Modifier
+                                .clickable { showAllOverlayWarnings = !showAllOverlayWarnings }
+                                .padding(vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
             directive.originalVerdict?.takeIf { it.isNotBlank() }?.let { verdict ->
                 Text(
                     text = "Verdict v1: $verdict",
@@ -1001,6 +1088,66 @@ private fun PersonalAssistantDirectiveCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun OverlayWarningItemRow(
+    warning: AssistantOverlayWarning,
+    modifier: Modifier = Modifier
+) {
+    val severityUpper = warning.severity.uppercase(Locale.US)
+    val (accent, bg) = when (severityUpper) {
+        "CRITICAL" -> CoralBearish to CoralSurface.copy(alpha = 0.55f)
+        "HIGH" -> WarmAmber to AmberSurface.copy(alpha = 0.52f)
+        else -> ElectricCyan to SlateSurface.copy(alpha = 0.78f)
+    }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = bg,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.5f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = accent.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = "L${warning.level} $severityUpper",
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    text = warning.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Text(
+                text = warning.explanation,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
         }
     }
 }
@@ -1112,6 +1259,338 @@ private fun DetailTacticalBanner(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun ForensicQualityCard(
+    report: ForensicQualityReport,
+    bandarOverlay: BandarOverlayResult? = null,
+    isLoadingForensic: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val gradeAccent = when (report.grade) {
+        ForensicGrade.A, ForensicGrade.B -> EmeraldBullish
+        ForensicGrade.C -> WarmAmber
+        ForensicGrade.D -> CoralBearish
+        ForensicGrade.UNAVAILABLE -> TextMuted
+    }
+    val gradeSurface = when (report.grade) {
+        ForensicGrade.A, ForensicGrade.B -> EmeraldSurface.copy(alpha = 0.65f)
+        ForensicGrade.C -> AmberSurface.copy(alpha = 0.65f)
+        ForensicGrade.D -> CoralSurface.copy(alpha = 0.65f)
+        ForensicGrade.UNAVAILABLE -> ElevatedNavy
+    }
+    val statusAccent = when (report.dataStatus) {
+        DataAvailabilityStatus.COMPLETE -> EmeraldBullish
+        DataAvailabilityStatus.PARTIAL -> WarmAmber
+        DataAvailabilityStatus.INSUFFICIENT_HISTORY,
+        DataAvailabilityStatus.UNAVAILABLE -> TextMuted
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, gradeAccent.copy(alpha = 0.45f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("detail_forensic_quality_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Kualitas & Forensik Fundamental",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = report.completenessLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    color = gradeSurface,
+                    shape = CircleShape,
+                    border = BorderStroke(0.75.dp, gradeAccent.copy(alpha = 0.65f))
+                ) {
+                    val gradeText = if (report.grade == ForensicGrade.UNAVAILABLE) {
+                        "Grade N/A"
+                    } else {
+                        val scoreSuffix = report.scorePct?.let { " • $it%" }.orEmpty()
+                        "Grade ${report.grade.name}$scoreSuffix"
+                    }
+                    Text(
+                        text = gradeText,
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = gradeAccent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    color = ElevatedNavy,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(0.75.dp, statusAccent.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        text = "Data: ${report.dataStatus.labelId}",
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusAccent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                if (report.isFinancialSector) {
+                    Surface(
+                        color = CyanMuted.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(0.75.dp, ElectricCyan.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = "Sektor Keuangan",
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ElectricCyan,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                if (isLoadingForensic) {
+                    Surface(
+                        color = ElevatedNavy,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "Memuat forensik...",
+                            style = MonoLabelSmallStyle,
+                            color = TextMuted,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                if (bandarOverlay != null) {
+                    val bandarAccent = when {
+                        bandarOverlay.dataStatus != DataAvailabilityStatus.COMPLETE -> TextMuted
+                        bandarOverlay.trendLabel == BandarTrendLabel.AKUMULASI_KONSISTEN ||
+                            bandarOverlay.trendLabel == BandarTrendLabel.AKUMULASI_AWAL -> EmeraldBullish
+                        bandarOverlay.trendLabel == BandarTrendLabel.DISTRIBUSI_BERAT -> CoralBearish
+                        else -> ElectricCyan
+                    }
+                    Surface(
+                        color = ElevatedNavy,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(0.75.dp, bandarAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier.testTag("detail_bandar_trend_chip")
+                    ) {
+                        Text(
+                            text = "Bandar 3D/5D: ${bandarOverlay.statusBadgeText}",
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.SemiBold,
+                            color = bandarAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            if (report.per != null || report.pbv != null || report.sectorMedianPer != null || report.sectorMedianPbv != null) {
+                Surface(
+                    color = ElevatedNavy.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(0.75.dp, HairlineBorder.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "PER vs Median Sektor",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
+                            val perVal = report.per?.let { String.format(Locale.US, "%.1fx", it) } ?: "N/A"
+                            val medPerVal = report.sectorMedianPer?.let { String.format(Locale.US, "%.1fx", it) } ?: "N/A"
+                            val perDelta = report.relativePerDiscountPct?.let { pct ->
+                                val sign = if (pct >= 0.0) "+" else ""
+                                " ($sign${String.format(Locale.US, "%.0f%%", pct)})"
+                            }.orEmpty()
+                            Text(
+                                text = "$perVal vs $medPerVal$perDelta",
+                                style = MonoLabelSmallStyle,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "PBV vs Median Sektor",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
+                            val pbvVal = report.pbv?.let { String.format(Locale.US, "%.2fx", it) } ?: "N/A"
+                            val medPbvVal = report.sectorMedianPbv?.let { String.format(Locale.US, "%.2fx", it) } ?: "N/A"
+                            val pbvDelta = report.relativePbvDiscountPct?.let { pct ->
+                                val sign = if (pct >= 0.0) "+" else ""
+                                " ($sign${String.format(Locale.US, "%.0f%%", pct)})"
+                            }.orEmpty()
+                            Text(
+                                text = "$pbvVal vs $medPbvVal$pbvDelta",
+                                style = MonoLabelSmallStyle,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (report.checks.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    report.checks.forEach { check ->
+                        val checkColor = when (check.status) {
+                            ForensicMetricStatus.HEALTHY -> EmeraldBullish
+                            ForensicMetricStatus.NEUTRAL -> ElectricCyan
+                            ForensicMetricStatus.WARNING -> CoralBearish
+                            ForensicMetricStatus.NOT_AVAILABLE -> TextMuted
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = check.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = check.note,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = check.valueDisplay,
+                                    style = MonoLabelSmallStyle,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                    maxLines = 1
+                                )
+                                Surface(
+                                    color = checkColor.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = check.status.labelId,
+                                        style = MonoLabelSmallStyle,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = checkColor,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (report.redFlags.isNotEmpty()) {
+                Surface(
+                    color = CoralSurface.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(0.75.dp, CoralBearish.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Red Flag Forensik (${report.redFlags.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = CoralBearish
+                        )
+                        report.redFlags.take(3).forEach { flag ->
+                            Text(
+                                text = "• $flag",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            bandarOverlay?.avgPriceCautionNote?.takeIf { it.isNotBlank() }?.let { caution ->
+                Text(
+                    text = "Catatan Bandar: $caution",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = WarmAmber
+                )
+            }
+
+            Text(
+                text = report.explanation,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun SummaryAndAiSubTab(
     detail: StockDetailResponse,
     dState: UiLoadState.Ready<StockDetailResponse>,
@@ -1120,6 +1599,8 @@ private fun SummaryAndAiSubTab(
     sevenLayerReport: SevenLayerStockReport?,
     tacticalCandidate: TacticalCandidate? = null,
     assistantDirective: AssistantStockDirective? = null,
+    bandarOverlay: BandarOverlayResult? = null,
+    forensicReport: ForensicQualityReport? = null,
     listState: LazyListState,
     onRefresh: () -> Unit,
     onSelectTradingProfile: (TradingProfile) -> Unit,
@@ -1334,6 +1815,38 @@ private fun SummaryAndAiSubTab(
                 onOpenSettings = onOpenServerStockbitSettings,
                 fallbackLastPrice = detail.price
             )
+        }
+
+        val effectiveBandarOverlay = bandarOverlay ?: if (userSettings.overlayBandarEnabled && uiState.brokerTrend != null) {
+            BandarOverlayEvaluator.evaluate(
+                trendDto = uiState.brokerTrend,
+                latestBandar = uiState.stockbitEnrichment?.takeIf { it.available }?.bandar,
+                currentPrice = detail.price
+            )
+        } else {
+            null
+        }
+        val effectiveForensicReport = forensicReport ?: if (
+            userSettings.overlayForensicEnabled &&
+            (uiState.forensicFundamental != null || detail.fundamental != null)
+        ) {
+            ForensicQualityEvaluator.evaluate(
+                ticker = detail.ticker,
+                forensicDto = uiState.forensicFundamental,
+                fundamentalDto = detail.fundamental,
+                sectorFallback = detail.sector
+            )
+        } else {
+            null
+        }
+        if (effectiveForensicReport != null) {
+            item(key = "detail_forensic_quality", contentType = "forensic_quality") {
+                ForensicQualityCard(
+                    report = effectiveForensicReport,
+                    bandarOverlay = effectiveBandarOverlay,
+                    isLoadingForensic = uiState.isLoadingForensic
+                )
+            }
         }
 
         item(key = "detail_eligibility_levels", contentType = "eligibility_levels") {

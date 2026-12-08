@@ -98,6 +98,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.DataSourceMode
 import com.example.data.local.UserSettings
+import com.example.domain.BandarOverlayEvaluator
+import com.example.domain.ForensicQualityEvaluator
+import com.example.domain.LiquidityTradeabilityGuard
 import com.example.domain.PersonalAssistantEngine
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.CompareStocksSubTab
@@ -1321,13 +1324,67 @@ private fun AnalysisTabSlot(
         }
     }
     val regimeData = (screenerUiState.regimeState as? UiLoadState.Ready)?.data
+    val bandarOverlay = remember(
+        detailData,
+        detailState.brokerTrend,
+        detailState.stockbitEnrichment,
+        userSettings.overlayBandarEnabled
+    ) {
+        if (detailData != null && userSettings.overlayBandarEnabled) {
+            BandarOverlayEvaluator.evaluate(
+                trendDto = detailState.brokerTrend,
+                latestBandar = detailState.stockbitEnrichment?.takeIf { it.available }?.bandar,
+                currentPrice = detailData.price
+            )
+        } else {
+            null
+        }
+    }
+    val forensicReport = remember(
+        detailData,
+        detailState.forensicFundamental,
+        userSettings.overlayForensicEnabled
+    ) {
+        if (detailData != null && userSettings.overlayForensicEnabled) {
+            ForensicQualityEvaluator.evaluate(
+                ticker = detailData.ticker,
+                forensicDto = detailState.forensicFundamental,
+                fundamentalDto = detailData.fundamental,
+                sectorFallback = detailData.sector
+            )
+        } else {
+            null
+        }
+    }
+    val liquidityGuard = remember(
+        detailData,
+        detailState.stockbitEnrichment,
+        userSettings.overlayLiquidityEnabled
+    ) {
+        if (detailData != null && userSettings.overlayLiquidityEnabled) {
+            LiquidityTradeabilityGuard.evaluate(
+                candles = detailData.candles,
+                board = detailData.board,
+                orderbook = detailState.stockbitEnrichment?.takeIf { it.available }?.orderbook,
+                warnings = detailData.cek?.warnings.orEmpty(),
+                vetoReasons = detailData.powerScore?.vetoReasons.orEmpty(),
+                arbGapRisk = detailData.levels?.arbGapRisk == true
+            )
+        } else {
+            null
+        }
+    }
     val assistantDirective = remember(
         detailData,
         portfolioSummary.matchedPositions,
         matchedTacticalCandidate,
         userSettings.effectiveFreeBalanceIdr,
         userSettings.defaultRiskPct,
-        regimeData
+        regimeData,
+        bandarOverlay,
+        forensicReport,
+        liquidityGuard,
+        userSettings.overlayShadowMode
     ) {
         detailData?.let { detail ->
             val openPosition = PersonalAssistantEngine.aggregatePositionsForTicker(
@@ -1340,7 +1397,11 @@ private fun AnalysisTabSlot(
                 tacticalCandidate = matchedTacticalCandidate,
                 capitalIdr = userSettings.effectiveFreeBalanceIdr,
                 riskPerTradePct = userSettings.defaultRiskPct,
-                regime = regimeData
+                regime = regimeData,
+                bandarOverlay = bandarOverlay,
+                forensicReport = forensicReport,
+                liquidityGuard = liquidityGuard,
+                shadowMode = userSettings.overlayShadowMode
             )
         }
     }
@@ -1396,10 +1457,15 @@ private fun AnalysisTabSlot(
             onRefreshStockbit = {
                 (detailData?.ticker ?: detailState.selectedTicker)?.let {
                     screenerDetailViewModel.refreshStockbitEnrichment(it)
+                    if (userSettings.overlayBandarEnabled) {
+                        screenerDetailViewModel.refreshBrokerTrend(it, forceRefresh = true)
+                    }
                 }
             },
             tacticalCandidate = matchedTacticalCandidate,
-            assistantDirective = assistantDirective
+            assistantDirective = assistantDirective,
+            bandarOverlay = bandarOverlay,
+            forensicReport = forensicReport
         )
     }
 }
@@ -1598,6 +1664,10 @@ private fun SettingsTabSlot(
         onLayakAlarmIncludeTacticalChanged = { portfolioSettingsViewModel.setLayakAlarmIncludeTactical(it, context) },
         onLiveMonitorServiceEnabledChanged = { portfolioSettingsViewModel.setLiveMonitorServiceEnabled(it, context) },
         onTestLayakAlarm = { portfolioSettingsViewModel.triggerTestLayakAlarm(context) },
+        onOverlayBandarChanged = portfolioSettingsViewModel::setOverlayBandarEnabled,
+        onOverlayForensicChanged = portfolioSettingsViewModel::setOverlayForensicEnabled,
+        onOverlayLiquidityChanged = portfolioSettingsViewModel::setOverlayLiquidityEnabled,
+        onOverlayShadowModeChanged = portfolioSettingsViewModel::setOverlayShadowMode,
         stockbitStatus = stockbitStatus,
         isCheckingStockbit = isCheckingStockbit,
         onSaveStockbitToken = portfolioSettingsViewModel::updateStockbitAccessToken,

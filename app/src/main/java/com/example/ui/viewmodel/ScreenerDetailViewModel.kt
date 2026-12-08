@@ -17,14 +17,20 @@ import com.example.data.local.UserSettings
 import com.example.data.remote.RegimeResponse
 import com.example.data.remote.ScreenerItemDto
 import com.example.data.remote.ScreenerResponse
+import com.example.data.remote.ForensicFundamentalDto
 import com.example.data.remote.StockDetailResponse
+import com.example.data.remote.StockbitBrokerTrendDto
 import com.example.data.remote.StockbitEnrichmentDto
 import com.example.data.repository.MuseDispatchResult
 import com.example.data.repository.RepoResult
 import com.example.data.repository.ScreenerFetchEvent
 import com.example.data.repository.StockRepository
+import com.example.domain.BandarOverlayEvaluator
 import com.example.domain.BeiPricing
+import com.example.domain.ForensicQualityEvaluator
+import com.example.domain.LiquidityTradeabilityGuard
 import com.example.domain.MuseSignalDispatcher
+import com.example.domain.PersonalAssistantEngine
 import com.example.domain.TacticalCandidateEvaluator
 import com.example.domain.TacticalEvaluationSummary
 import com.google.firebase.ai.Chat
@@ -155,7 +161,11 @@ data class DetailUiState(
     val aiChatError: String? = null,
     val lastFailedChatQuestion: String? = null,
     val stockbitEnrichment: StockbitEnrichmentDto? = null,
-    val isLoadingStockbit: Boolean = false
+    val isLoadingStockbit: Boolean = false,
+    val brokerTrend: StockbitBrokerTrendDto? = null,
+    val isLoadingBrokerTrend: Boolean = false,
+    val forensicFundamental: ForensicFundamentalDto? = null,
+    val isLoadingForensic: Boolean = false
 ) {
     val isStaleWhileRevalidate: Boolean
         get() = isRefreshing && detailState is UiLoadState.Ready
@@ -218,6 +228,8 @@ class ScreenerDetailViewModel(
     private var regimeJob: Job? = null
     private var detailJob: Job? = null
     private var stockbitJob: Job? = null
+    private var brokerTrendJob: Job? = null
+    private var forensicJob: Job? = null
     private var aiStockJob: Job? = null
     private var aiChatJob: Job? = null
     private var aiScreenerJob: Job? = null
@@ -337,6 +349,8 @@ class ScreenerDetailViewModel(
             var lastSyariahPref = prefs.syariahOnlyDefault
             var lastBaseUrl = prefs.baseUrl.trim()
             var lastApiKey = prefs.apiKey.trim()
+            var lastOverlayBandar = prefs.overlayBandarEnabled
+            var lastOverlayForensic = prefs.overlayForensicEnabled
             repository.settingsFlow
                 .collect { settings ->
                     latestSettings = settings
@@ -352,10 +366,33 @@ class ScreenerDetailViewModel(
                     val syariahPrefChanged = lastSyariahPref != syariahPref
                     val serverConfigChanged = mode == DataSourceMode.SAHAM_BOT_SERVER &&
                         (lastBaseUrl != trimmedBaseUrl || lastApiKey != trimmedApiKey)
+                    val overlayBandarChanged = lastOverlayBandar != settings.overlayBandarEnabled
+                    val overlayForensicChanged = lastOverlayForensic != settings.overlayForensicEnabled
                     lastProfile = profile
                     lastSyariahPref = syariahPref
                     lastBaseUrl = trimmedBaseUrl
                     lastApiKey = trimmedApiKey
+                    lastOverlayBandar = settings.overlayBandarEnabled
+                    lastOverlayForensic = settings.overlayForensicEnabled
+
+                    if (overlayBandarChanged) {
+                        val activeTicker = _detailState.value.selectedTicker
+                        if (!settings.overlayBandarEnabled) {
+                            brokerTrendJob?.cancel()
+                            _detailState.update { it.copy(brokerTrend = null, isLoadingBrokerTrend = false) }
+                        } else if (!activeTicker.isNullOrBlank()) {
+                            refreshBrokerTrend(activeTicker, forceRefresh = false)
+                        }
+                    }
+                    if (overlayForensicChanged) {
+                        val activeTicker = _detailState.value.selectedTicker
+                        if (!settings.overlayForensicEnabled) {
+                            forensicJob?.cancel()
+                            _detailState.update { it.copy(forensicFundamental = null, isLoadingForensic = false) }
+                        } else if (!activeTicker.isNullOrBlank()) {
+                            refreshForensicFundamental(activeTicker, forceRefresh = false)
+                        }
+                    }
 
                     if (syariahPrefChanged && _screenerState.value.syariahOnly != syariahPref) {
                         var needsStandaloneReload = false
@@ -689,6 +726,8 @@ class ScreenerDetailViewModel(
         aiStockJob?.cancel()
         aiChatJob?.cancel()
         stockbitJob?.cancel()
+        brokerTrendJob?.cancel()
+        forensicJob?.cancel()
         val cachedAi = aiSessionCache[clean]
         _detailState.update {
             it.copy(
@@ -705,7 +744,11 @@ class ScreenerDetailViewModel(
                 aiChatError = null,
                 lastFailedChatQuestion = null,
                 stockbitEnrichment = null,
-                isLoadingStockbit = false
+                isLoadingStockbit = false,
+                brokerTrend = null,
+                isLoadingBrokerTrend = false,
+                forensicFundamental = null,
+                isLoadingForensic = false
             )
         }
         loadStockDetail(clean, _detailState.value.timeframe, forceRefresh = false)
@@ -749,6 +792,75 @@ class ScreenerDetailViewModel(
         }
     }
 
+    fun refreshBrokerTrend(ticker: String, forceRefresh: Boolean = false) {
+        val clean = ticker.uppercase().trim().removeSuffix(".JK")
+        if (clean.isEmpty()) return
+        if (!latestSettings.overlayBandarEnabled) {
+            brokerTrendJob?.cancel()
+            _detailState.update { it.copy(brokerTrend = null, isLoadingBrokerTrend = false) }
+            return
+        }
+        brokerTrendJob?.cancel()
+        brokerTrendJob = viewModelScope.launch {
+            _detailState.update { it.copy(isLoadingBrokerTrend = true) }
+            try {
+                val trend = repository.fetchStockbitBrokerTrend(
+                    ticker = clean,
+                    days = 5,
+                    forceRefresh = forceRefresh
+                )
+                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                    _detailState.update {
+                        it.copy(
+                            brokerTrend = trend,
+                            isLoadingBrokerTrend = false
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                    _detailState.update { it.copy(isLoadingBrokerTrend = false) }
+                }
+            }
+        }
+    }
+
+    fun refreshForensicFundamental(ticker: String, forceRefresh: Boolean = false) {
+        val clean = ticker.uppercase().trim().removeSuffix(".JK")
+        if (clean.isEmpty()) return
+        if (!latestSettings.overlayForensicEnabled) {
+            forensicJob?.cancel()
+            _detailState.update { it.copy(forensicFundamental = null, isLoadingForensic = false) }
+            return
+        }
+        forensicJob?.cancel()
+        forensicJob = viewModelScope.launch {
+            _detailState.update { it.copy(isLoadingForensic = true) }
+            try {
+                val forensic = repository.fetchStockForensic(
+                    ticker = clean,
+                    forceRefresh = forceRefresh
+                )
+                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                    _detailState.update {
+                        it.copy(
+                            forensicFundamental = forensic,
+                            isLoadingForensic = false
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                    _detailState.update { it.copy(isLoadingForensic = false) }
+                }
+            }
+        }
+    }
+
     private fun loadStockDetail(
         ticker: String,
         timeframe: ChartTimeframe,
@@ -760,6 +872,18 @@ class ScreenerDetailViewModel(
             ?.equals(ticker, ignoreCase = true) == true
         if (forceRefresh || !alreadyLoadedStockbit) {
             refreshStockbitEnrichment(ticker)
+        }
+        val alreadyLoadedBrokerTrend = _detailState.value.brokerTrend
+            ?.ticker
+            ?.equals(ticker, ignoreCase = true) == true
+        if (latestSettings.overlayBandarEnabled && (forceRefresh || !alreadyLoadedBrokerTrend)) {
+            refreshBrokerTrend(ticker, forceRefresh = forceRefresh)
+        }
+        val alreadyLoadedForensic = _detailState.value.forensicFundamental
+            ?.ticker
+            ?.equals(ticker, ignoreCase = true) == true
+        if (latestSettings.overlayForensicEnabled && (forceRefresh || !alreadyLoadedForensic)) {
+            refreshForensicFundamental(ticker, forceRefresh = forceRefresh)
         }
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
@@ -835,12 +959,98 @@ class ScreenerDetailViewModel(
         viewModelScope.launch { repository.toggleWatchlist(detail) }
     }
 
+    private fun escapeJson(raw: String): String = buildString(raw.length + 8) {
+        raw.forEach { ch ->
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (ch.code < 0x20) append(' ') else append(ch)
+            }
+        }
+    }
+
+    private fun buildOverlaySnapshotJson(
+        detail: StockDetailResponse,
+        state: DetailUiState,
+        settings: UserSettings,
+        regime: RegimeResponse?
+    ): String? {
+        val anyEnabled = settings.overlayBandarEnabled ||
+            settings.overlayForensicEnabled ||
+            settings.overlayLiquidityEnabled
+        if (!anyEnabled) return null
+
+        val bandarOverlay = if (settings.overlayBandarEnabled) {
+            BandarOverlayEvaluator.evaluate(
+                trendDto = state.brokerTrend,
+                latestBandar = state.stockbitEnrichment?.takeIf { it.available }?.bandar,
+                currentPrice = detail.price
+            )
+        } else {
+            null
+        }
+        val forensicReport = if (settings.overlayForensicEnabled) {
+            ForensicQualityEvaluator.evaluate(
+                ticker = detail.ticker,
+                forensicDto = state.forensicFundamental,
+                fundamentalDto = detail.fundamental,
+                sectorFallback = detail.sector
+            )
+        } else {
+            null
+        }
+        val liquidityGuard = if (settings.overlayLiquidityEnabled) {
+            LiquidityTradeabilityGuard.evaluate(
+                candles = detail.candles,
+                board = detail.board,
+                orderbook = state.stockbitEnrichment?.takeIf { it.available }?.orderbook,
+                warnings = detail.cek?.warnings.orEmpty(),
+                vetoReasons = detail.powerScore?.vetoReasons.orEmpty(),
+                arbGapRisk = detail.levels?.arbGapRisk == true
+            )
+        } else {
+            null
+        }
+        val directive = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            capitalIdr = settings.effectiveFreeBalanceIdr,
+            riskPerTradePct = settings.defaultRiskPct,
+            regime = regime,
+            bandarOverlay = bandarOverlay,
+            forensicReport = forensicReport,
+            liquidityGuard = liquidityGuard,
+            shadowMode = settings.overlayShadowMode
+        )
+
+        val warningsJson = directive.overlayWarnings.take(5).joinToString(",") { w ->
+            "{\"level\":${w.level},\"severity\":\"${escapeJson(w.severity)}\",\"category\":\"${escapeJson(w.category)}\",\"title\":\"${escapeJson(w.title)}\"}"
+        }
+        val payload = buildString {
+            append("{\"schemaVersion\":\"1.0\",")
+            append("\"shadowMode\":${settings.overlayShadowMode},")
+            append("\"bandarStatus\":\"${bandarOverlay?.dataStatus?.name ?: "DISABLED"}\",")
+            append("\"bandarTrend\":\"${bandarOverlay?.trendLabel?.name ?: "NONE"}\",")
+            append("\"forensicStatus\":\"${forensicReport?.dataStatus?.name ?: "DISABLED"}\",")
+            append("\"forensicGrade\":\"${forensicReport?.grade?.name ?: "NONE"}\",")
+            append("\"liquiditySeverity\":\"${liquidityGuard?.severity?.name ?: "DISABLED"}\",")
+            append("\"warnings\":[$warningsJson]}")
+        }
+        return if (payload.length <= 2048) payload else payload.take(2048)
+    }
+
     fun recordCurrentToTracker() {
-        val detail = (_detailState.value.detailState as? UiLoadState.Ready)?.data ?: return
-        val regime = (_screenerState.value.regimeState as? UiLoadState.Ready)?.data?.status
+        val current = _detailState.value
+        val detail = (current.detailState as? UiLoadState.Ready)?.data ?: return
+        val regimeObj = (_screenerState.value.regimeState as? UiLoadState.Ready)?.data
+        val regime = regimeObj?.status
+        val overlaySnapshot = buildOverlaySnapshotJson(detail, current, latestSettings, regimeObj)
         viewModelScope.launch {
             _detailState.update { it.copy(isTrackingSubmitting = true, actionFeedback = null) }
-            val res = repository.recordToTracker(detail, regime)
+            val res = repository.recordToTracker(detail, regime, overlaySnapshot = overlaySnapshot)
             _detailState.update {
                 it.copy(
                     isTrackingSubmitting = false,
@@ -857,7 +1067,9 @@ class ScreenerDetailViewModel(
         val current = _detailState.value
         if (current.museSendState is MuseSendUiState.Sending) return
         val detail = (current.detailState as? UiLoadState.Ready)?.data ?: return
-        val regime = (_screenerState.value.regimeState as? UiLoadState.Ready)?.data?.status
+        val regimeObj = (_screenerState.value.regimeState as? UiLoadState.Ready)?.data
+        val regime = regimeObj?.status
+        val overlaySnapshot = buildOverlaySnapshotJson(detail, current, latestSettings, regimeObj)
         val targetTicker = MuseSignalDispatcher.normalizeTicker(detail.ticker)
         viewModelScope.launch {
             _detailState.update {
@@ -866,7 +1078,7 @@ class ScreenerDetailViewModel(
                     actionFeedback = null
                 )
             }
-            val result = repository.dispatchDetailSignalToMuse(detail, regime)
+            val result = repository.dispatchDetailSignalToMuse(detail, regime, overlaySnapshot = overlaySnapshot)
             val stillSameTicker = _detailState.value.selectedTicker.equals(targetTicker, ignoreCase = true)
             if (!stillSameTicker) return@launch
             _detailState.update { state ->
