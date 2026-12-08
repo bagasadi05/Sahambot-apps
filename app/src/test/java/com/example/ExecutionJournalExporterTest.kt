@@ -303,6 +303,39 @@ class ExecutionJournalExporterTest {
     }
 
     @Test
+    fun `exportToCsv neutralizes CWE-1236 formula injection on buyDateWib and sellDateWib while preserving ISO dates`() {
+        val formulaDatesTrade = sampleTrade(
+            id = 101L,
+            ticker = "BBCA",
+            buyDateWib = "=CMD|' /C calc'!A0",
+            sellDateWib = "+2026-12-08"
+        )
+        val tabAndAtDatesTrade = sampleTrade(
+            id = 102L,
+            ticker = "TLKM",
+            buyDateWib = "-2026-12-01",
+            sellDateWib = "@SUM(1+1)"
+        )
+        val normalDatesTrade = sampleTrade(
+            id = 103L,
+            ticker = "BRIS",
+            buyDateWib = "2026-12-01",
+            sellDateWib = "2026-12-08"
+        )
+
+        val csv = ExecutionJournalExporter.exportToCsv(
+            listOf(formulaDatesTrade, tabAndAtDatesTrade, normalDatesTrade),
+            includeBom = false
+        )
+
+        assertTrue(csv.contains(",'=CMD|' /C calc'!A0,'+2026-12-08,"))
+        assertTrue(csv.contains(",'-2026-12-01,'@SUM(1+1),"))
+        assertTrue(csv.contains(",2026-12-01,2026-12-08,"))
+        assertFalse(csv.contains(",'2026-12-01,"))
+        assertFalse(csv.contains(",'2026-12-08,"))
+    }
+
+    @Test
     fun `filterTradesForMonth returns only trades matching active monthLabel`() {
         val trades = listOf(
             sampleTrade(id = 1L, ticker = "BBCA", sellDateWib = "2026-12-03"),

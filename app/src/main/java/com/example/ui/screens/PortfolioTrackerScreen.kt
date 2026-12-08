@@ -2359,6 +2359,11 @@ private fun MonthlyExecutionSummaryCard(
                                     val payload = ExecutionJournalExporter.exportToCsv(filteredTrades)
                                     val uri = runCatching {
                                         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                        exportDir.listFiles { file ->
+                                            file.isFile && file.extension.equals("csv", ignoreCase = true)
+                                        }?.forEach { oldCsv ->
+                                            runCatching { oldCsv.delete() }
+                                        }
                                         val exportFile = File(exportDir, fileName)
                                         exportFile.writeText(payload, Charsets.UTF_8)
                                         FileProvider.getUriForFile(

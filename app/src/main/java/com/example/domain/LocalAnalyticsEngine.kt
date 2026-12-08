@@ -87,6 +87,9 @@ object LocalAnalyticsEngine {
         return byDate.values.sortedBy { it.timestamp }
     }
 
+    internal fun buildRegimeVetoReason(regimeStatus: String): String =
+        "Rezim IHSG ${regimeStatus.trim().uppercase(Locale.US).ifEmpty { "DEFENSIVE" }} — tahan beli"
+
     fun detectIsIntradayBar(lastBarDateIso: String?, nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (lastBarDateIso.isNullOrBlank()) return false
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = jakartaTz }
@@ -1217,6 +1220,7 @@ object LocalAnalyticsEngine {
                 changePercent = 0.0,
                 verdict = "TUNGGU",
                 powerScore = 0,
+                rawPower = 0,
                 vetoCapped = false,
                 vetoReasons = emptyList()
             )
@@ -1228,7 +1232,7 @@ object LocalAnalyticsEngine {
                 isSyariah = isSyariah,
                 price = null,
                 changePercent = 0.0,
-                powerScore = PowerScoreDto(pct = 0, rating = "NETRAL"),
+                powerScore = PowerScoreDto(pct = 0, rawPower = 0, rating = "NETRAL"),
                 cek = CekDto(
                     verdict = "TUNGGU",
                     points = 0,
@@ -1731,18 +1735,13 @@ object LocalAnalyticsEngine {
             dominantSignal = dominantPillar
         )
 
-        val vetoCapped = vetoReasons.isNotEmpty()
-        val finalPowerScore = if (vetoCapped) profileAdjustedScore.coerceIn(-100, 35) else profileAdjustedScore.coerceIn(-100, 100)
-
-        val rating = when {
-            finalPowerScore >= 60 -> "KUAT"
-            finalPowerScore >= 25 -> "MODERAT"
-            finalPowerScore >= -10 -> "NETRAL"
-            else -> "LEMAH"
-        }
+        val rawPowerScore = profileAdjustedScore.coerceIn(-100, 100)
+        val hasHardVeto = vetoReasons.isNotEmpty()
 
         val isDefensiveOrBearishRegime = regimeStatus.equals("DEFENSIVE", ignoreCase = true) ||
-            regimeStatus.equals("BEARISH", ignoreCase = true)
+            regimeStatus.equals("BEARISH", ignoreCase = true) ||
+            regimeStatus.equals("RISK_OFF", ignoreCase = true) ||
+            regimeStatus.equals("RISK-OFF", ignoreCase = true)
         val minBuyScore = if (isDefensiveOrBearishRegime) {
             tradingProfile.minPowerScoreDefensive
         } else {
@@ -1758,6 +1757,34 @@ object LocalAnalyticsEngine {
             warnings.add("Rezim pasar ${regimeStatus.uppercase(Locale.US)} — sinyal beli counter-trend ditahan")
         }
         val rrOkForProfile = !rrSetupInsufficient && !rrNowBroken
+        val wouldQualifyInRiskOn = !hasHardVeto &&
+            !priceVsZoneViolated &&
+            !rsiOverbought &&
+            !stochOverbought &&
+            !weakPiotroski &&
+            rrOkForProfile &&
+            rawPowerScore >= tradingProfile.minPowerScoreRiskOn
+        val blockedByRegime = isDefensiveOrBearishRegime &&
+            wouldQualifyInRiskOn &&
+            (defensiveCounterTrendBlocked || rawPowerScore < minBuyScore)
+        if (blockedByRegime) {
+            vetoReasons.add(buildRegimeVetoReason(regimeStatus))
+        }
+
+        val vetoCapped = vetoReasons.isNotEmpty()
+        val finalPowerScore = when {
+            hasHardVeto -> rawPowerScore.coerceIn(-100, 35)
+            blockedByRegime -> rawPowerScore.coerceIn(-100, 59)
+            else -> rawPowerScore
+        }
+
+        val rating = when {
+            finalPowerScore >= 60 -> "KUAT"
+            finalPowerScore >= 25 -> "MODERAT"
+            finalPowerScore >= -10 -> "NETRAL"
+            else -> "LEMAH"
+        }
+
         val canEmitLayak = !vetoCapped &&
             !priceVsZoneViolated &&
             !rsiOverbought &&
@@ -1768,7 +1795,7 @@ object LocalAnalyticsEngine {
             finalPowerScore >= minBuyScore
 
         val verdict = when {
-            syariahOnly && !isSyariah -> if (finalPowerScore < 0 || vetoCapped) "HINDARI" else "TUNGGU"
+            syariahOnly && !isSyariah -> if (finalPowerScore < 0 || hasHardVeto) "HINDARI" else "TUNGGU"
             vetoReasons.any { it.contains("Falling Knife", ignoreCase = true) || it.contains("Likuiditas", ignoreCase = true) } -> "HINDARI"
             finalPowerScore <= -15 -> "HINDARI"
             canEmitLayak -> "LAYAK"
@@ -1790,6 +1817,7 @@ object LocalAnalyticsEngine {
             isIntradayBar = isIntraday,
             verdict = verdict,
             powerScore = finalPowerScore,
+            rawPower = rawPowerScore,
             vetoCapped = vetoCapped,
             vetoReasons = vetoReasons,
             entryPrice = entryPrice,
@@ -1812,6 +1840,7 @@ object LocalAnalyticsEngine {
             changePercent = changePct,
             powerScore = PowerScoreDto(
                 pct = finalPowerScore,
+                rawPower = rawPowerScore,
                 rating = rating,
                 vetoCapped = vetoCapped,
                 vetoReasons = vetoReasons

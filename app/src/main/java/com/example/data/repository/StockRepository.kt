@@ -222,6 +222,30 @@ class StockRepository(
             val normalized = DynamicServerClient.normalizeBaseUrl(baseUrl) ?: baseUrl
             return MuseSignalDispatcher.normalizeServerScope(normalized)
         }
+
+        fun serverCachePrefix(baseUrl: String): String {
+            val normalized = DynamicServerClient.normalizeBaseUrl(baseUrl) ?: baseUrl.trim()
+            return normalized.hashCode().toUInt().toString(16)
+        }
+
+        fun detailCacheKey(
+            ticker: String,
+            isServerMode: Boolean,
+            baseUrl: String = "",
+            period: String = "1y",
+            interval: String = "1d",
+            tradingProfileName: String = TradingProfile.SWING.name,
+            syariahOnly: Boolean = false
+        ): String {
+            val cleanTicker = ticker.uppercase().trim().removeSuffix(".JK")
+            return if (isServerMode) {
+                val serverKey = serverCachePrefix(baseUrl)
+                "server_${serverKey}_${cleanTicker}_${period}_${interval}"
+            } else {
+                val syariahScope = if (syariahOnly) "syariah" else "all"
+                "standalone_${cleanTicker}_${period}_${interval}_${tradingProfileName}_$syariahScope"
+            }
+        }
     }
 
     private inline fun <T> runSuspendCatching(block: () -> T): Result<T> =
@@ -232,11 +256,6 @@ class StockRepository(
         } catch (t: Throwable) {
             Result.failure(t)
         }
-
-    private fun serverCachePrefix(baseUrl: String): String {
-        val normalized = DynamicServerClient.normalizeBaseUrl(baseUrl) ?: baseUrl.trim()
-        return normalized.hashCode().toUInt().toString(16)
-    }
 
     private fun applyScreenerFilters(
         response: ScreenerResponse,
@@ -511,11 +530,13 @@ class StockRepository(
     }
 
     private suspend fun getCachedOrFetchIhsgBarsBestEffort(): List<RawBar> {
-        val cached = ihsgMutex.withLock { cachedIhsgBars }
-        if (cached.isNotEmpty()) return cached
-        if (!isNetworkAvailable()) return emptyList()
-        return runSuspendCatching { getIhsgBarsStandalone(forceRefresh = false) }
+        val (cached, fetchedAt) = ihsgMutex.withLock { cachedIhsgBars to cachedIhsgFetchedAt }
+        val isFresh = cached.isNotEmpty() && (System.currentTimeMillis() - fetchedAt) < currentCacheTtlMs()
+        if (isFresh) return cached
+        if (!isNetworkAvailable()) return cached
+        val fresh = runSuspendCatching { getIhsgBarsStandalone(forceRefresh = false) }
             .getOrDefault(emptyList())
+        return if (fresh.isNotEmpty()) fresh else cached
     }
 
     private suspend fun recordAndTryCloudDelete(collection: String, rawDocId: String) {

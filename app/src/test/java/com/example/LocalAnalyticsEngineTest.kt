@@ -6,8 +6,11 @@ import com.example.data.local.TradingProfile
 import com.example.data.remote.DynamicServerClient
 import com.example.data.remote.YahooChartResponse
 import com.example.domain.IdxSyariahUniverse
+import com.example.data.remote.RegimeResponse
+import com.example.data.repository.StockRepository
 import com.example.domain.LocalAnalyticsEngine
 import com.example.domain.RawBar
+import com.example.domain.TacticalCandidateEvaluator
 import com.example.ui.viewmodel.BacktestViewModel
 import java.util.Calendar
 import java.util.TimeZone
@@ -505,6 +508,124 @@ class LocalAnalyticsEngineTest {
             regimeStatus = "RISK_ON"
         )
         assertEquals("TUNGGU", emptyAnalysis.screenerItem.verdict)
+        assertEquals(0, emptyAnalysis.screenerItem.rawPower)
+        assertEquals(0, emptyAnalysis.detailResponse.powerScore?.rawPower)
         assertTrue(emptyAnalysis.detailResponse.candles.isEmpty())
+    }
+
+    @Test
+    fun `analyzeStock populates rawPower and emits TacticalCandidateEvaluator compatible regime veto`() {
+        val regimeVetoDef = LocalAnalyticsEngine.buildRegimeVetoReason("DEFENSIVE")
+        val regimeVetoBear = LocalAnalyticsEngine.buildRegimeVetoReason("BEARISH")
+        assertTrue(TacticalCandidateEvaluator.isRegimeVetoReason(regimeVetoDef))
+        assertTrue(TacticalCandidateEvaluator.isRegimeVetoReason(regimeVetoBear))
+
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Jakarta")).apply {
+            set(2025, Calendar.JUNE, 2, 12, 0, 0)
+        }
+        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+        }
+        val stockBars = mutableListOf<RawBar>()
+        val ihsgBars = mutableListOf<RawBar>()
+        var prevClose = 1200.0
+        for (i in 0 until 210) {
+            val wave = kotlin.math.sin(i * 0.3) * 40.0
+            val closePrice = (1200.0 + i * 3.5 + wave).coerceAtLeast(600.0)
+            val dateStr = sdf.format(cal.time)
+            stockBars.add(
+                RawBar(
+                    timestamp = dateStr,
+                    open = prevClose,
+                    high = maxOf(prevClose, closePrice) + 15.0,
+                    low = minOf(prevClose, closePrice) - 10.0,
+                    close = closePrice,
+                    volume = 18_000_000L
+                )
+            )
+            ihsgBars.add(
+                RawBar(
+                    timestamp = dateStr,
+                    open = 7400.0 - i * 2.0,
+                    high = 7420.0 - i * 2.0,
+                    low = 7380.0 - i * 2.0,
+                    close = 7395.0 - i * 2.0,
+                    volume = 1_000_000_000L
+                )
+            )
+            prevClose = closePrice
+            cal.add(Calendar.DAY_OF_MONTH, 1)
+            while (cal.get(Calendar.DAY_OF_WEEK) in listOf(Calendar.SATURDAY, Calendar.SUNDAY)) {
+                cal.add(Calendar.DAY_OF_MONTH, 1)
+            }
+        }
+
+        val riskOn = LocalAnalyticsEngine.analyzeStock(
+            ticker = "BRIS",
+            name = "Bank Syariah Indonesia Tbk.",
+            sector = "Keuangan Syariah",
+            board = "Utama",
+            isSyariah = true,
+            bars = stockBars,
+            ihsgBars = ihsgBars,
+            regimeStatus = "RISK_ON",
+            tradingProfile = TradingProfile.DEFENSIVE,
+            nowMillis = 0L
+        )
+        assertNotNull(riskOn.screenerItem.rawPower)
+        assertEquals(riskOn.screenerItem.rawPower, riskOn.detailResponse.powerScore?.rawPower)
+
+        val defensive = LocalAnalyticsEngine.analyzeStock(
+            ticker = "BRIS",
+            name = "Bank Syariah Indonesia Tbk.",
+            sector = "Keuangan Syariah",
+            board = "Utama",
+            isSyariah = true,
+            bars = stockBars,
+            ihsgBars = ihsgBars,
+            regimeStatus = "DEFENSIVE",
+            tradingProfile = TradingProfile.DEFENSIVE,
+            nowMillis = 0L
+        )
+        assertNotNull(defensive.screenerItem.rawPower)
+        assertEquals(defensive.screenerItem.rawPower, defensive.detailResponse.powerScore?.rawPower)
+        if (riskOn.screenerItem.verdict == "LAYAK" && defensive.screenerItem.verdict != "LAYAK") {
+            assertTrue(defensive.screenerItem.vetoReasons.any { TacticalCandidateEvaluator.isRegimeVetoReason(it) })
+        }
+
+        // Verify standalone regime-vetoed item integrates cleanly with TacticalCandidateEvaluator
+        val tacticalItem = defensive.screenerItem.copy(
+            verdict = "TUNGGU",
+            powerScore = 59,
+            rawPower = 74,
+            vetoCapped = true,
+            vetoReasons = listOf(regimeVetoDef),
+            rsIhsg20d = 6.5
+        )
+        val summary = TacticalCandidateEvaluator.evaluate(
+            items = listOf(tacticalItem),
+            regime = RegimeResponse(status = "DEFENSIVE", label = "Defensif", exposureScale = 0.4),
+            screenerRegime = "DEFENSIVE"
+        )
+        assertTrue(summary.isRiskOffRegime)
+        assertEquals(1, summary.candidates.size)
+        assertEquals(74, summary.candidates.first().effectiveRawPower)
+
+        // Verify exposed StockRepository cache key helpers for batched detail-cache lookup
+        val prefix = StockRepository.serverCachePrefix("https://api.example.com/")
+        assertTrue(prefix.isNotBlank())
+        assertEquals(
+            "server_${prefix}_BRIS_1y_1d",
+            StockRepository.detailCacheKey(ticker = "bris.jk", isServerMode = true, baseUrl = "https://api.example.com/")
+        )
+        assertEquals(
+            "standalone_BRIS_1y_1d_SWING_syariah",
+            StockRepository.detailCacheKey(
+                ticker = "BRIS",
+                isServerMode = false,
+                tradingProfileName = TradingProfile.SWING.name,
+                syariahOnly = true
+            )
+        )
     }
 }

@@ -91,10 +91,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.SahamBotApplication
+import com.example.data.local.CachedStockDetailEntity
 import com.example.data.local.DataSourceMode
 import com.example.data.remote.DynamicServerClient
 import com.example.data.remote.StockDetailResponse
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import com.example.data.local.ExperienceMode
 import com.example.data.local.TradingProfile
@@ -201,50 +203,91 @@ fun ScreenerScreen(
         compareTickers.mapTo(HashSet(compareTickers.size)) { it.uppercase() }
     }
 
+    val rawScreenerData = (uiState.screenerState as? UiLoadState.Ready)?.data
+    val rawScreenerUpdatedAt = rawScreenerData?.updatedAt
+    val rawScreenerItems = rawScreenerData?.items.orEmpty()
+    val rawScreenerSize = rawScreenerItems.size
+
     LaunchedEffect(
-        uiState.sortedItems,
+        rawScreenerUpdatedAt,
+        rawScreenerSize,
         selectedTradingProfile,
         uiState.dataSourceMode,
+        uiState.syariahOnly,
         liquidityFilterEnabled,
         bandarAccumFilterEnabled
     ) {
-        if ((!liquidityFilterEnabled && !bandarAccumFilterEnabled) || uiState.sortedItems.isEmpty()) {
+        if ((!liquidityFilterEnabled && !bandarAccumFilterEnabled) || rawScreenerItems.isEmpty()) {
             return@LaunchedEffect
         }
-        val cacheDao = (context.applicationContext as? SahamBotApplication)?.database?.cacheDao()
-            ?: return@LaunchedEffect
+        val app = context.applicationContext as? SahamBotApplication ?: return@LaunchedEffect
+        val cacheDao = app.database.cacheDao()
         val loaded = withContext(Dispatchers.IO) {
-            val adapter = DynamicServerClient.moshi.adapter(StockDetailResponse::class.java)
-            val result = HashMap<String, CachedScreenerSignals>(uiState.sortedItems.size)
-            for (item in uiState.sortedItems) {
-                val tickerUpper = item.ticker.uppercase()
-                val primaryKey = if (uiState.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
-                    "standalone_${tickerUpper}_1y_1d_${selectedTradingProfile.name}"
+            val settings = runCatching { app.settingsDataStore.settingsFlow.first() }.getOrNull()
+            val serverKey = settings?.baseUrl?.takeIf { it.isNotBlank() }?.let { rawUrl ->
+                val normalized = DynamicServerClient.normalizeBaseUrl(rawUrl) ?: rawUrl.trim()
+                normalized.hashCode().toUInt().toString(16)
+            }
+            val syariahScope = if (settings?.syariahOnlyDefault ?: uiState.syariahOnly) "syariah" else "all"
+            val tickers = rawScreenerItems.map { it.ticker.uppercase() }.distinct()
+
+            val candidateKeysByTicker = HashMap<String, List<String>>(tickers.size)
+            val allKeys = LinkedHashSet<String>(tickers.size * 5)
+            for (tickerUpper in tickers) {
+                val standaloneScopedKey = "standalone_${tickerUpper}_1y_1d_${selectedTradingProfile.name}_$syariahScope"
+                val standaloneLegacyKey = "standalone_${tickerUpper}_1y_1d_${selectedTradingProfile.name}"
+                val serverDetailKey = serverKey?.let { "server_${it}_${tickerUpper}_1y_1d" }
+                val legacy1yKey = "${tickerUpper}_1y_1d"
+                val legacy2yKey = "${tickerUpper}_2y_1d"
+
+                val orderedKeys = if (uiState.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
+                    listOfNotNull(
+                        standaloneScopedKey,
+                        standaloneLegacyKey,
+                        serverDetailKey,
+                        legacy1yKey,
+                        legacy2yKey
+                    )
                 } else {
-                    "${tickerUpper}_1y_1d"
+                    listOfNotNull(
+                        serverDetailKey,
+                        legacy1yKey,
+                        legacy2yKey,
+                        standaloneScopedKey,
+                        standaloneLegacyKey
+                    )
                 }
-                val fallbackKey = if (uiState.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
-                    "${tickerUpper}_1y_1d"
-                } else {
-                    "standalone_${tickerUpper}_1y_1d_${selectedTradingProfile.name}"
-                }
-                val cached = cacheDao.getStockDetail(primaryKey) ?: cacheDao.getStockDetail(fallbackKey)
-                if (cached != null) {
-                    val parsed = runCatching { adapter.fromJson(cached.jsonPayload) }.getOrNull()
-                    if (parsed != null) {
-                        val recentTurnovers = parsed.candles.takeLast(20).mapNotNull { c ->
-                            val close = c.close?.takeIf { it > 0.0 } ?: return@mapNotNull null
-                            val vol = c.volume?.takeIf { it > 0L } ?: return@mapNotNull null
-                            close * vol.toDouble()
-                        }
-                        val avgDailyValue = if (recentTurnovers.isNotEmpty()) recentTurnovers.average() else null
-                        val phase = parsed.bandarmologi?.phase
-                        result[tickerUpper] = CachedScreenerSignals(
-                            avgDailyValueIdr = avgDailyValue,
-                            bandarPhase = phase
-                        )
+                candidateKeysByTicker[tickerUpper] = orderedKeys
+                allKeys.addAll(orderedKeys)
+            }
+
+            // Chunk at 900 to stay under SQLite's 999 bind-parameter limit while running in 1 SQL query for typical universes
+            val cachedByKey = HashMap<String, CachedStockDetailEntity>()
+            for (chunk in allKeys.toList().chunked(900)) {
+                if (chunk.isNotEmpty()) {
+                    for (entity in cacheDao.getStockDetailsByKeys(chunk)) {
+                        cachedByKey[entity.cacheKey] = entity
                     }
                 }
+            }
+
+            val adapter = DynamicServerClient.moshi.adapter(StockDetailResponse::class.java)
+            val result = HashMap<String, CachedScreenerSignals>(tickers.size)
+            for (tickerUpper in tickers) {
+                val orderedKeys = candidateKeysByTicker[tickerUpper].orEmpty()
+                val cached = orderedKeys.firstNotNullOfOrNull { cachedByKey[it] } ?: continue
+                val parsed = runCatching { adapter.fromJson(cached.jsonPayload) }.getOrNull() ?: continue
+                val recentTurnovers = parsed.candles.takeLast(20).mapNotNull { c ->
+                    val close = c.close?.takeIf { it > 0.0 } ?: return@mapNotNull null
+                    val vol = c.volume?.takeIf { it > 0L } ?: return@mapNotNull null
+                    close * vol.toDouble()
+                }
+                val avgDailyValue = if (recentTurnovers.isNotEmpty()) recentTurnovers.average() else null
+                val phase = parsed.bandarmologi?.phase
+                result[tickerUpper] = CachedScreenerSignals(
+                    avgDailyValueIdr = avgDailyValue,
+                    bandarPhase = phase
+                )
             }
             result
         }
@@ -392,11 +435,7 @@ fun ScreenerScreen(
                                 isFromCache = rState.isFromCache,
                                 onRefresh = onRefreshAll
                             )
-                            val regimeKey = "${rState.data.status.orEmpty()} ${rState.data.label.orEmpty()}".uppercase()
-                            val isRiskOff = regimeKey.contains("BEAR") ||
-                                regimeKey.contains("RISK_OFF") ||
-                                regimeKey.contains("CRASH") ||
-                                (rState.data.exposureScale ?: 1.0) <= 0.35
+                            val isRiskOff = uiState.tacticalSummary.isRiskOffRegime
                             if (isRiskOff && !showSmartZeroLayak) {
                                 Surface(
                                     color = CoralSurface.copy(alpha = 0.55f),

@@ -2968,6 +2968,160 @@ class TestV21BackendHardening(unittest.TestCase):
         )
         self.assertNotIn("su -s /bin/sh appuser", content)
 
+
+
+class TestV225BackendLocksAndSecurity(unittest.TestCase):
+    """Regression tests for SahamBot Pro v22.5 re-audit items #3, #10, #13."""
+
+    def test_p1_3_live_scan_loop_uses_shared_admin_job_locks(self) -> None:
+        import threading
+        from datetime import datetime, timedelta, timezone
+        from main import _LiveScanSchedulerState, _run_with_nonblocking_lock
+
+        # 1. Non-blocking helper skips cleanly when lock is held and releases on error
+        lock = threading.Lock()
+        called = 0
+
+        def _ok_fn():
+            nonlocal called
+            called += 1
+            return {"status": "OK"}
+
+        lock.acquire()
+        try:
+            res_locked = _run_with_nonblocking_lock(lock, "LIVE_SCAN", _ok_fn)
+            self.assertTrue(res_locked.get("skipped"))
+            self.assertEqual(called, 0)
+        finally:
+            lock.release()
+
+        res_ok = _run_with_nonblocking_lock(lock, "LIVE_SCAN", _ok_fn)
+        self.assertEqual(res_ok.get("status"), "OK")
+        self.assertEqual(called, 1)
+        self.assertFalse(lock.locked())
+
+        def _boom():
+            raise RuntimeError("boom")
+
+        with self.assertRaises(RuntimeError):
+            _run_with_nonblocking_lock(lock, "LIVE_SCAN", _boom)
+        self.assertFalse(lock.locked())
+
+        # 2. Scheduler step does not mark day done or count failure when skipped due to lock
+        wib = timezone(timedelta(hours=7))
+        sched = _LiveScanSchedulerState(max_daily_retries=3, base_backoff_sec=600.0)
+        t_after_close = datetime(2026, 12, 8, 17, 45, tzinfo=wib)  # Tuesday
+        sched.step(
+            t_after_close,
+            mono_now=100.0,
+            run_paper_fills=lambda: {"status": "SKIPPED_LOCKED", "skipped": True},
+            get_status_fn=lambda: {"lastRunAtWib": None, "lastRunType": None},
+            run_scan_fn=lambda: {"status": "SKIPPED_LOCKED", "skipped": True},
+        )
+        self.assertIsNone(sched.last_fill_day)
+        self.assertIsNone(sched.last_done_day)
+        self.assertEqual(sched.scan_fail_count, 0)
+
+        # 3. create_app exposes shared admin_job_locks instantiated before lifespan
+        app = create_app(api_key="lock-test-key")
+        self.assertIn("paper-fills", app.state.admin_job_locks)
+        self.assertIn("live-scan", app.state.admin_job_locks)
+        client = TestClient(app)
+        app.state.admin_job_locks["paper-fills"].acquire()
+        try:
+            r = client.post("/admin/paper-fills", headers={"X-API-Key": "lock-test-key"})
+            self.assertEqual(r.status_code, 409)
+        finally:
+            app.state.admin_job_locks["paper-fills"].release()
+
+    def test_p2_10_fcm_oauth2_error_is_sanitized_in_response(self) -> None:
+        store = DeviceTokenStore(backend="memory")
+        store.register("dev-token-1")
+        sa_json = json.dumps({
+            "type": "service_account",
+            "project_id": "sahambot-test",
+            "private_key_id": "kid1",
+            "client_email": "bot@sahambot-test.iam.gserviceaccount.com",
+        })
+
+        def _failing_oauth(_info):
+            raise RuntimeError(
+                "Failed reading /etc/secrets/firebase-sa.json for "
+                "https://oauth2.googleapis.com/token?client_secret=supersecret123&code=abc "
+                "with Bearer ya29.secret_token_999 and private_key=my_secret_key"
+            )
+
+        client = FcmPushClient(
+            token_store=store,
+            service_account_json=sa_json,
+            access_token_provider=_failing_oauth,
+        )
+        with self.assertLogs("sahambot.fcm", level="ERROR") as cm:
+            res = client.send_to_all("Morning Brief", "Test body")
+
+        self.assertEqual(res["sent"], 0)
+        self.assertEqual(res["failed"], 1)
+        msg = res["message"]
+        self.assertTrue(msg.startswith("Gagal autentikasi FCM OAuth2:"))
+        self.assertNotIn("/etc/secrets/firebase-sa.json", msg)
+        self.assertNotIn("supersecret123", msg)
+        self.assertNotIn("ya29.secret_token_999", msg)
+        self.assertNotIn("my_secret_key", msg)
+        self.assertNotIn("?client_secret=", msg)
+        self.assertIn("[REDACTED_PATH]", msg)
+        self.assertIn("[REDACTED]", msg)
+        # Full details are logged server-side
+        self.assertTrue(any("supersecret123" in line for line in cm.output))
+
+    def test_p3_13_screener_query_max_length_and_tracker_evaluate_lock_409(self) -> None:
+        class _StubSvc(IDXMarketDataService):
+            def __init__(self):
+                super().__init__()
+                self.raise_eval = False
+
+            def get_screener(self, syariah_only: bool = True, signal: str = "ALL", query: str = "", bypass_cache: bool = False):
+                return {"updatedAt": "2026-12-08T10:00:00+07:00", "regime": "NEUTRAL", "items": []}
+
+        svc = _StubSvc()
+
+        def _fake_eval(_price_fn):
+            if svc.raise_eval:
+                raise RuntimeError("eval boom")
+            return 2
+
+        svc.tracker.evaluate = _fake_eval  # type: ignore[method-assign]
+        app = create_app(service=svc, api_key="p3-13-key")
+        client = TestClient(app)
+        hdrs = {"X-API-Key": "p3-13-key"}
+
+        # /api/screener signal > 32 chars -> 422; q > 64 chars -> 422
+        r_sig = client.get(f"/api/screener?signal={'A' * 33}", headers=hdrs)
+        self.assertEqual(r_sig.status_code, 422)
+        r_q = client.get(f"/api/screener?q={'B' * 65}", headers=hdrs)
+        self.assertEqual(r_q.status_code, 422)
+        r_ok = client.get("/api/screener?signal=BUY&q=BBCA", headers=hdrs)
+        self.assertEqual(r_ok.status_code, 200)
+
+        # POST /api/tracker/evaluate -> 409 when lock is held, 200 when free
+        app.state.tracker_evaluate_lock.acquire()
+        try:
+            r_busy = client.post("/api/tracker/evaluate", headers=hdrs)
+            self.assertEqual(r_busy.status_code, 409)
+        finally:
+            app.state.tracker_evaluate_lock.release()
+
+        r_eval = client.post("/api/tracker/evaluate", headers=hdrs)
+        self.assertEqual(r_eval.status_code, 200)
+        self.assertEqual(r_eval.json()["updatedCount"], 2)
+        self.assertFalse(app.state.tracker_evaluate_lock.locked())
+
+        # Exception during evaluate still releases the lock
+        svc.raise_eval = True
+        with self.assertRaises(RuntimeError):
+            client.post("/api/tracker/evaluate", headers=hdrs)
+        self.assertFalse(app.state.tracker_evaluate_lock.locked())
+
+
 if __name__ == "__main__":
     unittest.main()
 

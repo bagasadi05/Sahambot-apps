@@ -1508,5 +1508,43 @@ class TestStockbitV18SessionIsolation(unittest.TestCase):
             finally:
                 sql_store.close()
 
+    def test_v22_5_p3_14_sqlite_device_session_index_and_throttled_lru_touch(self) -> None:
+        """[P3 #14] SQLite session store indexes updated_at and touches updated_at on get() (>60s) for true LRU."""
+        import tempfile
+        from stockbit_provider import _DeviceSessionStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "sb_true_lru.db")
+            store = _DeviceSessionStore(sqlite_path=db_path, max_sessions=2)
+            try:
+                # 1. Verify idx_stockbit_sessions_updated index exists
+                idx_row = store._conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_stockbit_sessions_updated'"
+                ).fetchone()
+                self.assertIsNotNone(idx_row)
+
+                # 2. Save dev-a (t=1000) and dev-b (t=1050)
+                store.save("dev-a", access_token="tok-a", now=1000.0)
+                store.save("dev-b", access_token="tok-b", now=1050.0)
+
+                # 3. Throttled get within 60s does NOT update updated_at
+                got_throttled = store.get("dev-a", now=1030.0)
+                self.assertIsNotNone(got_throttled)
+                self.assertEqual(got_throttled["updatedAt"], 1000.0)
+
+                # 4. Get after >60s touches updated_at to 1100.0
+                got_touched = store.get("dev-a", now=1100.0)
+                self.assertIsNotNone(got_touched)
+                self.assertEqual(got_touched["updatedAt"], 1100.0)
+
+                # 5. Inserting dev-c evicts dev-b (1050.0) instead of dev-a (1100.0) -> true LRU
+                store.save("dev-c", access_token="tok-c", now=1110.0)
+                self.assertIsNotNone(store.get("dev-a", now=1115.0))
+                self.assertIsNone(store.get("dev-b", now=1115.0))
+                self.assertIsNotNone(store.get("dev-c", now=1115.0))
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()

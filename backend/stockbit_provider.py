@@ -952,6 +952,9 @@ class _DeviceSessionStore:
                 )
                 """
             )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_stockbit_sessions_updated ON stockbit_device_sessions(updated_at)"
+            )
             self._conn.commit()
             self._tighten_sqlite_permissions()
 
@@ -966,7 +969,9 @@ class _DeviceSessionStore:
                 except OSError:
                     pass
 
-    def get(self, device_id: str) -> Optional[dict[str, Any]]:
+    LRU_TOUCH_THROTTLE_SEC = 60.0
+
+    def get(self, device_id: str, *, now: Optional[float] = None) -> Optional[dict[str, Any]]:
         dev_id = normalize_device_id(device_id)
         if not dev_id:
             return None
@@ -978,11 +983,20 @@ class _DeviceSessionStore:
                 ).fetchone()
                 if not row:
                     return None
+                updated_at = float(row[3]) if row[3] is not None else 0.0
+                ts = time.time() if now is None else float(now)
+                if (ts - updated_at) > self.LRU_TOUCH_THROTTLE_SEC:
+                    self._conn.execute(
+                        "UPDATE stockbit_device_sessions SET updated_at = ? WHERE device_id = ?",
+                        (ts, dev_id),
+                    )
+                    self._conn.commit()
+                    updated_at = ts
                 return {
                     "accessToken": row[0] or "",
                     "refreshToken": row[1] or "",
                     "expiresAt": row[2],
-                    "updatedAt": row[3],
+                    "updatedAt": updated_at,
                 }
             entry = self._sessions.get(dev_id)
             if entry is not None:

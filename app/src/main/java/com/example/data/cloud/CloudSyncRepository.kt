@@ -36,7 +36,21 @@ data class CloudSyncSnapshot(
     val realizedTradeUpdatedAtMillis: Map<String, Long> = emptyMap(),
     val dividendUpdatedAtMillis: Map<String, Long> = emptyMap(),
     val remoteDocsByCollection: Map<String, Map<String, Map<String, Any?>>> = emptyMap()
-)
+) {
+    /**
+     * Highest Firestore server-clock timestamp (ms) observed across all pulled remote
+     * updatedAt maps, or 0L if none exist.
+     */
+    val maxObservedRemoteUpdatedMs: Long
+        get() {
+            var maxTs = 0L
+            for (ts in positionUpdatedAtMillis.values) if (ts > maxTs) maxTs = ts
+            for (ts in alertUpdatedAtMillis.values) if (ts > maxTs) maxTs = ts
+            for (ts in realizedTradeUpdatedAtMillis.values) if (ts > maxTs) maxTs = ts
+            for (ts in dividendUpdatedAtMillis.values) if (ts > maxTs) maxTs = ts
+            return maxTs
+        }
+}
 
 internal data class PendingCloudWrite(
     val collection: String,
@@ -163,6 +177,38 @@ class CloudSyncRepository(
             if (writes.isEmpty()) return emptyList()
             val safeLimit = maxOpsPerBatch.coerceIn(1, MAX_BATCH_OPS)
             return writes.chunked(safeLimit)
+        }
+
+        internal fun chunkDeleteEntries(
+            entries: List<CloudDeletionTombstones.Entry>,
+            maxOpsPerBatch: Int = MAX_BATCH_OPS
+        ): List<List<CloudDeletionTombstones.Entry>> {
+            if (entries.isEmpty()) return emptyList()
+            val safeLimit = maxOpsPerBatch.coerceIn(1, MAX_BATCH_OPS)
+            return entries.chunked(safeLimit)
+        }
+
+        internal suspend fun executeBatchDeletesWithFallback(
+            entries: List<CloudDeletionTombstones.Entry>,
+            maxOpsPerBatch: Int = MAX_BATCH_OPS,
+            commitBatch: suspend (List<CloudDeletionTombstones.Entry>) -> Result<Unit>,
+            deleteSingle: suspend (CloudDeletionTombstones.Entry) -> Result<Unit>
+        ): Set<String> {
+            if (entries.isEmpty()) return emptySet()
+            val deletedKeys = LinkedHashSet<String>(entries.size)
+            for (chunk in chunkDeleteEntries(entries, maxOpsPerBatch)) {
+                val batchResult = commitBatch(chunk)
+                if (batchResult.isSuccess) {
+                    chunk.forEach { deletedKeys.add(it.key) }
+                } else {
+                    for (entry in chunk) {
+                        if (deleteSingle(entry).isSuccess) {
+                            deletedKeys.add(entry.key)
+                        }
+                    }
+                }
+            }
+            return deletedKeys
         }
     }
 
@@ -461,6 +507,50 @@ class CloudSyncRepository(
             handleFirestoreError(e, OperationType.DELETE, ref.path)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Batch-deletes cloud documents in chunks of [MAX_BATCH_OPS] (450), falling back to
+     * per-document [deleteCloudDocument] if a batch commit fails so one transient error
+     * does not block the remaining deletions in the chunk.
+     */
+    suspend fun deleteCloudDocumentsBatch(
+        entries: List<CloudDeletionTombstones.Entry>
+    ): Set<String> {
+        if (entries.isEmpty()) return emptySet()
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) return emptySet()
+        val userDoc = db.collection("users").document(uid)
+        return executeBatchDeletesWithFallback(
+            entries = entries,
+            maxOpsPerBatch = MAX_BATCH_OPS,
+            commitBatch = { chunk ->
+                var currentPath = "users/$uid/*"
+                try {
+                    val batch = db.batch()
+                    for (entry in chunk) {
+                        val normalizedCollection = entry.collection.trim().lowercase()
+                        if (normalizedCollection !in CloudDeletionTombstones.ALLOWED_COLLECTIONS) {
+                            throw IllegalArgumentException("Unsupported cloud collection: ${entry.collection}")
+                        }
+                        val docId = CloudPayloadBuilder.sanitizeDocId(entry.docId)
+                        val ref = userDoc.collection(normalizedCollection).document(docId)
+                        currentPath = ref.path
+                        batch.delete(ref)
+                    }
+                    batch.commit().await()
+                    Result.success(Unit)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.DELETE, currentPath)
+                    Result.failure(e)
+                }
+            },
+            deleteSingle = { entry ->
+                deleteCloudDocument(entry.collection, entry.docId)
+            }
+        )
     }
 
     private suspend fun deleteDoc(subcollection: String, rawId: String): Result<Unit> {

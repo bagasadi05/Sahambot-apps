@@ -197,4 +197,32 @@ class ExecutionAlphaCalculatorTest {
         assertNotNull(alphaFromCandles)
         assertEquals(3.0, alphaFromCandles!!, 1e-6)
     }
+
+    @Test
+    fun computeAlphaVsIhsgPct_staleIhsgSameBarFallbackForMultiDayTrade_returnsNull() {
+        // IHSG cache ends on 2026-12-04, while multi-day trade spans 2026-12-05..2026-12-08.
+        // Both buyBar and sellBar resolve to 2026-12-04 -> must return null instead of fabricating 0% IHSG return.
+        val staleIhsg = listOf(
+            bar("2026-12-03", 7100.0),
+            bar("2026-12-04", 7150.0)
+        )
+        assertNull(
+            ExecutionAlphaCalculator.computeAlphaVsIhsgPct(
+                realizedPnlPct = 4.5,
+                buyDateWib = "2026-12-05",
+                sellDateWib = "2026-12-08",
+                ihsgBars = staleIhsg
+            )
+        )
+
+        // Same-day trade (buyIso == sellIso) on 2026-12-05 still resolves cleanly
+        val sameDayAlpha = ExecutionAlphaCalculator.computeAlphaVsIhsgPct(
+            realizedPnlPct = 4.5,
+            buyDateWib = "2026-12-05",
+            sellDateWib = "2026-12-05",
+            ihsgBars = staleIhsg
+        )
+        assertNotNull(sameDayAlpha)
+        assertEquals(4.5, sameDayAlpha!!, 1e-6)
+    }
 }

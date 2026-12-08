@@ -63,6 +63,7 @@ object ExecutionAlphaCalculator {
 
         val buyBar = sorted.lastOrNull { it.dateIso <= buyIso } ?: return null
         val sellBar = sorted.lastOrNull { it.dateIso <= sellIso } ?: return null
+        if (buyIso != sellIso && sellBar.dateIso == buyBar.dateIso) return null
         if (!buyBar.close.isFinite() || buyBar.close <= 0.0) return null
         if (!sellBar.close.isFinite() || sellBar.close <= 0.0) return null
 

@@ -6,6 +6,7 @@ import base64
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -25,6 +26,39 @@ logger = logging.getLogger("sahambot.fcm")
 FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 FCM_ENDPOINT_TEMPLATE = "https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
 UNCONFIGURED_MESSAGE = "FIREBASE_SERVICE_ACCOUNT_JSON belum diisi di environment server"
+
+_FCM_URL_QUERY_RE = re.compile(r"(https?://[^\s'\"\)\]]+?)\?[^\s'\"\)\]]+")
+_FCM_PEM_RE = re.compile(r"-----BEGIN [A-Z0-9 ]+-----.*?-----END [A-Z0-9 ]+-----", re.DOTALL)
+_FCM_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}")
+_FCM_BEARER_RE = re.compile(r"(?i)(Bearer\s+)([A-Za-z0-9._\-+/=]{6,})")
+_FCM_SECRET_KV_RE = re.compile(
+    r"(?i)(\b(?:api_token|api_key|apikey|access_token|refresh_token|client_secret|private_key|private_key_id|assertion|token|secret|password|authorization)\s*[:=]\s*)([^\s&;,\"\'\)\]]+)"
+)
+_FCM_GOOGLE_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z\-_]{10,}\b")
+_FCM_UNIX_PATH_RE = re.compile(r"(?<![A-Za-z0-9:/])(?:/[A-Za-z0-9._-]+){2,}")
+_FCM_WIN_PATH_RE = re.compile(r"\b[A-Za-z]:\\[^\s'\"\)\]]+")
+
+
+def _sanitize_oauth_error(exc: BaseException | str, max_len: int = 160) -> str:
+    """Redact internal paths, secrets, tokens, and URL query strings from OAuth2 errors."""
+    raw = str(exc or "").strip()
+    if not raw:
+        return "OAuth2 authentication error"
+    text = _FCM_PEM_RE.sub("[REDACTED]", raw)
+    first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    if first_line.lower().startswith("traceback (most recent call last)"):
+        return "internal OAuth2 error"
+    text = _FCM_URL_QUERY_RE.sub(r"\1", first_line)
+    text = _FCM_JWT_RE.sub("[REDACTED]", text)
+    text = _FCM_BEARER_RE.sub(r"\1[REDACTED]", text)
+    text = _FCM_SECRET_KV_RE.sub(r"\1[REDACTED]", text)
+    text = _FCM_GOOGLE_KEY_RE.sub("[REDACTED]", text)
+    text = _FCM_UNIX_PATH_RE.sub("[REDACTED_PATH]", text)
+    text = _FCM_WIN_PATH_RE.sub("[REDACTED_PATH]", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > max_len:
+        text = text[: max_len - 3].rstrip() + "..."
+    return text or "OAuth2 authentication error"
 
 
 class DeviceTokenStore:
@@ -394,7 +428,7 @@ class FcmPushClient:
                 "failed": len(tokens),
                 "removedInvalid": 0,
                 "registeredDevices": len(tokens),
-                "message": f"Gagal autentikasi FCM OAuth2: {exc}",
+                "message": f"Gagal autentikasi FCM OAuth2: {_sanitize_oauth_error(exc)}",
             }
 
         project_id = str(info["project_id"]).strip()

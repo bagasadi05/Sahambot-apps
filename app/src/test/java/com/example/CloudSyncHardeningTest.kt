@@ -503,4 +503,135 @@ class CloudSyncHardeningTest {
         assertEquals(1, filtered.positions.size)
         assertEquals("BRIS", filtered.positions.first().ticker)
     }
+
+    @Test
+    fun serverClockWatermark_usesMaxObservedRemoteTimestampInsteadOfSkewedDeviceClock() {
+        val snapshot = CloudSyncSnapshot(
+            positionUpdatedAtMillis = mapOf("BBCA_1" to 1_765_010_000L),
+            alertUpdatedAtMillis = mapOf("TLKM_2" to 1_765_050_000L),
+            realizedTradeUpdatedAtMillis = mapOf("BRIS_3" to 1_765_030_000L),
+            dividendUpdatedAtMillis = mapOf("ADRO_4" to 1_765_020_000L)
+        )
+        assertEquals(1_765_050_000L, snapshot.maxObservedRemoteUpdatedMs)
+
+        // Device clock is 5 minutes behind server clock -> watermark must use server max, not device time
+        val skewedDeviceNowMs = 1_764_750_000L
+        val watermark = CloudSyncCoordinator.computeNextSyncWatermarkMs(
+            previousWatermarkMs = 0L,
+            observedRemoteMaxMs = snapshot.maxObservedRemoteUpdatedMs,
+            deviceNowMs = skewedDeviceNowMs
+        )
+        assertEquals(1_765_050_000L, watermark)
+
+        // With server watermark persisted, a previously synced remote doc (<= watermark) cannot revert local edits
+        assertFalse(
+            CloudSyncCoordinator.isRemoteNewerThanLocal(
+                remoteUpdatedMs = 1_765_050_000L,
+                lastSyncAtMs = watermark,
+                localBaselineMs = 1_764_700_000L
+            )
+        )
+        assertTrue(
+            CloudSyncCoordinator.isRemoteNewerThanLocal(
+                remoteUpdatedMs = 1_765_050_001L,
+                lastSyncAtMs = watermark,
+                localBaselineMs = 1_764_700_000L
+            )
+        )
+
+        // Watermark never moves backwards when a subsequent sync observes no remote timestamps
+        assertEquals(
+            1_765_050_000L,
+            CloudSyncCoordinator.computeNextSyncWatermarkMs(
+                previousWatermarkMs = watermark,
+                observedRemoteMaxMs = 0L,
+                deviceNowMs = skewedDeviceNowMs
+            )
+        )
+
+        // Missing/zero remoteUpdatedMs never overwrites local even on first sync (lastSyncAtMs == 0L)
+        assertFalse(
+            CloudSyncCoordinator.isRemoteNewerThanLocal(
+                remoteUpdatedMs = 0L,
+                lastSyncAtMs = 0L,
+                localBaselineMs = 0L
+            )
+        )
+    }
+
+    @Test
+    fun inFlightDeletionTombstones_excludedFromRemoteAndMergedLocalBeforePush() {
+        val inFlightDeletedKey = CloudDeletionTombstones.makeKey(
+            CloudSyncRepository.COL_WATCHLIST,
+            "GOTO"
+        )
+        val activeTombstones = setOf(inFlightDeletedKey)
+        val mergedLocal = CloudSyncSnapshot(
+            watchlist = listOf(
+                WatchlistEntity(ticker = "GOTO", name = "GoTo", isSyariah = true, lastPrice = null, changePercent = null, verdict = null, powerScore = null, asOf = null, addedAt = 1_765_000_000L),
+                WatchlistEntity(ticker = "BRIS", name = "BRIS", isSyariah = true, lastPrice = null, changePercent = null, verdict = null, powerScore = null, asOf = null, addedAt = 1_765_000_100L)
+            )
+        )
+        val filteredLocal = CloudSyncCoordinator.filterTombstonedSnapshot(mergedLocal, activeTombstones)
+        assertEquals(1, filteredLocal.watchlist.size)
+        assertEquals("BRIS", filteredLocal.watchlist.first().ticker)
+    }
+
+    @Test
+    fun batchTombstoneDelete_chunksAt450AndFallsBackPerDocOnBatchFailure() = runBlocking {
+        val entries = (1..901).map { idx ->
+            CloudDeletionTombstones.Entry(
+                key = "watchlist/T$idx",
+                collection = CloudSyncRepository.COL_WATCHLIST,
+                docId = "T$idx",
+                deletedAtMillis = 1_765_000_000L + idx
+            )
+        }
+        val chunks = CloudSyncRepository.chunkDeleteEntries(entries)
+        assertEquals(3, chunks.size)
+        assertEquals(450, chunks[0].size)
+        assertEquals(450, chunks[1].size)
+        assertEquals(1, chunks[2].size)
+
+        // Batch 0 succeeds; Batch 1 fails -> per-doc fallback deletes all except T452
+        val smallEntries = (1..5).map { idx ->
+            CloudDeletionTombstones.Entry(
+                key = "watchlist/T$idx",
+                collection = CloudSyncRepository.COL_WATCHLIST,
+                docId = "T$idx",
+                deletedAtMillis = 1_765_000_000L + idx
+            )
+        }
+        var batchCalls = 0
+        val singleFallbackDocs = mutableListOf<String>()
+        val deletedKeys = CloudSyncRepository.executeBatchDeletesWithFallback(
+            entries = smallEntries,
+            maxOpsPerBatch = 2,
+            commitBatch = { chunk ->
+                val callIdx = batchCalls++
+                if (callIdx == 1) {
+                    Result.failure(IllegalStateException("Simulated batch failure"))
+                } else {
+                    Result.success(Unit)
+                }
+            },
+            deleteSingle = { entry ->
+                singleFallbackDocs.add(entry.docId)
+                if (entry.docId == "T4") {
+                    Result.failure(IllegalStateException("Doc T4 failed"))
+                } else {
+                    Result.success(Unit)
+                }
+            }
+        )
+        assertEquals(3, batchCalls)
+        assertEquals(listOf("T3", "T4"), singleFallbackDocs)
+        assertEquals(setOf("watchlist/T1", "watchlist/T2", "watchlist/T3", "watchlist/T5"), deletedKeys)
+
+        // Verify batch overload of CloudSyncCoordinator.flushTombstones wires remaining cleanly
+        val tombstonesMap = smallEntries.associate { it.key to it.deletedAtMillis }
+        val flushResult = CloudSyncCoordinator.flushTombstones(tombstonesMap) { _ -> deletedKeys }
+        assertEquals(4, flushResult.flushedKeys.size)
+        assertEquals(setOf("watchlist/T4"), flushResult.remaining.keys)
+    }
 }

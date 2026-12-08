@@ -641,10 +641,16 @@ class ScreenerDetailViewModel(
         items: List<ScreenerItemDto>,
         state: ScreenerUiState
     ): List<ScreenerItemDto> {
-        val tacticalTickers = if (state.verdictFilter.equals(TacticalCandidateEvaluator.SIGNAL_LABEL_TACTICAL, ignoreCase = true)) {
-            state.tacticalSummary.candidates.map { it.item.ticker.uppercase() }.toSet()
+        val isTacticalFilter = state.verdictFilter.equals(
+            TacticalCandidateEvaluator.SIGNAL_LABEL_TACTICAL,
+            ignoreCase = true
+        )
+        val tacticalOrderIndex = if (isTacticalFilter) {
+            state.tacticalSummary.candidates
+                .mapIndexed { index, candidate -> candidate.item.ticker.uppercase() to index }
+                .toMap()
         } else {
-            emptySet()
+            emptyMap()
         }
         val filtered = items.filter { item ->
             val matchSyariah = !state.syariahOnly || item.isSyariah
@@ -654,7 +660,7 @@ class ScreenerDetailViewModel(
                 "LAYAK" -> verdictUpper.contains("LAYAK") ||
                     verdictUpper.contains("BUY") ||
                     verdictUpper.contains("ACCUMULATE")
-                TacticalCandidateEvaluator.SIGNAL_LABEL_TACTICAL -> item.ticker.uppercase() in tacticalTickers
+                TacticalCandidateEvaluator.SIGNAL_LABEL_TACTICAL -> item.ticker.uppercase() in tacticalOrderIndex
                 "TUNGGU" -> verdictUpper.contains("TUNGGU") || verdictUpper.contains("WAIT") || verdictUpper.contains("HOLD")
                 "HINDARI" -> verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") || verdictUpper.contains("AVOID")
                 else -> verdictUpper == state.verdictFilter.uppercase()
@@ -665,7 +671,14 @@ class ScreenerDetailViewModel(
             matchSyariah && matchVerdict && matchQuery
         }
         return when (state.sortBy) {
-            ScreenerSort.POWER_SCORE -> filtered.sortedByDescending { it.powerScore ?: Int.MIN_VALUE }
+            ScreenerSort.POWER_SCORE -> if (isTacticalFilter) {
+                filtered.sortedWith(
+                    compareBy<ScreenerItemDto> { tacticalOrderIndex[it.ticker.uppercase()] ?: Int.MAX_VALUE }
+                        .thenByDescending { it.rawPower ?: it.powerScore ?: Int.MIN_VALUE }
+                )
+            } else {
+                filtered.sortedByDescending { it.powerScore ?: Int.MIN_VALUE }
+            }
             ScreenerSort.RS_IHSG_20D -> filtered.sortedByDescending { it.rsIhsg20d ?: Double.NEGATIVE_INFINITY }
         }
     }

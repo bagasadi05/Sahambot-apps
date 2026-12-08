@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 import com.example.BuildConfig
+import com.example.SahamBotApplication
 import com.example.data.local.DataSourceMode
 import com.example.data.local.SettingsDataStore
 import com.example.data.remote.DeviceRegisterRequest
@@ -42,7 +43,9 @@ class SahamBotMessagingService : FirebaseMessagingService() {
         val registerOutcome = runCatching {
             runBlocking(Dispatchers.IO) {
                 withTimeoutOrNull(8_000L) {
-                    val settings = SettingsDataStore(applicationContext).settingsFlow.first()
+                    val dataStore = (applicationContext as? SahamBotApplication)?.settingsDataStore
+                        ?: SettingsDataStore(applicationContext)
+                    val settings = dataStore.settingsFlow.first()
                     DynamicServerClient.configureFailover(
                         settings.backupBaseUrl,
                         settings.backupApiKey
@@ -171,8 +174,10 @@ class SahamBotMessagingService : FirebaseMessagingService() {
         suspend fun syncCurrentTokenToServer(context: Context): Result<String> =
             withContext(Dispatchers.IO) {
                 val appContext = context.applicationContext
+                val dataStore = (appContext as? SahamBotApplication)?.settingsDataStore
+                    ?: SettingsDataStore(appContext)
                 val settings = try {
-                    SettingsDataStore(appContext).settingsFlow.first()
+                    dataStore.settingsFlow.first()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {

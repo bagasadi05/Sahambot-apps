@@ -123,13 +123,27 @@ interface CacheDao {
     @Query("SELECT * FROM cached_stock_detail WHERE cacheKey = :key")
     suspend fun getStockDetail(key: String): CachedStockDetailEntity?
 
+    @Query("SELECT * FROM cached_stock_detail WHERE cacheKey IN (:keys)")
+    suspend fun getStockDetailsByKeys(keys: List<String>): List<CachedStockDetailEntity>
+
     @Query(
         "SELECT * FROM cached_stock_detail WHERE cacheKey LIKE 'standalone_' || :ticker || '_%' OR cacheKey LIKE 'server_%_' || :ticker || '_%' OR cacheKey LIKE :ticker || '_%' ORDER BY cachedAt DESC LIMIT 1"
     )
     suspend fun findLatestStockDetailForTicker(ticker: String): CachedStockDetailEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun saveStockDetail(entity: CachedStockDetailEntity)
+    suspend fun insertStockDetail(entity: CachedStockDetailEntity)
+
+    @Query(
+        "DELETE FROM cached_stock_detail WHERE cacheKey NOT IN (SELECT cacheKey FROM cached_stock_detail ORDER BY cachedAt DESC LIMIT :maxRows)"
+    )
+    suspend fun pruneStockDetails(maxRows: Int = 100)
+
+    @Transaction
+    suspend fun saveStockDetail(entity: CachedStockDetailEntity) {
+        insertStockDetail(entity)
+        pruneStockDetails(100)
+    }
 
     @Query("DELETE FROM cached_screener")
     suspend fun clearScreenerCache()

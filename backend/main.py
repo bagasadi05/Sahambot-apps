@@ -745,10 +745,11 @@ class _LiveScanSchedulerState:
         if after_open and self.last_fill_day != today_s:
             try:
                 fill_res = run_paper_fills()
-                waiting = int(fill_res.get("waiting", 0)) if isinstance(fill_res, dict) else 0
-                before_1130 = now_w.hour < 11 or (now_w.hour == 11 and now_w.minute < 30)
-                if not (waiting > 0 and before_1130):
-                    self.last_fill_day = today_s
+                if not (isinstance(fill_res, dict) and fill_res.get("skipped")):
+                    waiting = int(fill_res.get("waiting", 0)) if isinstance(fill_res, dict) else 0
+                    before_1130 = now_w.hour < 11 or (now_w.hour == 11 and now_w.minute < 30)
+                    if not (waiting > 0 and before_1130):
+                        self.last_fill_day = today_s
             except Exception as exc:
                 logger.error("Scheduled PAPER_FILL error: %s", _sanitize_error_detail(exc))
 
@@ -767,6 +768,8 @@ class _LiveScanSchedulerState:
                         self.last_done_day = today_s
                         self.scan_fail_count = 0
                         self.scan_next_retry_mono = 0.0
+                    elif isinstance(scan_res, dict) and scan_res.get("skipped"):
+                        pass
                     else:
                         self._record_scan_failure(today_s, mono_now, f"non-OK status: {scan_res}")
                 else:
@@ -792,6 +795,17 @@ class _LiveScanSchedulerState:
                 today_s,
             )
             self.last_done_day = today_s
+
+
+def _run_with_nonblocking_lock(lock: threading.Lock, job_name: str, fn):
+    """Run fn while holding lock non-blockingly; skip cleanly if already held."""
+    if not lock.acquire(blocking=False):
+        logger.info("Scheduled %s skipped: job lock already held", job_name)
+        return {"status": "SKIPPED_LOCKED", "skipped": True}
+    try:
+        return fn()
+    finally:
+        lock.release()
 
 
 def _safe_close_resource(obj: Any) -> None:
@@ -820,6 +834,8 @@ def create_app(
     prewarm_enabled = os.getenv("PREWARM_ENABLED", "false").strip().lower() == "true"
     live_scan_enabled = os.getenv("LIVE_SCAN_ENABLED", "false").strip().lower() == "true"
     prewarm_lock = threading.Lock()
+    admin_job_locks = create_admin_job_locks()
+    tracker_evaluate_lock = threading.Lock()
     stop_event = threading.Event()
     bg_threads: List[threading.Thread] = []
 
@@ -874,22 +890,36 @@ def create_app(
 
                 scheduler = _LiveScanSchedulerState(max_daily_retries=3, base_backoff_sec=600.0)
 
+                def _do_paper_fills():
+                    return _run_with_nonblocking_lock(
+                        admin_job_locks["paper-fills"],
+                        "PAPER_FILL",
+                        process_pending_paper_fills,
+                    )
+
                 def _do_scan():
-                    scan_lim = _safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1, maximum=_MAX_ADMIN_TICKERS)
-                    tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:scan_lim]
-                    return run_daily_live_scan(
-                        tickers_live,
-                        market_service,
-                        engine_version="v1",
-                        refresh_first=True,
-                        stockbit_provider=sb_provider,
+                    def _invoke_scan():
+                        scan_lim = _safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1, maximum=_MAX_ADMIN_TICKERS)
+                        tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:scan_lim]
+                        return run_daily_live_scan(
+                            tickers_live,
+                            market_service,
+                            engine_version="v1",
+                            refresh_first=True,
+                            stockbit_provider=sb_provider,
+                        )
+
+                    return _run_with_nonblocking_lock(
+                        admin_job_locks["live-scan"],
+                        "LIVE_SCAN",
+                        _invoke_scan,
                     )
 
                 while not stop_event.is_set():
                     scheduler.step(
                         _dt_live.now(_WIB_LIVE),
                         time.monotonic(),
-                        run_paper_fills=process_pending_paper_fills,
+                        run_paper_fills=_do_paper_fills,
                         get_status_fn=get_live_scan_status,
                         run_scan_fn=_do_scan,
                     )
@@ -994,8 +1024,8 @@ def create_app(
     app.state.stockbit_rate_limiter = stockbit_rate_limiter
     app.state.screener_rate_limiter = screener_rate_limiter
 
-    admin_job_locks = create_admin_job_locks()
     app.state.admin_job_locks = admin_job_locks
+    app.state.tracker_evaluate_lock = tracker_evaluate_lock
 
     def verify_api_key(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")) -> None:
         expected = (
@@ -1153,8 +1183,8 @@ def create_app(
     )
     def get_screener(
         syariah_only: bool = Query(default=True),
-        signal: str = Query(default="ALL"),
-        q: str = Query(default=""),
+        signal: str = Query(default="ALL", max_length=32),
+        q: str = Query(default="", max_length=64),
         svc: IDXMarketDataService = Depends(get_service),
     ) -> ScreenerResponse:
         try:
@@ -1499,7 +1529,15 @@ def create_app(
         tags=["Tracker"],
     )
     def evaluate_tracker(svc: IDXMarketDataService = Depends(get_service)) -> TrackerActionResponse:
-        updated = svc.tracker.evaluate(svc.get_latest_price)
+        if not tracker_evaluate_lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Evaluasi tracker sedang berjalan. Coba lagi setelah selesai.",
+            )
+        try:
+            updated = svc.tracker.evaluate(svc.get_latest_price)
+        finally:
+            tracker_evaluate_lock.release()
         return TrackerActionResponse(
             status="ok",
             message=f"Evaluasi selesai ({updated} sinyal diperbarui).",

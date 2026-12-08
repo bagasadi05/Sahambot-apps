@@ -79,6 +79,67 @@ internal class CloudSyncCoordinator(
             return TombstoneFlushResult(flushedKeys = flushedKeys, remaining = remaining)
         }
 
+        internal suspend fun flushTombstones(
+            tombstones: Map<String, Long>,
+            deleteBatch: suspend (List<CloudDeletionTombstones.Entry>) -> Set<String>
+        ): TombstoneFlushResult {
+            if (tombstones.isEmpty()) {
+                return TombstoneFlushResult(flushedKeys = emptySet(), remaining = emptyMap())
+            }
+            val flushedKeys = LinkedHashSet<String>()
+            val remaining = LinkedHashMap<String, Long>()
+            val validEntries = ArrayList<CloudDeletionTombstones.Entry>(tombstones.size)
+            val originalKeysByParsedKey = LinkedHashMap<String, MutableList<String>>(tombstones.size)
+
+            for ((key, deletedAtMs) in tombstones) {
+                val parsed = CloudDeletionTombstones.parseEntry(key, deletedAtMs)
+                if (parsed == null) {
+                    flushedKeys.add(key)
+                    continue
+                }
+                validEntries.add(parsed)
+                originalKeysByParsedKey.getOrPut(parsed.key) { mutableListOf() }.add(key)
+            }
+
+            if (validEntries.isNotEmpty()) {
+                val deletedParsedKeys = deleteBatch(validEntries)
+                for (entry in validEntries) {
+                    val originalKeys = originalKeysByParsedKey[entry.key].orEmpty()
+                    if (entry.key in deletedParsedKeys) {
+                        flushedKeys.addAll(originalKeys)
+                    } else {
+                        for (origKey in originalKeys) {
+                            remaining[origKey] = tombstones[origKey] ?: entry.deletedAtMillis
+                        }
+                    }
+                }
+            }
+            return TombstoneFlushResult(flushedKeys = flushedKeys, remaining = remaining)
+        }
+
+        internal fun computeNextSyncWatermarkMs(
+            previousWatermarkMs: Long,
+            observedRemoteMaxMs: Long,
+            deviceNowMs: Long
+        ): Long = when {
+            observedRemoteMaxMs > 0L -> maxOf(previousWatermarkMs, observedRemoteMaxMs)
+            previousWatermarkMs > 0L -> previousWatermarkMs
+            else -> deviceNowMs.coerceAtLeast(1L)
+        }
+
+        internal fun isRemoteNewerThanLocal(
+            remoteUpdatedMs: Long,
+            lastSyncAtMs: Long,
+            localBaselineMs: Long
+        ): Boolean {
+            if (remoteUpdatedMs <= 0L) return false
+            return if (lastSyncAtMs > 0L) {
+                remoteUpdatedMs > lastSyncAtMs
+            } else {
+                remoteUpdatedMs > localBaselineMs
+            }
+        }
+
         internal fun filterTombstonedSnapshot(
             snapshot: CloudSyncSnapshot,
             activeTombstoneKeys: Set<String>
@@ -142,12 +203,7 @@ internal class CloudSyncCoordinator(
             remoteUpdatedMs: Long,
             lastSyncAtMs: Long
         ): Boolean {
-            val isRemoteNewer = if (lastSyncAtMs > 0L) {
-                remoteUpdatedMs > lastSyncAtMs
-            } else {
-                remoteUpdatedMs > local.closedAt
-            }
-            if (!isRemoteNewer) return false
+            if (!isRemoteNewerThanLocal(remoteUpdatedMs, lastSyncAtMs, local.closedAt)) return false
             return mergeRealizedTrade(local, remote) != local
         }
 
@@ -157,12 +213,7 @@ internal class CloudSyncCoordinator(
             remoteUpdatedMs: Long,
             lastSyncAtMs: Long
         ): Boolean {
-            val isRemoteNewer = if (lastSyncAtMs > 0L) {
-                remoteUpdatedMs > lastSyncAtMs
-            } else {
-                remoteUpdatedMs > local.recordedAt
-            }
-            if (!isRemoteNewer) return false
+            if (!isRemoteNewerThanLocal(remoteUpdatedMs, lastSyncAtMs, local.recordedAt)) return false
             return remote.copy(id = local.id) != local
         }
     }
@@ -199,15 +250,19 @@ internal class CloudSyncCoordinator(
             val pendingTombstones = CloudDeletionTombstones.parseJson(
                 settingsDataStore.getCloudDeletionTombstonesJson()
             )
-            val flushResult = flushTombstones(pendingTombstones) { collection, docId ->
-                cloud.deleteCloudDocument(collection, docId)
+            val flushResult = flushTombstones(pendingTombstones) { entries ->
+                cloud.deleteCloudDocumentsBatch(entries)
             }
             if (flushResult.flushedKeys.isNotEmpty()) {
                 settingsDataStore.removeCloudDeletionTombstoneKeys(flushResult.flushedKeys)
             }
 
             val rawRemoteSnapshot = cloud.pullAll().getOrElse { return@withLock Result.failure(it) }
-            val remoteSnapshot = filterTombstonedSnapshot(rawRemoteSnapshot, flushResult.remaining.keys)
+            val inFlightTombstoneKeys = CloudDeletionTombstones.parseJson(
+                settingsDataStore.getCloudDeletionTombstonesJson()
+            ).keys
+            val activeTombstoneKeys = flushResult.remaining.keys + inFlightTombstoneKeys
+            val remoteSnapshot = filterTombstonedSnapshot(rawRemoteSnapshot, activeTombstoneKeys)
             val lastSyncAtMs = getLastCloudSyncAtMillis()
             var pulledCount = 0
 
@@ -237,8 +292,12 @@ internal class CloudSyncCoordinator(
             }
             onSyariahOverridesUpdated()
 
-            // Push merged local state back to Firestore
-            val mergedLocal = CloudSyncSnapshot(
+            // Push merged local state back to Firestore, excluding any tombstoned keys
+            // (including deletions recorded while pullAll() or Room reconcile was in-flight).
+            val postReconcileTombstoneKeys = activeTombstoneKeys + CloudDeletionTombstones.parseJson(
+                settingsDataStore.getCloudDeletionTombstonesJson()
+            ).keys
+            val rawMergedLocal = CloudSyncSnapshot(
                 watchlist = watchlistDao.getAllOnce(),
                 positions = portfolioDao.getAllOnce(),
                 realizedTrades = realizedTradeDao.getAllOnce(),
@@ -246,9 +305,15 @@ internal class CloudSyncCoordinator(
                 priceAlerts = priceAlertDao.getAllOnce(),
                 syariahOverrides = syariahOverrideDao.getAllOnce()
             )
+            val mergedLocal = filterTombstonedSnapshot(rawMergedLocal, postReconcileTombstoneKeys)
             val pushedCount = cloud.pushAll(mergedLocal, remoteSnapshot.remoteDocsByCollection).getOrElse { return@withLock Result.failure(it) }
             val syncedAtMillis = System.currentTimeMillis()
-            setLastCloudSyncAtMillis(syncedAtMillis)
+            val nextWatermarkMs = computeNextSyncWatermarkMs(
+                previousWatermarkMs = lastSyncAtMs,
+                observedRemoteMaxMs = rawRemoteSnapshot.maxObservedRemoteUpdatedMs,
+                deviceNowMs = syncedAtMillis
+            )
+            setLastCloudSyncAtMillis(nextWatermarkMs)
             SahamBotWidgetProvider.requestUpdate(context)
 
             Result.success(
@@ -296,11 +361,11 @@ internal class CloudSyncCoordinator(
                 pulled++
             } else {
                 val remoteUpdatedMs = remoteUpdatedAtMap[key] ?: 0L
-                val isRemoteNewer = if (lastSyncAtMs > 0L) {
-                    remoteUpdatedMs > lastSyncAtMs
-                } else {
-                    remoteUpdatedMs > local.createdAt
-                }
+                val isRemoteNewer = isRemoteNewerThanLocal(
+                    remoteUpdatedMs = remoteUpdatedMs,
+                    lastSyncAtMs = lastSyncAtMs,
+                    localBaselineMs = local.createdAt
+                )
                 val differs = local.status != remote.status ||
                     local.orderValidity != remote.orderValidity ||
                     local.lots != remote.lots ||
@@ -399,12 +464,11 @@ internal class CloudSyncCoordinator(
                 pulled++
             } else {
                 val remoteUpdatedMs = remoteUpdatedAtMap[key] ?: 0L
-                val isRemoteNewer = if (lastSyncAtMs > 0L) {
-                    remoteUpdatedMs > lastSyncAtMs
-                } else {
-                    remoteUpdatedMs > local.createdAt ||
-                        (remote.triggeredAt ?: 0L) > (local.triggeredAt ?: 0L)
-                }
+                val isRemoteNewer = isRemoteNewerThanLocal(
+                    remoteUpdatedMs = remoteUpdatedMs,
+                    lastSyncAtMs = lastSyncAtMs,
+                    localBaselineMs = local.createdAt
+                ) || (lastSyncAtMs == 0L && (remote.triggeredAt ?: 0L) > (local.triggeredAt ?: 0L))
                 val differs = local.stockName != remote.stockName ||
                     local.condition != remote.condition ||
                     local.targetPrice != remote.targetPrice ||
