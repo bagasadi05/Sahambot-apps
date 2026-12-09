@@ -99,13 +99,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.DataSourceMode
 import com.example.data.local.UserSettings
 import com.example.domain.BandarOverlayEvaluator
+import com.example.domain.BeiPricing
 import com.example.domain.EventCalendarRiskEvaluator
 import com.example.domain.ForensicQualityEvaluator
 import com.example.domain.IdxIcSector
 import com.example.domain.IdxSyariahUniverse
 import com.example.domain.LiquidityTradeabilityGuard
 import com.example.domain.PersonalAssistantEngine
+import com.example.domain.PreTradePortfolioGuard
 import com.example.domain.SectorRegimeEvaluator
+import com.example.domain.SetupCalibrationEngine
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.CompareStocksSubTab
 import com.example.ui.components.ExperienceModeSwitchStrip
@@ -1442,6 +1445,62 @@ private fun AnalysisTabSlot(
             )
         }
     }
+    val setupCalibrationReport = remember(portfolioSummary.realizedTrades) {
+        SetupCalibrationEngine.evaluate(portfolioSummary.realizedTrades)
+    }
+    val activeSetupCalibration = remember(
+        setupCalibrationReport,
+        detailData,
+        matchedTacticalCandidate,
+        regimeData
+    ) {
+        detailData?.let { detail ->
+            val setupType = when {
+                matchedTacticalCandidate != null -> SetupCalibrationEngine.SETUP_TAKTIS
+                else -> SetupCalibrationEngine.normalizeSetupType(detail.cek?.verdict)
+            }
+            setupCalibrationReport.bucketFor(
+                setupType = setupType,
+                regime = regimeData?.status
+            )
+        }
+    }
+    val preTradePortfolioGuard = remember(
+        detailData,
+        detailSector,
+        portfolioSummary.matchedPositions,
+        userSettings.defaultCapitalIdr,
+        userSettings.effectiveFreeBalanceIdr,
+        userSettings.defaultRiskPct,
+        userSettings.overlayPortfolioRiskEnabled,
+        regimeData,
+        sevenLayerState.portfolioRisk
+    ) {
+        if (detailData != null && userSettings.overlayPortfolioRiskEnabled) {
+            val entry = detailData.price?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+            val sl = detailData.levels?.sl1xAtr?.takeIf { it.isFinite() && it > 0.0 && it < entry }
+            val freeCap = userSettings.effectiveFreeBalanceIdr.coerceAtLeast(1.0)
+            val estOrderValueIdr = if (entry > 0.0 && sl != null) {
+                val riskPerShare = (entry - sl).coerceAtLeast(1.0)
+                val riskBudget = freeCap * (userSettings.defaultRiskPct.coerceIn(0.25, 5.0) / 100.0)
+                val lots = (riskBudget / (riskPerShare * BeiPricing.SHARES_PER_LOT)).toInt().coerceAtLeast(1)
+                (lots * BeiPricing.SHARES_PER_LOT * entry).coerceAtMost(freeCap)
+            } else {
+                (freeCap * 0.15).coerceAtLeast(0.0)
+            }
+            PreTradePortfolioGuard.evaluate(
+                candidateTicker = detailData.ticker,
+                candidateSectorRaw = detailSector?.name ?: detailData.sector,
+                candidateOrderValueIdr = estOrderValueIdr,
+                openPositions = portfolioSummary.matchedPositions,
+                totalCapitalIdr = userSettings.defaultCapitalIdr,
+                regime = regimeData,
+                portfolioRisk = sevenLayerState.portfolioRisk
+            )
+        } else {
+            null
+        }
+    }
     val assistantDirective = remember(
         detailData,
         portfolioSummary.matchedPositions,
@@ -1455,7 +1514,10 @@ private fun AnalysisTabSlot(
         userSettings.overlayShadowMode,
         sectorRegime,
         eventCalendarRisk,
-        stockRelativeStrength
+        stockRelativeStrength,
+        preTradePortfolioGuard,
+        activeSetupCalibration,
+        setupCalibrationReport.isEnforcementReady
     ) {
         detailData?.let { detail ->
             val openPosition = PersonalAssistantEngine.aggregatePositionsForTicker(
@@ -1475,7 +1537,10 @@ private fun AnalysisTabSlot(
                 shadowMode = userSettings.overlayShadowMode,
                 sectorRegime = sectorRegime,
                 eventCalendarRisk = eventCalendarRisk,
-                stockRelativeStrength = stockRelativeStrength
+                stockRelativeStrength = stockRelativeStrength,
+                portfolioGuard = preTradePortfolioGuard,
+                setupCalibration = activeSetupCalibration,
+                isEnforcementUnlocked = setupCalibrationReport.isEnforcementReady
             )
         }
     }
@@ -1540,7 +1605,8 @@ private fun AnalysisTabSlot(
             assistantDirective = assistantDirective,
             bandarOverlay = bandarOverlay,
             forensicReport = forensicReport,
-            eventCalendarRisk = eventCalendarRisk
+            eventCalendarRisk = eventCalendarRisk,
+            portfolioGuard = preTradePortfolioGuard
         )
     }
 }
@@ -1570,6 +1636,9 @@ private fun PortfolioTabSlot(
     val alertStatusLogs by sevenLayerViewModel.alertStatusLogs.collectAsStateWithLifecycle()
     val screenerState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
     val screenerItems = (screenerState.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+    val setupCalibrationReport = remember(portfolioSummary.realizedTrades) {
+        SetupCalibrationEngine.evaluate(portfolioSummary.realizedTrades)
+    }
 
     // Compute Portfolio Risk (VaR95/ES95/Beta/Correlation/Inv-Vol) only on Portfolio tab when positions exist
     LaunchedEffect(canRunColdStartFetches, portfolioSummary.matchedPositions, userSettings.defaultCapitalIdr) {
@@ -1612,6 +1681,7 @@ private fun PortfolioTabSlot(
         onNavigateToScreener = onNavigateToScreener,
         selectedSubTab = portfolioSubTab,
         onSelectSubTab = onSelectSubTab,
+        setupCalibrationReport = setupCalibrationReport,
         riskAndJournalContent = {
             PortfolioRiskAndJournalSubTab(
                 positions = portfolioSummary.matchedPositions,
@@ -1703,8 +1773,12 @@ private fun SettingsTabSlot(
 ) {
     val context = LocalContext.current
     val settingsState by portfolioSettingsViewModel.settingsState.collectAsStateWithLifecycle()
+    val portfolioSummary by portfolioSettingsViewModel.portfolioSummary.collectAsStateWithLifecycle()
     val stockbitStatus by portfolioSettingsViewModel.stockbitStatus.collectAsStateWithLifecycle()
     val isCheckingStockbit by portfolioSettingsViewModel.isCheckingStockbit.collectAsStateWithLifecycle()
+    val setupCalibrationReport = remember(portfolioSummary.realizedTrades) {
+        SetupCalibrationEngine.evaluate(portfolioSummary.realizedTrades)
+    }
 
     SettingsScreen(
         uiState = settingsState,
@@ -1745,6 +1819,9 @@ private fun SettingsTabSlot(
         onOverlayShadowModeChanged = portfolioSettingsViewModel::setOverlayShadowMode,
         onOverlaySectorRegimeChanged = portfolioSettingsViewModel::setOverlaySectorRegimeEnabled,
         onOverlayCalendarChanged = portfolioSettingsViewModel::setOverlayCalendarEnabled,
+        onOverlayPortfolioRiskChanged = portfolioSettingsViewModel::setOverlayPortfolioRiskEnabled,
+        counterfactualObservedN = setupCalibrationReport.counterfactualObservedN,
+        counterfactualMinN = setupCalibrationReport.minCounterfactualN,
         stockbitStatus = stockbitStatus,
         isCheckingStockbit = isCheckingStockbit,
         onSaveStockbitToken = portfolioSettingsViewModel::updateStockbitAccessToken,

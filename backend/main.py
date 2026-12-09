@@ -381,6 +381,15 @@ class TrackerRecordsResponse(BaseModel):
     records: List[TrackerSignalRecordDto] = Field(default_factory=list)
 
 
+class TrackerOverlaySummaryResponse(BaseModel):
+    schemaVersion: str = "1.0"
+    totalEvents: int = 0
+    uniqueTickerDayEvents: int = 0
+    shadowEnforcementMinN: int = 30
+    isReadyForEnforcement: bool = False
+    retentionDays: int = 180
+
+
 class TrackerReportResponse(BaseModel):
     totalRecords: int = 0
     pending: int = 0
@@ -612,6 +621,7 @@ def _safe_int_env(
 
 
 _OVERLAY_EVENTS_RETENTION_DAYS = 180
+_SHADOW_ENFORCEMENT_MIN_N = 30
 
 
 def _env_bool_flag(name: str, default: bool = True) -> bool:
@@ -634,6 +644,7 @@ def _get_overlay_flags() -> Dict[str, bool]:
         "overlayShadowMode": _env_bool_flag("ENABLE_OVERLAY_SHADOW_MODE", True),
         "overlaySectorRegime": _env_bool_flag("ENABLE_OVERLAY_SECTOR_REGIME", True),
         "overlayCalendar": _env_bool_flag("ENABLE_OVERLAY_CALENDAR", True),
+        "overlayPortfolioRisk": _env_bool_flag("ENABLE_OVERLAY_PORTFOLIO_RISK", True),
     }
 
 
@@ -1591,6 +1602,58 @@ def create_app(
             status_filter=status_filter,
         )
         return TrackerRecordsResponse(records=records)
+
+    def _get_tracker_overlay_summary(tracker: object) -> TrackerOverlaySummaryResponse:
+        conn = getattr(tracker, "_conn", None)
+        lock = getattr(tracker, "_lock", None)
+        if conn is None or lock is None:
+            return TrackerOverlaySummaryResponse(
+                schemaVersion="1.0",
+                totalEvents=0,
+                uniqueTickerDayEvents=0,
+                shadowEnforcementMinN=_SHADOW_ENFORCEMENT_MIN_N,
+                isReadyForEnforcement=False,
+                retentionDays=_OVERLAY_EVENTS_RETENTION_DAYS,
+            )
+
+        with _tracker_muse_lock:
+            _ensure_tracker_muse_columns(tracker)
+            with lock:
+                row = conn.execute(
+                    """
+                    SELECT
+                        COUNT(*),
+                        COUNT(
+                            DISTINCT UPPER(TRIM(ticker)) || '|' || substr(
+                                COALESCE(NULLIF(TRIM(event_time), ''), created_at),
+                                1,
+                                10
+                            )
+                        )
+                    FROM overlay_events
+                    """
+                ).fetchone()
+        total_events = int(row[0] or 0) if row is not None else 0
+        unique_ticker_day = int(row[1] or 0) if row is not None else 0
+        return TrackerOverlaySummaryResponse(
+            schemaVersion="1.0",
+            totalEvents=total_events,
+            uniqueTickerDayEvents=unique_ticker_day,
+            shadowEnforcementMinN=_SHADOW_ENFORCEMENT_MIN_N,
+            isReadyForEnforcement=total_events >= _SHADOW_ENFORCEMENT_MIN_N,
+            retentionDays=_OVERLAY_EVENTS_RETENTION_DAYS,
+        )
+
+    @app.get(
+        "/api/tracker/overlay-summary",
+        response_model=TrackerOverlaySummaryResponse,
+        dependencies=[Depends(verify_api_key), Depends(enforce_overlay_rate_limit)],
+        tags=["Tracker"],
+    )
+    def get_tracker_overlay_summary(
+        svc: IDXMarketDataService = Depends(get_service),
+    ) -> TrackerOverlaySummaryResponse:
+        return _get_tracker_overlay_summary(svc.tracker)
 
     @app.post(
         "/api/tracker/record",

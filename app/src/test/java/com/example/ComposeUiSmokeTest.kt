@@ -51,6 +51,11 @@ import com.example.domain.BandarOverlayResult
 import com.example.domain.BandarTrendLabel
 import com.example.domain.CalendarEventSeverity
 import com.example.domain.CalendarRiskFlag
+import com.example.domain.CalibrationConfidenceTier
+import com.example.domain.PreTradeGuardWarning
+import com.example.domain.PreTradePortfolioGuardResult
+import com.example.domain.SetupCalibrationBucket
+import com.example.domain.SetupCalibrationReport
 import com.example.domain.DataAvailabilityStatus
 import com.example.domain.EventCalendarRiskResult
 import com.example.domain.ForensicGrade
@@ -1998,6 +2003,236 @@ class ComposeUiSmokeTest {
         composeRule.onNodeWithText("Ex-Date Dividen: 2026-12-11 (H-2 hari bursa WIB)", substring = true).assertExists()
         composeRule.onNodeWithText("Rilis Laba: 2026-12-15 (H-4 hari bursa WIB)", substring = true).assertExists()
         composeRule.onNodeWithText("Rencana Rights Issue (HMETD)").assertExists()
+    }
+
+    @Test
+    fun `portfolio tracker screen renders setup calibration and counterfactual readiness card`() {
+        val calibrationReport = SetupCalibrationReport(
+            totalTradesEvaluated = 55,
+            buckets = listOf(
+                SetupCalibrationBucket(
+                    setupType = "LAYAK",
+                    sampleCount = 32,
+                    wins = 20,
+                    rawWinRate = 0.625,
+                    winRateShrunk = 0.569,
+                    rawAvgR = 0.85,
+                    expectedRShrunk = 0.58,
+                    confidenceTier = CalibrationConfidenceTier.CALIBRATED,
+                    canAdjustSizing = true,
+                    statusLabel = "Terkalibrasi (N=32) — sizing adaptif aktif"
+                ),
+                SetupCalibrationBucket(
+                    setupType = "TAKTIS",
+                    sampleCount = 18,
+                    wins = 9,
+                    rawWinRate = 0.50,
+                    winRateShrunk = 0.477,
+                    rawAvgR = 0.30,
+                    expectedRShrunk = 0.16,
+                    confidenceTier = CalibrationConfidenceTier.LOW_CONFIDENCE,
+                    canAdjustSizing = false,
+                    statusLabel = "Keyakinan rendah (N=18/30) — dilarang memperbesar lot"
+                ),
+                SetupCalibrationBucket(
+                    setupType = "MANUAL",
+                    sampleCount = 5,
+                    wins = 2,
+                    rawWinRate = 0.40,
+                    winRateShrunk = 0.45,
+                    rawAvgR = -0.10,
+                    expectedRShrunk = 0.0,
+                    confidenceTier = CalibrationConfidenceTier.INSUFFICIENT_SAMPLE,
+                    canAdjustSizing = false,
+                    statusLabel = "Sampel belum cukup (5/15) — kalibrasi belum aktif"
+                )
+            ),
+            counterfactualObservedN = 12,
+            minCounterfactualN = 30,
+            isEnforcementReady = false,
+            counterfactualStatusLabel = "Shadow Mode (12/30 observasi counterfactual)"
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                PortfolioTrackerScreen(
+                    watchlist = emptyList(),
+                    portfolioSummary = PortfolioSummary(),
+                    trackerState = TrackerUiState(),
+                    aiAuditState = AiUiState.Idle,
+                    onAnalyzePortfolioWithAi = {},
+                    onOpenTicker = {},
+                    onRemoveWatchlist = {},
+                    onAddManualPosition = { _, _, _, _, _, _, _, _, _, _ -> },
+                    onMarkMatched = {},
+                    onDeletePosition = {},
+                    onRefreshTracker = {},
+                    onEvaluateTracker = {},
+                    onOpenSettings = {},
+                    setupCalibrationReport = calibrationReport
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("portfolio_positions_list")
+            .performScrollToNode(hasTestTag("portfolio_setup_calibration_card"))
+        composeRule.onNodeWithTag("portfolio_setup_calibration_card").assertExists()
+        composeRule.onNodeWithText("Kalibrasi Setup & Counterfactual (v23.3)").assertExists()
+        composeRule.onNodeWithTag("portfolio_counterfactual_readiness_badge")
+            .assertTextContains("12/30", substring = true)
+        composeRule.onNodeWithTag("calibration_tier_badge_LAYAK")
+            .assertTextContains("Terkalibrasi", substring = true)
+        composeRule.onNodeWithTag("calibration_tier_badge_TAKTIS")
+            .assertTextContains("Keyakinan Rendah", substring = true)
+        composeRule.onNodeWithTag("calibration_tier_badge_MANUAL")
+            .assertTextContains("Sampel Belum Cukup", substring = true)
+        composeRule.onNodeWithText("Win Rate (Shrunk): 56.9%", substring = true).assertExists()
+        composeRule.onNodeWithText("E[R]: +0.58R", substring = true).assertExists()
+    }
+
+    @Test
+    fun `stock detail screen renders pre-trade portfolio guard and setup calibration section inside directive card`() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "BMRI",
+            name = "Bank Mandiri (Persero) Tbk.",
+            sector = "Financials",
+            board = "Main",
+            isSyariah = false,
+            asOf = "2026-12-09",
+            price = 6200.0,
+            changePercent = 1.2,
+            cek = CekDto(verdict = "BUY", points = 8)
+        )
+        val portfolioGuard = PreTradePortfolioGuardResult(
+            candidateTicker = "BMRI",
+            candidateSector = IdxIcSector.FINANCIALS,
+            isRiskOff = false,
+            betaLimit = 1.0,
+            currentInvestedPct = 70.0,
+            currentBetaExposure = 0.95,
+            marginalDeltaBeta = 0.30,
+            postTradeBetaExposure = 1.25,
+            isBetaExposureBreached = true,
+            maxPairwiseCorrelation = 0.82,
+            correlatedTicker = "BBRI",
+            isCorrelationWarning = true,
+            currentSectorWeightPct = 30.0,
+            postTradeSectorWeightPct = 45.0,
+            isSectorCapBreached = true,
+            warnings = listOf(
+                PreTradeGuardWarning(
+                    code = "BETA_EXPOSURE",
+                    title = "Beta-Adjusted Exposure Melebihi Batas",
+                    explanation = "Eksposur beta pasca-entry 1.25x melebihi batas 1.0x.",
+                    severity = "HIGH"
+                )
+            ),
+            summaryLine = "Beta 1.25x/1.0x • Korelasi 0.82 (BBRI) • Sektor Keuangan 45.0%"
+        )
+        val directive = AssistantStockDirective(
+            ticker = "BMRI",
+            action = AssistantAction.BELI,
+            hasOpenPosition = false,
+            headline = "Setup valid, perhatikan risiko konsentrasi portofolio",
+            actionSteps = listOf("Pertimbangkan ukuran lot konservatif"),
+            reasons = listOf("Struktur tren sehat"),
+            originalVerdict = "BUY",
+            overlayShadowMode = true,
+            portfolioGuardSummary = portfolioGuard.summaryLine,
+            setupCalibrationSummary = "LAYAK: N=32, Win Rate 56.9%, E[R] +0.58R (Terkalibrasi)",
+            shadowModeAdvisoryNote = "Shadow Mode aktif — lot v1 dipertahankan sampai counterfactual >=30."
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "BMRI",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {},
+                    assistantDirective = directive,
+                    portfolioGuard = portfolioGuard
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("assistant_directive_card"))
+        composeRule.onNodeWithTag("assistant_portfolio_guard_section").assertExists()
+        composeRule.onNodeWithTag("assistant_portfolio_guard_status_badge")
+            .assertTextContains("Waspada Risiko", substring = true)
+        composeRule.onNodeWithText("Beta-Adjusted Exposure: 1.25x / 1.0x", substring = true).assertExists()
+        composeRule.onNodeWithText("Max Pairwise Correlation: 0.82 (BBRI)", substring = true).assertExists()
+        composeRule.onNodeWithText("Post-Trade Sector Weight: 45.0%", substring = true).assertExists()
+        composeRule.onNodeWithText("Kalibrasi Setup:", substring = true).assertExists()
+    }
+
+    @Test
+    fun `settings screen renders portfolio risk guard toggle and shadow counterfactual readiness status`() {
+        val portfolioRiskEvents = mutableListOf<Boolean>()
+
+        composeRule.setContent {
+            SahamBotTheme {
+                var uiState by remember {
+                    mutableStateOf(
+                        SettingsUiState(
+                            overlayPortfolioRiskEnabled = true,
+                            overlayShadowMode = true
+                        )
+                    )
+                }
+                SettingsScreen(
+                    uiState = uiState,
+                    onThemeModeSelected = {},
+                    onDataSourceModeSelected = {},
+                    onBaseUrlChanged = {},
+                    onApiKeyChanged = {},
+                    onCapitalChanged = {},
+                    onRiskPctChanged = {},
+                    onSyariahDefaultChanged = {},
+                    onTradingProfileSelected = {},
+                    onTestConnection = {},
+                    onSaveSettings = {},
+                    onClearCaches = {},
+                    onOverlayPortfolioRiskChanged = { next ->
+                        portfolioRiskEvents += next
+                        uiState = uiState.copy(overlayPortfolioRiskEnabled = next)
+                    },
+                    counterfactualObservedN = 14,
+                    counterfactualMinN = 30
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_overlay_flags_card"))
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_group_notif_privacy"))
+        composeRule.onNodeWithTag("settings_shadow_counterfactual_status").assertExists()
+        composeRule.onNodeWithTag("settings_shadow_counterfactual_badge")
+            .assertTextContains("14/30", substring = true)
+        composeRule.onNodeWithTag("settings_overlay_portfolio_risk_switch").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(false), portfolioRiskEvents)
     }
 }
 

@@ -61,7 +61,10 @@ data class AssistantStockDirective(
     val entryRefinementNote: String? = null,
     val rs60dVsIhsgPct: Double? = null,
     val rs20dVsSectorPct: Double? = null,
-    val rs60dVsSectorPct: Double? = null
+    val rs60dVsSectorPct: Double? = null,
+    val portfolioGuardSummary: String? = null,
+    val setupCalibrationSummary: String? = null,
+    val shadowModeAdvisoryNote: String? = null
 )
 
 @Immutable
@@ -255,7 +258,10 @@ object PersonalAssistantEngine {
         shadowMode: Boolean = true,
         sectorRegime: SectorRegimeSummary? = null,
         eventCalendarRisk: EventCalendarRiskResult? = null,
-        stockRelativeStrength: StockRelativeStrengthResult? = null
+        stockRelativeStrength: StockRelativeStrengthResult? = null,
+        portfolioGuard: PreTradePortfolioGuardResult? = null,
+        setupCalibration: SetupCalibrationBucket? = null,
+        isEnforcementUnlocked: Boolean = false
     ): AssistantStockDirective = evaluateStockDirective(
         detail = detail,
         openPosition = aggregatePositionsForTicker(openPositions, detail.ticker),
@@ -269,7 +275,10 @@ object PersonalAssistantEngine {
         shadowMode = shadowMode,
         sectorRegime = sectorRegime,
         eventCalendarRisk = eventCalendarRisk,
-        stockRelativeStrength = stockRelativeStrength
+        stockRelativeStrength = stockRelativeStrength,
+        portfolioGuard = portfolioGuard,
+        setupCalibration = setupCalibration,
+        isEnforcementUnlocked = isEnforcementUnlocked
     )
 
     fun evaluateStockDirective(
@@ -285,7 +294,10 @@ object PersonalAssistantEngine {
         shadowMode: Boolean = true,
         sectorRegime: SectorRegimeSummary? = null,
         eventCalendarRisk: EventCalendarRiskResult? = null,
-        stockRelativeStrength: StockRelativeStrengthResult? = null
+        stockRelativeStrength: StockRelativeStrengthResult? = null,
+        portfolioGuard: PreTradePortfolioGuardResult? = null,
+        setupCalibration: SetupCalibrationBucket? = null,
+        isEnforcementUnlocked: Boolean = false
     ): AssistantStockDirective {
         val ticker = normalizeTicker(detail.ticker).ifEmpty { detail.ticker.trim().uppercase() }
         val originalVerdict = detail.cek?.verdict
@@ -325,7 +337,8 @@ object PersonalAssistantEngine {
             liquidityGuard = liquidityGuard,
             sectorRegime = sectorRegime,
             eventCalendarRisk = eventCalendarRisk,
-            priceVsVwap20Pct = entryRefinement.priceVsVwap20Pct
+            priceVsVwap20Pct = entryRefinement.priceVsVwap20Pct,
+            portfolioGuard = portfolioGuard
         )
 
         val baseDirective = if (isHolding) {
@@ -362,8 +375,48 @@ object PersonalAssistantEngine {
             )
         }
 
-        // Shadow Mode invariant (v23.1–v23.2): NEVER mutate v1 verdict, action, or lot sizing.
+        val setupCalibrationSummary = formatSetupCalibrationSummary(setupCalibration)
+        val portfolioGuardSummary = portfolioGuard?.summaryLine
+
+        // Enforcement gate (v23.3): ONLY when shadowMode == false && isEnforcementUnlocked == true (N >= 30)
+        // may defensive sizing reduction apply on Level 1/3/5 warnings. Never increases lot size or mutates verdict.
+        val enforcementActive = !shadowMode && isEnforcementUnlocked
+        var effectiveLots = baseDirective.recommendedLots
+        var advisoryNote: String? = null
+
+        val isBuyDirective = !isHolding &&
+            (baseDirective.action == AssistantAction.BELI || baseDirective.action == AssistantAction.BELI_TAKTIS)
+        val defensiveWarnings = overlayWarnings.filter { it.level == 1 || it.level == 3 || it.level == 5 }
+
+        if (enforcementActive) {
+            val origLots = baseDirective.recommendedLots ?: 0
+            if (isBuyDirective && origLots > 0 && defensiveWarnings.isNotEmpty()) {
+                val hasLevel1Critical = defensiveWarnings.any { it.level == 1 && it.severity.equals("CRITICAL", ignoreCase = true) }
+                val reducedLots = if (hasLevel1Critical) {
+                    floor(origLots * 0.5).toInt().coerceIn(0, origLots)
+                } else if (origLots >= 2) {
+                    floor(origLots * 0.5).toInt().coerceIn(1, origLots)
+                } else {
+                    origLots
+                }
+                effectiveLots = reducedLots
+                val levelsText = defensiveWarnings.map { it.level }.distinct().sorted().joinToString("/")
+                advisoryNote = if (reducedLots < origLots) {
+                    "Enforcement aktif (N >= ${SetupCalibrationEngine.MIN_COUNTERFACTUAL_N}): ukuran lot dipangkas defensif dari $origLots lot ke $reducedLots lot karena peringatan risiko Level $levelsText."
+                } else {
+                    "Enforcement aktif (N >= ${SetupCalibrationEngine.MIN_COUNTERFACTUAL_N}): peringatan risiko Level $levelsText terdeteksi pada posisi minimum 1 lot."
+                }
+            }
+        } else if (overlayWarnings.isNotEmpty()) {
+            advisoryNote = if (shadowMode) {
+                "Shadow Mode aktif: peringatan overlay bersifat informatif tanpa mengubah verdict atau ukuran lot v1."
+            } else {
+                "Mode advisory aktif: butuh minimal ${SetupCalibrationEngine.MIN_COUNTERFACTUAL_N} observasi counterfactual sebelum pemangkasan lot otomatis dibuka."
+            }
+        }
+
         return baseDirective.copy(
+            recommendedLots = effectiveLots,
             overlayWarnings = overlayWarnings,
             overlayShadowMode = shadowMode,
             entryZoneLowIdr = entryRefinement.entryZoneLowIdr,
@@ -374,7 +427,10 @@ object PersonalAssistantEngine {
             entryRefinementNote = entryRefinement.entryRefinementNote,
             rs60dVsIhsgPct = stockRelativeStrength?.rs60dVsIhsgPct,
             rs20dVsSectorPct = stockRelativeStrength?.rs20dVsSectorPct,
-            rs60dVsSectorPct = stockRelativeStrength?.rs60dVsSectorPct
+            rs60dVsSectorPct = stockRelativeStrength?.rs60dVsSectorPct,
+            portfolioGuardSummary = portfolioGuardSummary,
+            setupCalibrationSummary = setupCalibrationSummary,
+            shadowModeAdvisoryNote = advisoryNote
         )
     }
 
@@ -389,7 +445,8 @@ object PersonalAssistantEngine {
         liquidityGuard: LiquidityGuardResult? = null,
         sectorRegime: SectorRegimeSummary? = null,
         eventCalendarRisk: EventCalendarRiskResult? = null,
-        priceVsVwap20Pct: Double? = null
+        priceVsVwap20Pct: Double? = null,
+        portfolioGuard: PreTradePortfolioGuardResult? = null
     ): List<AssistantOverlayWarning> {
         val list = mutableListOf<AssistantOverlayWarning>()
 
@@ -497,6 +554,17 @@ object PersonalAssistantEngine {
                 explanation = "Harga sudah melaju +$pctText% di atas VWAP20 — hindari mengejar harga, tunggu pullback ke zona entry MA20–VWAP20."
             )
         }
+        if (portfolioGuard != null && portfolioGuard.warnings.isNotEmpty()) {
+            for (guardWarning in portfolioGuard.warnings) {
+                list += AssistantOverlayWarning(
+                    level = 5,
+                    severity = guardWarning.severity,
+                    category = "PORTFOLIO",
+                    title = guardWarning.title,
+                    explanation = guardWarning.explanation
+                )
+            }
+        }
 
         return list
             .sortedWith(
@@ -512,6 +580,17 @@ object PersonalAssistantEngine {
         "MEDIUM" -> 2
         "CAUTION" -> 3
         else -> 4
+    }
+
+    private fun formatSetupCalibrationSummary(bucket: SetupCalibrationBucket?): String? {
+        if (bucket == null) return null
+        if (bucket.confidenceTier == CalibrationConfidenceTier.INSUFFICIENT_SAMPLE) {
+            return "Setup ${bucket.setupType}: ${bucket.statusLabel}"
+        }
+        val winPct = String.format(Locale.US, "%.0f", bucket.winRateShrunk * 100.0)
+        val expR = String.format(Locale.US, "%+.2f", bucket.expectedRShrunk)
+        val regimePart = bucket.regime?.let { " ($it)" }.orEmpty()
+        return "Setup ${bucket.setupType}$regimePart: Win Rate $winPct% (Shrunk), E[R] ${expR}R • ${bucket.confidenceTier.labelId} (N=${bucket.sampleCount})"
     }
 
     fun buildDailyActionPlan(

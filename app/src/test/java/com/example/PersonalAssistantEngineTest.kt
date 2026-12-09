@@ -27,7 +27,10 @@ import com.example.domain.BeiRoundingMode
 import com.example.domain.BandarOverlayEvaluator
 import com.example.domain.ForensicQualityEvaluator
 import com.example.domain.LiquidityTradeabilityGuard
+import com.example.domain.CalibrationConfidenceTier
 import com.example.domain.PersonalAssistantEngine
+import com.example.domain.PreTradePortfolioGuard
+import com.example.domain.SetupCalibrationBucket
 import com.example.domain.TacticalCandidate
 import com.example.domain.TacticalCandidateEvaluator
 import com.example.domain.TacticalEvaluationSummary
@@ -743,5 +746,135 @@ class PersonalAssistantEngineTest {
         assertEquals(5, directive.overlayWarnings[2].level)
         assertTrue(directive.overlayWarnings.any { it.category == "SECTOR" })
         assertTrue(directive.overlayWarnings.any { it.category == "CHASING" })
+    }
+
+    @Test
+    fun userSettings_v233PortfolioRiskDefaultTrue_andHealthOverlayFlagParsed() {
+        val defaults = UserSettings()
+        assertTrue(defaults.overlayPortfolioRiskEnabled)
+        assertTrue(defaults.overlayShadowMode)
+
+        val health = HealthResponse(
+            status = "ok",
+            overlayFlags = mapOf(
+                "overlayPortfolioRisk" to true,
+                "overlayShadowMode" to true
+            )
+        )
+        assertEquals(true, health.parsedOverlayFlags.overlayPortfolioRisk)
+    }
+
+    @Test
+    fun evaluateStockDirective_v233PortfolioGuardAndEnforcementGate() {
+        val detail = sampleDetail(
+            ticker = "BMRI",
+            price = 5000.0,
+            verdict = "LAYAK BELI",
+            entryPullbackMa20 = 5000.0,
+            sl1xAtr = 4800.0,
+            tp1 = 5600.0
+        )
+        val openPositions = listOf(
+            PortfolioPositionEntity(
+                id = 1L,
+                ticker = "BBRI",
+                name = "Bank Rakyat Indonesia Tbk.",
+                isSyariah = false,
+                status = "MATCHED",
+                orderValidity = "DAY",
+                lots = 12,
+                entryPrice = 5000.0,
+                stopLoss = 4700.0,
+                takeProfit1 = 5600.0,
+                orderDateWib = "2026-12-01",
+                lastPrice = 5000.0
+            )
+        )
+        val guard = PreTradePortfolioGuard.evaluate(
+            candidateTicker = "BMRI",
+            candidateSectorRaw = "Financials",
+            candidateOrderValueIdr = 3_000_000.0,
+            openPositions = openPositions,
+            totalCapitalIdr = 10_000_000.0,
+            regime = riskOnRegime(),
+            candidateBeta = 1.2,
+            tickerBetas = mapOf("BBRI" to 1.2),
+            pairwiseCorrelations = mapOf("BBRI" to 0.82),
+            sectorByTicker = mapOf("BBRI" to IdxIcSector.FINANCIALS, "BMRI" to IdxIcSector.FINANCIALS)
+        )
+        val calibration = SetupCalibrationBucket(
+            setupType = "LAYAK",
+            regime = "RISK_ON",
+            sampleCount = 32,
+            wins = 20,
+            rawWinRate = 20.0 / 32.0,
+            winRateShrunk = (20.0 + 0.45 * 15.0) / (32.0 + 15.0),
+            rawAvgR = 0.72,
+            expectedRShrunk = 0.48,
+            confidenceTier = CalibrationConfidenceTier.CALIBRATED,
+            canAdjustSizing = true,
+            statusLabel = "Terkalibrasi (32 trade) — estimasi probabilistik aktif"
+        )
+
+        val baseline = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            capitalIdr = 50_000_000.0,
+            riskPerTradePct = 1.5,
+            regime = riskOnRegime()
+        )
+        assertTrue((baseline.recommendedLots ?: 0) >= 2)
+
+        // 1. shadowMode = true, isEnforcementUnlocked = true -> strictly advisory-only (zero lot/verdict mutation)
+        val shadowed = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            capitalIdr = 50_000_000.0,
+            riskPerTradePct = 1.5,
+            regime = riskOnRegime(),
+            shadowMode = true,
+            portfolioGuard = guard,
+            setupCalibration = calibration,
+            isEnforcementUnlocked = true
+        )
+        assertEquals(baseline.recommendedLots, shadowed.recommendedLots)
+        assertEquals(baseline.action, shadowed.action)
+        assertNotNull(shadowed.portfolioGuardSummary)
+        assertNotNull(shadowed.setupCalibrationSummary)
+        assertTrue(shadowed.shadowModeAdvisoryNote!!.contains("Shadow Mode"))
+        assertTrue(shadowed.overlayWarnings.any { it.level == 5 && it.category == "PORTFOLIO" })
+
+        // 2. shadowMode = false, isEnforcementUnlocked = false -> strictly advisory-only (N < 30 counterfactual)
+        val locked = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            capitalIdr = 50_000_000.0,
+            riskPerTradePct = 1.5,
+            regime = riskOnRegime(),
+            shadowMode = false,
+            portfolioGuard = guard,
+            setupCalibration = calibration,
+            isEnforcementUnlocked = false
+        )
+        assertEquals(baseline.recommendedLots, locked.recommendedLots)
+        assertEquals(baseline.action, locked.action)
+        assertTrue(locked.shadowModeAdvisoryNote!!.contains("30"))
+
+        // 3. shadowMode = false, isEnforcementUnlocked = true -> defensive sizing reduction applied
+        val enforced = PersonalAssistantEngine.evaluateStockDirective(
+            detail = detail,
+            openPosition = null,
+            capitalIdr = 50_000_000.0,
+            riskPerTradePct = 1.5,
+            regime = riskOnRegime(),
+            shadowMode = false,
+            portfolioGuard = guard,
+            setupCalibration = calibration,
+            isEnforcementUnlocked = true
+        )
+        assertEquals(baseline.action, enforced.action)
+        assertTrue(enforced.recommendedLots!! < baseline.recommendedLots!!)
+        assertTrue(enforced.recommendedLots!! >= 1)
+        assertTrue(enforced.shadowModeAdvisoryNote!!.contains("Enforcement aktif"))
     }
 }

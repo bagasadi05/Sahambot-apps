@@ -92,6 +92,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -108,6 +109,7 @@ import com.example.SahamBotApplication
 import com.example.data.local.StockbitJwtHelper
 import com.example.data.local.TradingProfile
 import com.example.data.remote.StockbitStatusDto
+import com.example.domain.SetupCalibrationEngine
 import kotlinx.coroutines.launch
 import com.example.notifications.PriceAlertNotifier
 import com.example.security.DeviceAuthHelper
@@ -181,6 +183,9 @@ fun SettingsScreen(
     onOverlayShadowModeChanged: (Boolean) -> Unit = {},
     onOverlaySectorRegimeChanged: (Boolean) -> Unit = {},
     onOverlayCalendarChanged: (Boolean) -> Unit = {},
+    onOverlayPortfolioRiskChanged: (Boolean) -> Unit = {},
+    counterfactualObservedN: Int = 0,
+    counterfactualMinN: Int = SetupCalibrationEngine.MIN_COUNTERFACTUAL_N,
     stockbitStatus: StockbitStatusDto? = uiState.stockbitStatus,
     isCheckingStockbit: Boolean = uiState.isCheckingStockbit,
     onSaveStockbitToken: ((String) -> Unit)? = null,
@@ -1982,6 +1987,99 @@ fun SettingsScreen(
                                 .minimumInteractiveComponentSize()
                                 .testTag("settings_overlay_calendar_switch")
                         )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Guard Risiko Portofolio", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Cek beta-adjusted exposure, korelasi pasangan >=0.70 & batas sektor >40% sebelum entry",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.overlayPortfolioRiskEnabled,
+                            onCheckedChange = onOverlayPortfolioRiskChanged,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = EmeraldBullish,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_overlay_portfolio_risk_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    val isCounterfactualReady = counterfactualObservedN >= counterfactualMinN
+                    val readinessColor = if (isCounterfactualReady) EmeraldBullish else WarmAmber
+                    val readinessSurface = if (isCounterfactualReady) EmeraldSurface.copy(alpha = 0.5f) else AmberSurface.copy(alpha = 0.55f)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_shadow_counterfactual_status"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Kesiapan Counterfactual Shadow Mode",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (isCounterfactualReady) {
+                                    "$counterfactualObservedN/$counterfactualMinN trade terealisasi — enforcement defensif siap dibuka"
+                                } else {
+                                    "$counterfactualObservedN/$counterfactualMinN trade terealisasi — butuh minimal $counterfactualMinN untuk unlock enforcement"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Surface(
+                            color = readinessSurface,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(0.75.dp, readinessColor.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .semantics(mergeDescendants = true) {}
+                                .testTag("settings_shadow_counterfactual_badge")
+                        ) {
+                            Text(
+                                text = if (isCounterfactualReady) {
+                                    "Siap ($counterfactualObservedN/$counterfactualMinN)"
+                                } else {
+                                    "Shadow ($counterfactualObservedN/$counterfactualMinN)"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = readinessColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
             }

@@ -185,7 +185,13 @@ data class RealizedTradeEntity(
     val rMultiple: Double? = null,
     val alphaVsIhsgPct: Double? = null,
     val initialStopLoss: Double? = null,
-    val thesisSummary: String = ""
+    val thesisSummary: String = "",
+    // Probabilistic Setup Calibration & Counterfactual Overlay Snapshot (Room v8)
+    val setupType: String? = null,
+    val verdictAtEntry: String? = null,
+    val powerScoreAtEntry: Int? = null,
+    val regimeAtEntry: String? = null,
+    val activeOverlayWarningsJson: String? = null
 )
 
 @Entity(

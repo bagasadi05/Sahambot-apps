@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SignalHistoryEntity::class,
         AlertStatusLogEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class SahamBotDatabase : RoomDatabase() {
@@ -247,6 +247,32 @@ abstract class SahamBotDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`realized_trades`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                val columnsToAdd = listOf(
+                    "setupType" to "TEXT",
+                    "verdictAtEntry" to "TEXT",
+                    "powerScoreAtEntry" to "INTEGER",
+                    "regimeAtEntry" to "TEXT",
+                    "activeOverlayWarningsJson" to "TEXT"
+                )
+                for ((colName, colType) in columnsToAdd) {
+                    if (colName !in existingColumns) {
+                        db.execSQL("ALTER TABLE `realized_trades` ADD COLUMN `$colName` $colType")
+                    }
+                }
+            }
+        }
+
         fun getInstance(context: Context): SahamBotDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -260,7 +286,8 @@ abstract class SahamBotDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { INSTANCE = it }

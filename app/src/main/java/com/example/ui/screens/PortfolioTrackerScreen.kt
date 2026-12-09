@@ -124,7 +124,11 @@ import com.example.data.local.TradingProfile
 import com.example.data.local.WatchlistEntity
 import com.example.data.remote.TrackerReportResponse
 import com.example.domain.BeiPricing
+import com.example.domain.CalibrationConfidenceTier
 import com.example.domain.ExecutionJournalExporter
+import com.example.domain.SetupCalibrationBucket
+import com.example.domain.SetupCalibrationEngine
+import com.example.domain.SetupCalibrationReport
 import com.example.ui.components.AiPortfolioAuditCard
 import com.example.ui.components.AddPortfolioPositionDialog
 import com.example.ui.components.ClosePositionDialog
@@ -211,7 +215,8 @@ fun PortfolioTrackerScreen(
     onNavigateToScreener: () -> Unit = {},
     riskAndJournalContent: (@Composable () -> Unit)? = null,
     selectedSubTab: PortfolioSubTab? = null,
-    onSelectSubTab: ((PortfolioSubTab) -> Unit)? = null
+    onSelectSubTab: ((PortfolioSubTab) -> Unit)? = null,
+    setupCalibrationReport: SetupCalibrationReport? = null
 ) {
     var internalSubTab by rememberSaveable { mutableStateOf(PortfolioSubTab.POSITIONS) }
     val activeSubTab = selectedSubTab ?: internalSubTab
@@ -378,7 +383,8 @@ fun PortfolioTrackerScreen(
                         onCloseSell = { closingPosition = it },
                         onRequestDelete = { pendingDeletePosition = it },
                         onDeleteRealized = onDeleteRealizedTrade,
-                        onAddPosition = { showAddDialog = true }
+                        onAddPosition = { showAddDialog = true },
+                        setupCalibrationReport = setupCalibrationReport
                     )
                     PortfolioSubTab.RISK_JOURNAL -> {
                         riskAndJournalContent?.invoke()
@@ -743,7 +749,8 @@ private fun PortfolioTabContent(
     onCloseSell: (PortfolioPositionEntity) -> Unit,
     onRequestDelete: (PortfolioPositionEntity) -> Unit,
     onDeleteRealized: (Long) -> Unit,
-    onAddPosition: () -> Unit = {}
+    onAddPosition: () -> Unit = {},
+    setupCalibrationReport: SetupCalibrationReport? = null
 ) {
     val pnlColor = when {
         summary.totalNetPnlIdr > 0.0 -> EmeraldBullish
@@ -761,8 +768,18 @@ private fun PortfolioTabContent(
         if (hideBalance) "Rp ••••••" else BeiPricing.formatIdr(amount)
     }
 
+    val effectiveCalibrationReport = remember(setupCalibrationReport, summary.realizedTrades) {
+        setupCalibrationReport ?: if (summary.realizedTrades.isNotEmpty()) {
+            SetupCalibrationEngine.evaluate(summary.realizedTrades)
+        } else {
+            null
+        }
+    }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("portfolio_positions_list"),
         contentPadding = PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1096,6 +1113,12 @@ private fun PortfolioTabContent(
                     onDelete = { onRequestDelete(pos) },
                     modifier = Modifier.animateItem()
                 )
+            }
+        }
+
+        if (effectiveCalibrationReport != null) {
+            item(key = "portfolio_setup_calibration", contentType = "setup_calibration") {
+                SetupCalibrationCard(report = effectiveCalibrationReport)
             }
         }
 
@@ -2557,6 +2580,160 @@ private fun MonthlyExecutionSummaryCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SetupCalibrationCard(
+    report: SetupCalibrationReport,
+    modifier: Modifier = Modifier
+) {
+    val readinessColor = if (report.isEnforcementReady) EmeraldBullish else WarmAmber
+    val readinessBg = if (report.isEnforcementReady) EmeraldSurface.copy(alpha = 0.52f) else AmberSurface.copy(alpha = 0.55f)
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("portfolio_setup_calibration_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Kalibrasi Setup & Counterfactual (v23.3)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                )
+                Surface(
+                    color = readinessBg,
+                    shape = CircleShape,
+                    border = BorderStroke(0.75.dp, readinessColor.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("portfolio_counterfactual_readiness_badge")
+                ) {
+                    Text(
+                        text = if (report.isEnforcementReady) {
+                            "Siap ${report.counterfactualObservedN}/${report.minCounterfactualN}"
+                        } else {
+                            "Shadow ${report.counterfactualObservedN}/${report.minCounterfactualN}"
+                        },
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = readinessColor,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = report.counterfactualStatusLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
+
+            report.buckets.forEach { bucket ->
+                SetupCalibrationBucketRow(bucket = bucket)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupCalibrationBucketRow(
+    bucket: SetupCalibrationBucket,
+    modifier: Modifier = Modifier
+) {
+    val (tierColor, tierBg) = when (bucket.confidenceTier) {
+        CalibrationConfidenceTier.CALIBRATED -> EmeraldBullish to EmeraldSurface.copy(alpha = 0.5f)
+        CalibrationConfidenceTier.LOW_CONFIDENCE -> WarmAmber to AmberSurface.copy(alpha = 0.5f)
+        CalibrationConfidenceTier.INSUFFICIENT_SAMPLE -> TextSecondary to SubtleSurface
+    }
+    Surface(
+        color = ElevatedNavy.copy(alpha = 0.65f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.75.dp, HairlineBorder.copy(alpha = 0.65f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("calibration_bucket_row_${bucket.setupType}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${bucket.setupType} (N=${bucket.sampleCount})",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Surface(
+                    color = tierBg,
+                    shape = CircleShape,
+                    border = BorderStroke(0.75.dp, tierColor.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("calibration_tier_badge_${bucket.setupType}")
+                ) {
+                    Text(
+                        text = bucket.confidenceTier.labelId,
+                        style = MonoLabelSmallStyle,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tierColor,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = String.format(Locale.US, "Win Rate (Shrunk): %.1f%%", bucket.winRateShrunk * 100.0),
+                    style = MonoLabelSmallStyle,
+                    color = TextPrimary
+                )
+                Text(
+                    text = String.format(Locale.US, "E[R]: %+.2fR", bucket.expectedRShrunk),
+                    style = MonoLabelSmallStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = if (bucket.expectedRShrunk >= 0.0) EmeraldBullish else CoralBearish
+                )
+            }
+            Text(
+                text = bucket.statusLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
         }
     }
 }

@@ -3464,7 +3464,7 @@ class ForensicAndOverlayV231Test(unittest.TestCase):
         app = create_app(api_key="health-key")
         client = TestClient(app)
 
-        # Defaults: all true (v23.1 + v23.2 flags)
+        # Defaults: all true (v23.1 + v23.2 + v23.3 flags)
         with mock.patch.dict(
             os.environ,
             {
@@ -3474,6 +3474,7 @@ class ForensicAndOverlayV231Test(unittest.TestCase):
                 "ENABLE_OVERLAY_SHADOW_MODE": "",
                 "ENABLE_OVERLAY_SECTOR_REGIME": "",
                 "ENABLE_OVERLAY_CALENDAR": "",
+                "ENABLE_OVERLAY_PORTFOLIO_RISK": "",
             },
             clear=False,
         ):
@@ -3489,6 +3490,7 @@ class ForensicAndOverlayV231Test(unittest.TestCase):
                     "overlayShadowMode": True,
                     "overlaySectorRegime": True,
                     "overlayCalendar": True,
+                    "overlayPortfolioRisk": True,
                 },
             )
 
@@ -3502,6 +3504,7 @@ class ForensicAndOverlayV231Test(unittest.TestCase):
                 "ENABLE_OVERLAY_SHADOW_MODE": "false",
                 "ENABLE_OVERLAY_SECTOR_REGIME": "false",
                 "ENABLE_OVERLAY_CALENDAR": "0",
+                "ENABLE_OVERLAY_PORTFOLIO_RISK": "false",
             },
             clear=False,
         ):
@@ -3514,6 +3517,7 @@ class ForensicAndOverlayV231Test(unittest.TestCase):
             self.assertFalse(flags2["overlayShadowMode"])
             self.assertFalse(flags2["overlaySectorRegime"])
             self.assertFalse(flags2["overlayCalendar"])
+            self.assertFalse(flags2["overlayPortfolioRisk"])
 
 
 class CalendarAndOverlayV232Test(unittest.TestCase):
@@ -3693,3 +3697,138 @@ class CalendarAndOverlayV232Test(unittest.TestCase):
                 client.get("/api/stocks/TLKM/calendar", headers={"X-API-Key": "cal-key"}).status_code,
                 429,
             )
+
+
+class OverlaySummaryAndPortfolioRiskV233Test(unittest.TestCase):
+    """v23.3 Workstream 3 regression tests for GET /api/tracker/overlay-summary and overlayPortfolioRisk flag."""
+
+    def test_overlay_summary_auth_401_and_rate_limit_429(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tracker_db = os.path.join(tmpdir, "tracker_v233_auth.db")
+            tracker = SignalTrackerStore(tracker_db)
+            svc = IDXMarketDataService(cache=TTLCache(default_ttl=60.0), tracker=tracker)
+            with mock.patch.dict(os.environ, {"OVERLAY_RATE_LIMIT_PER_MIN": "2"}, clear=False):
+                app = create_app(service=svc, api_key="v233-key")
+                client = TestClient(app)
+
+                self.assertEqual(client.get("/api/tracker/overlay-summary").status_code, 401)
+                self.assertEqual(
+                    client.get("/api/tracker/overlay-summary", headers={"X-API-Key": "wrong"}).status_code,
+                    401,
+                )
+                self.assertEqual(
+                    client.get("/api/tracker/overlay-summary", headers={"X-API-Key": "v233-key"}).status_code,
+                    200,
+                )
+                self.assertEqual(
+                    client.get("/api/tracker/overlay-summary", headers={"X-API-Key": "v233-key"}).status_code,
+                    200,
+                )
+                self.assertEqual(
+                    client.get("/api/tracker/overlay-summary", headers={"X-API-Key": "v233-key"}).status_code,
+                    429,
+                )
+            tracker._conn.close()
+
+    def test_overlay_summary_empty_below_30_and_ready_at_30(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tracker_db = os.path.join(tmpdir, "tracker_v233_summary.db")
+            tracker = SignalTrackerStore(tracker_db)
+            svc = IDXMarketDataService(cache=TTLCache(default_ttl=60.0), tracker=tracker)
+            app = create_app(service=svc, api_key="v233-key")
+            client = TestClient(app)
+
+            # 1. Empty fresh DB -> not ready
+            r0 = client.get("/api/tracker/overlay-summary", headers={"X-API-Key": "v233-key"})
+            self.assertEqual(r0.status_code, 200)
+            self.assertEqual(
+                r0.json(),
+                {
+                    "schemaVersion": "1.0",
+                    "totalEvents": 0,
+                    "uniqueTickerDayEvents": 0,
+                    "shadowEnforcementMinN": 30,
+                    "isReadyForEnforcement": False,
+                    "retentionDays": 180,
+                },
+            )
+
+            # 2. Seed 29 events across 25 unique (ticker, day) pairs -> still not ready
+            with tracker._lock:
+                for i in range(25):
+                    day = f"2026-11-{(i % 25) + 1:02d}T10:00:00+07:00"
+                    tracker._conn.execute(
+                        """
+                        INSERT INTO overlay_events (signal_record_id, ticker, event_time, verdict, overlay_snapshot)
+                        VALUES (NULL, ?, ?, 'BUY', '{"shadowMode":true}')
+                        """,
+                        ("BBCA", day),
+                    )
+                # Add 4 duplicate ticker-day events on 2026-11-01 (different times)
+                for j in range(4):
+                    tracker._conn.execute(
+                        """
+                        INSERT INTO overlay_events (signal_record_id, ticker, event_time, verdict, overlay_snapshot)
+                        VALUES (NULL, 'bbca', ?, 'BUY', '{"shadowMode":true}')
+                        """,
+                        (f"2026-11-01T1{j + 1}:00:00+07:00",),
+                    )
+                tracker._conn.commit()
+
+            r29 = client.get("/api/tracker/overlay-summary", headers={"X-API-Key": "v233-key"})
+            self.assertEqual(r29.status_code, 200)
+            d29 = r29.json()
+            self.assertEqual(d29["totalEvents"], 29)
+            self.assertEqual(d29["uniqueTickerDayEvents"], 25)
+            self.assertEqual(d29["shadowEnforcementMinN"], 30)
+            self.assertFalse(d29["isReadyForEnforcement"])
+            self.assertEqual(d29["retentionDays"], 180)
+
+            # 3. Insert 30th event on a new ticker-day -> ready for enforcement
+            with tracker._lock:
+                tracker._conn.execute(
+                    """
+                    INSERT INTO overlay_events (signal_record_id, ticker, event_time, verdict, overlay_snapshot)
+                    VALUES (NULL, 'BBRI', '2026-12-08T15:00:00+07:00', 'ACCUMULATE', '{"shadowMode":true}')
+                    """
+                )
+                tracker._conn.commit()
+
+            r30 = client.get("/api/tracker/overlay-summary", headers={"X-API-Key": "v233-key"})
+            self.assertEqual(r30.status_code, 200)
+            d30 = r30.json()
+            self.assertEqual(d30["schemaVersion"], "1.0")
+            self.assertEqual(d30["totalEvents"], 30)
+            self.assertEqual(d30["uniqueTickerDayEvents"], 26)
+            self.assertEqual(d30["shadowEnforcementMinN"], 30)
+            self.assertTrue(d30["isReadyForEnforcement"])
+            self.assertEqual(d30["retentionDays"], 180)
+            tracker._conn.close()
+
+    def test_overlay_portfolio_risk_flag_in_health(self) -> None:
+        app = create_app(api_key="v233-health")
+        client = TestClient(app)
+
+        with mock.patch.dict(os.environ, {"ENABLE_OVERLAY_PORTFOLIO_RISK": ""}, clear=False):
+            r_def = client.get("/api/health", headers={"X-API-Key": "v233-health"})
+            self.assertEqual(r_def.status_code, 200)
+            flags = r_def.json()["overlayFlags"]
+            self.assertTrue(flags["overlayPortfolioRisk"])
+            for k in (
+                "overlayBandar",
+                "overlayForensic",
+                "overlayLiquidity",
+                "overlayShadowMode",
+                "overlaySectorRegime",
+                "overlayCalendar",
+            ):
+                self.assertIn(k, flags)
+
+        with mock.patch.dict(os.environ, {"ENABLE_OVERLAY_PORTFOLIO_RISK": "0"}, clear=False):
+            r_off = client.get("/api/health", headers={"X-API-Key": "v233-health"})
+            self.assertEqual(r_off.status_code, 200)
+            self.assertFalse(r_off.json()["overlayFlags"]["overlayPortfolioRisk"])

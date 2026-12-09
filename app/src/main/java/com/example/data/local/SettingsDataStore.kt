@@ -118,6 +118,7 @@ data class UserSettings(
     val overlayLiquidityEnabled: Boolean = true,
     val overlaySectorRegimeEnabled: Boolean = true,
     val overlayCalendarEnabled: Boolean = true,
+    val overlayPortfolioRiskEnabled: Boolean = true,
     val overlayShadowMode: Boolean = true
 ) {
     val effectiveFreeBalanceIdr: Double
@@ -163,6 +164,7 @@ class SettingsDataStore(private val context: Context) {
         val OVERLAY_LIQUIDITY_ENABLED = booleanPreferencesKey("overlay_liquidity_enabled")
         val OVERLAY_SECTOR_REGIME_ENABLED = booleanPreferencesKey("overlay_sector_regime_enabled")
         val OVERLAY_CALENDAR_ENABLED = booleanPreferencesKey("overlay_calendar_enabled")
+        val OVERLAY_PORTFOLIO_RISK_ENABLED = booleanPreferencesKey("overlay_portfolio_risk_enabled")
         val OVERLAY_SHADOW_MODE = booleanPreferencesKey("overlay_shadow_mode")
     }
 
@@ -255,6 +257,7 @@ class SettingsDataStore(private val context: Context) {
                 overlayLiquidityEnabled = prefs[Keys.OVERLAY_LIQUIDITY_ENABLED] ?: true,
                 overlaySectorRegimeEnabled = prefs[Keys.OVERLAY_SECTOR_REGIME_ENABLED] ?: true,
                 overlayCalendarEnabled = prefs[Keys.OVERLAY_CALENDAR_ENABLED] ?: true,
+                overlayPortfolioRiskEnabled = prefs[Keys.OVERLAY_PORTFOLIO_RISK_ENABLED] ?: true,
                 overlayShadowMode = prefs[Keys.OVERLAY_SHADOW_MODE] ?: true
             )
         }
@@ -364,7 +367,8 @@ class SettingsDataStore(private val context: Context) {
         liquidityEnabled: Boolean? = null,
         shadowMode: Boolean? = null,
         sectorRegimeEnabled: Boolean? = null,
-        calendarEnabled: Boolean? = null
+        calendarEnabled: Boolean? = null,
+        portfolioRiskEnabled: Boolean? = null
     ) {
         context.dataStore.edit { prefs ->
             if (bandarEnabled != null) {
@@ -384,6 +388,9 @@ class SettingsDataStore(private val context: Context) {
             }
             if (calendarEnabled != null) {
                 prefs[Keys.OVERLAY_CALENDAR_ENABLED] = calendarEnabled
+            }
+            if (portfolioRiskEnabled != null) {
+                prefs[Keys.OVERLAY_PORTFOLIO_RISK_ENABLED] = portfolioRiskEnabled
             }
         }
     }

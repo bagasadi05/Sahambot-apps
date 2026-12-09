@@ -477,7 +477,8 @@ class StockRepository(
         liquidityEnabled: Boolean? = null,
         shadowMode: Boolean? = null,
         sectorRegimeEnabled: Boolean? = null,
-        calendarEnabled: Boolean? = null
+        calendarEnabled: Boolean? = null,
+        portfolioRiskEnabled: Boolean? = null
     ) {
         settingsDataStore.setOverlayConfig(
             bandarEnabled = bandarEnabled,
@@ -485,7 +486,8 @@ class StockRepository(
             liquidityEnabled = liquidityEnabled,
             shadowMode = shadowMode,
             sectorRegimeEnabled = sectorRegimeEnabled,
-            calendarEnabled = calendarEnabled
+            calendarEnabled = calendarEnabled,
+            portfolioRiskEnabled = portfolioRiskEnabled
         )
     }
 
@@ -1821,7 +1823,12 @@ class StockRepository(
         position: PortfolioPositionEntity,
         sellLots: Int,
         sellPrice: Double,
-        notes: String
+        notes: String,
+        setupType: String? = null,
+        verdictAtEntry: String? = null,
+        powerScoreAtEntry: Int? = null,
+        regimeAtEntry: String? = null,
+        activeOverlayWarningsJson: String? = null
     ): RealizedTradeEntity {
         val cleanTicker = position.ticker.uppercase().trim().removeSuffix(".JK")
         val actualLots = sellLots.coerceIn(1, position.lots.coerceAtLeast(1))
@@ -1950,7 +1957,12 @@ class StockRepository(
             rMultiple = resolvedRMultiple,
             alphaVsIhsgPct = resolvedAlphaVsIhsgPct,
             initialStopLoss = resolvedInitialSl,
-            thesisSummary = resolvedThesis
+            thesisSummary = resolvedThesis,
+            setupType = setupType?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotEmpty() },
+            verdictAtEntry = verdictAtEntry?.trim()?.takeIf { it.isNotEmpty() } ?: matchedSignal?.verdict,
+            powerScoreAtEntry = powerScoreAtEntry ?: matchedSignal?.powerScore,
+            regimeAtEntry = regimeAtEntry?.trim()?.takeIf { it.isNotEmpty() },
+            activeOverlayWarningsJson = activeOverlayWarningsJson?.trim()?.takeIf { it.isNotEmpty() }
         )
         val remainingLots = position.lots - actualLots
         database.withTransaction {

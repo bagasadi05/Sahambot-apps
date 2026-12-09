@@ -134,6 +134,7 @@ import com.example.domain.ForensicGrade
 import com.example.domain.ForensicMetricStatus
 import com.example.domain.ForensicQualityEvaluator
 import com.example.domain.ForensicQualityReport
+import com.example.domain.PreTradePortfolioGuardResult
 import com.example.domain.SevenLayerProEngine
 import com.example.domain.SevenLayerStockReport
 import com.example.domain.TacticalCandidate
@@ -238,7 +239,8 @@ fun StockDetailScreen(
     assistantDirective: AssistantStockDirective? = null,
     bandarOverlay: BandarOverlayResult? = null,
     forensicReport: ForensicQualityReport? = null,
-    eventCalendarRisk: EventCalendarRiskResult? = null
+    eventCalendarRisk: EventCalendarRiskResult? = null,
+    portfolioGuard: PreTradePortfolioGuardResult? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -587,6 +589,7 @@ fun StockDetailScreen(
                             bandarOverlay = bandarOverlay,
                             forensicReport = forensicReport,
                             eventCalendarRisk = eventCalendarRisk,
+                            portfolioGuard = portfolioGuard,
                             listState = summaryListState,
                             onRefresh = onRefresh,
                             onSelectTradingProfile = onSelectTradingProfile,
@@ -822,6 +825,7 @@ private fun DetailSegmentedBar(
 @Composable
 private fun PersonalAssistantDirectiveCard(
     directive: AssistantStockDirective,
+    portfolioGuard: PreTradePortfolioGuardResult? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalTerminalColors.current.isDark
@@ -1197,6 +1201,153 @@ private fun PersonalAssistantDirectiveCard(
                             modifier = Modifier
                                 .clickable { showAllOverlayWarnings = !showAllOverlayWarnings }
                                 .padding(vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            val hasPortfolioGuardSection = portfolioGuard != null ||
+                !directive.portfolioGuardSummary.isNullOrBlank() ||
+                !directive.setupCalibrationSummary.isNullOrBlank() ||
+                !directive.shadowModeAdvisoryNote.isNullOrBlank()
+            if (hasPortfolioGuardSection) {
+                HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.7f))
+                val guardAlert = portfolioGuard?.hasAnyWarning == true
+                val guardBadgeColor = if (guardAlert) WarmAmber else EmeraldBullish
+                val guardBadgeBg = if (guardAlert) AmberSurface.copy(alpha = 0.72f) else EmeraldSurface.copy(alpha = 0.55f)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("assistant_portfolio_guard_section"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Guard Portofolio & Kalibrasi Setup",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (portfolioGuard != null) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = guardBadgeBg,
+                                shape = CircleShape,
+                                border = BorderStroke(0.75.dp, guardBadgeColor.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("assistant_portfolio_guard_status_badge")
+                            ) {
+                                Text(
+                                    text = if (guardAlert) "Waspada Risiko" else "Portofolio Aman",
+                                    style = MonoLabelSmallStyle,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = guardBadgeColor,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (portfolioGuard != null) {
+                        val corrDisplay = portfolioGuard.maxPairwiseCorrelation?.let { c ->
+                            val peer = portfolioGuard.correlatedTicker?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                            String.format(Locale.US, "%.2f%s", c, peer)
+                        } ?: "N/A"
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                color = if (portfolioGuard.isBetaExposureBreached) CoralSurface.copy(alpha = 0.55f) else SubtleSurface,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(
+                                    0.75.dp,
+                                    if (portfolioGuard.isBetaExposureBreached) CoralBearish.copy(alpha = 0.6f) else HairlineBorder
+                                ),
+                                modifier = Modifier.semantics(mergeDescendants = true) {}
+                            ) {
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "Beta-Adjusted Exposure: %.2fx / %.1fx",
+                                        portfolioGuard.postTradeBetaExposure,
+                                        portfolioGuard.betaLimit
+                                    ),
+                                    style = MonoLabelSmallStyle,
+                                    color = if (portfolioGuard.isBetaExposureBreached) CoralBearish else TextPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Surface(
+                                color = if (portfolioGuard.isCorrelationWarning) AmberSurface.copy(alpha = 0.55f) else SubtleSurface,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(
+                                    0.75.dp,
+                                    if (portfolioGuard.isCorrelationWarning) WarmAmber.copy(alpha = 0.6f) else HairlineBorder
+                                ),
+                                modifier = Modifier.semantics(mergeDescendants = true) {}
+                            ) {
+                                Text(
+                                    text = "Max Pairwise Correlation: $corrDisplay",
+                                    style = MonoLabelSmallStyle,
+                                    color = if (portfolioGuard.isCorrelationWarning) WarmAmber else TextPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Surface(
+                                color = if (portfolioGuard.isSectorCapBreached) CoralSurface.copy(alpha = 0.55f) else SubtleSurface,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(
+                                    0.75.dp,
+                                    if (portfolioGuard.isSectorCapBreached) CoralBearish.copy(alpha = 0.6f) else HairlineBorder
+                                ),
+                                modifier = Modifier.semantics(mergeDescendants = true) {}
+                            ) {
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "Post-Trade Sector Weight: %.1f%% (%s)",
+                                        portfolioGuard.postTradeSectorWeightPct,
+                                        portfolioGuard.candidateSector.labelId
+                                    ),
+                                    style = MonoLabelSmallStyle,
+                                    color = if (portfolioGuard.isSectorCapBreached) CoralBearish else TextPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    directive.portfolioGuardSummary?.takeIf { it.isNotBlank() }?.let { guardSummary ->
+                        Text(
+                            text = guardSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+
+                    directive.setupCalibrationSummary?.takeIf { it.isNotBlank() }?.let { calNote ->
+                        Text(
+                            text = "Kalibrasi Setup: $calNote",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ElectricCyan
+                        )
+                    }
+
+                    directive.shadowModeAdvisoryNote?.takeIf { it.isNotBlank() }?.let { advisory ->
+                        Text(
+                            text = advisory,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WarmAmber
                         )
                     }
                 }
@@ -1725,6 +1876,7 @@ private fun SummaryAndAiSubTab(
     bandarOverlay: BandarOverlayResult? = null,
     forensicReport: ForensicQualityReport? = null,
     eventCalendarRisk: EventCalendarRiskResult? = null,
+    portfolioGuard: PreTradePortfolioGuardResult? = null,
     listState: LazyListState,
     onRefresh: () -> Unit,
     onSelectTradingProfile: (TradingProfile) -> Unit,
@@ -1758,7 +1910,10 @@ private fun SummaryAndAiSubTab(
         }
         if (assistantDirective != null) {
             item(key = "assistant_directive_card", contentType = "assistant_directive") {
-                PersonalAssistantDirectiveCard(directive = assistantDirective)
+                PersonalAssistantDirectiveCard(
+                    directive = assistantDirective,
+                    portfolioGuard = portfolioGuard
+                )
             }
         }
         if (tacticalCandidate != null) {

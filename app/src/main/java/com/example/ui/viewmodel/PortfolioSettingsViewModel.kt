@@ -117,7 +117,8 @@ data class SettingsUiState(
     val overlayLiquidityEnabled: Boolean = true,
     val overlayShadowMode: Boolean = true,
     val overlaySectorRegimeEnabled: Boolean = true,
-    val overlayCalendarEnabled: Boolean = true
+    val overlayCalendarEnabled: Boolean = true,
+    val overlayPortfolioRiskEnabled: Boolean = true
 )
 
 class PortfolioSettingsViewModel(
@@ -269,7 +270,8 @@ class PortfolioSettingsViewModel(
                             overlayLiquidityEnabled = prefs.overlayLiquidityEnabled,
                             overlayShadowMode = prefs.overlayShadowMode,
                             overlaySectorRegimeEnabled = prefs.overlaySectorRegimeEnabled,
-                            overlayCalendarEnabled = prefs.overlayCalendarEnabled
+                            overlayCalendarEnabled = prefs.overlayCalendarEnabled,
+                            overlayPortfolioRiskEnabled = prefs.overlayPortfolioRiskEnabled
                         )
                     } else {
                         current.copy(
@@ -306,7 +308,8 @@ class PortfolioSettingsViewModel(
                             overlayLiquidityEnabled = prefs.overlayLiquidityEnabled,
                             overlayShadowMode = prefs.overlayShadowMode,
                             overlaySectorRegimeEnabled = prefs.overlaySectorRegimeEnabled,
-                            overlayCalendarEnabled = prefs.overlayCalendarEnabled
+                            overlayCalendarEnabled = prefs.overlayCalendarEnabled,
+                            overlayPortfolioRiskEnabled = prefs.overlayPortfolioRiskEnabled
                         )
                     }
                 }
@@ -1070,6 +1073,22 @@ class PortfolioSettingsViewModel(
         }
     }
 
+    fun setOverlayPortfolioRiskEnabled(enabled: Boolean) {
+        _settingsState.update {
+            it.copy(
+                overlayPortfolioRiskEnabled = enabled,
+                savedBanner = if (enabled) {
+                    "Overlay Guard Risiko Portofolio diaktifkan."
+                } else {
+                    "Overlay Guard Risiko Portofolio dimatikan (kill-switch)."
+                }
+            )
+        }
+        viewModelScope.launch {
+            repository.setOverlayConfig(portfolioRiskEnabled = enabled)
+        }
+    }
+
     fun exportBackupJson(uri: Uri) {
         viewModelScope.launch {
             _settingsState.update { it.copy(isBackupBusy = true, savedBanner = null) }
@@ -1145,7 +1164,8 @@ class PortfolioSettingsViewModel(
                         overlayLiquidityEnabled = restoredPrefs.overlayLiquidityEnabled,
                         overlayShadowMode = restoredPrefs.overlayShadowMode,
                         overlaySectorRegimeEnabled = restoredPrefs.overlaySectorRegimeEnabled,
-                        overlayCalendarEnabled = restoredPrefs.overlayCalendarEnabled
+                        overlayCalendarEnabled = restoredPrefs.overlayCalendarEnabled,
+                        overlayPortfolioRiskEnabled = restoredPrefs.overlayPortfolioRiskEnabled
                     )
                 } else {
                     current

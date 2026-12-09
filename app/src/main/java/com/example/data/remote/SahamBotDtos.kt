@@ -156,7 +156,8 @@ data class OverlayFlagsDto(
     val overlayLiquidity: Boolean? = null,
     val overlayShadowMode: Boolean? = null,
     val overlaySectorRegime: Boolean? = null,
-    val overlayCalendar: Boolean? = null
+    val overlayCalendar: Boolean? = null,
+    val overlayPortfolioRisk: Boolean? = null
 ) {
     companion object {
         fun fromMap(map: Map<String, Boolean>?): OverlayFlagsDto {
@@ -167,7 +168,8 @@ data class OverlayFlagsDto(
                 overlayLiquidity = map["overlayLiquidity"] ?: map["overlay_liquidity"],
                 overlayShadowMode = map["overlayShadowMode"] ?: map["overlay_shadow_mode"],
                 overlaySectorRegime = map["overlaySectorRegime"] ?: map["overlay_sector_regime"],
-                overlayCalendar = map["overlayCalendar"] ?: map["overlay_calendar"]
+                overlayCalendar = map["overlayCalendar"] ?: map["overlay_calendar"],
+                overlayPortfolioRisk = map["overlayPortfolioRisk"] ?: map["overlay_portfolio_risk"]
             )
         }
     }
