@@ -185,6 +185,18 @@ fun ResearchHubScreen(
     }
 }
 
+private object ResearchHeroTokens {
+    val ScrimStart = Color(0xE00B141E)
+    val ScrimMid = Color(0xB80E1E2B)
+    val ScrimEnd = Color(0x520E1E2B)
+    val LabPillSurface = Color(0xFF0F2922)
+    val LabPillBorder = Color(0xFF34D399)
+    val LabPillText = Color(0xFF6EE7B7)
+    val StatusPillSurface = Color(0xFF0F172A)
+    val OnDarkPrimary = Color(0xFFF8FAFC)
+    val OnDarkSecondary = Color(0xFFE2E8F0)
+}
+
 @Composable
 private fun ResearchEditorialHeroBanner(
     experienceMode: ExperienceMode,
@@ -218,9 +230,9 @@ private fun ResearchEditorialHeroBanner(
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                Color(0xE00B141E),
-                                Color(0xB80E1E2B),
-                                Color(0x520E1E2B)
+                                ResearchHeroTokens.ScrimStart,
+                                ResearchHeroTokens.ScrimMid,
+                                ResearchHeroTokens.ScrimEnd
                             )
                         )
                     )
@@ -238,20 +250,20 @@ private fun ResearchEditorialHeroBanner(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        color = Color(0xFF0F2922).copy(alpha = 0.86f),
+                        color = ResearchHeroTokens.LabPillSurface.copy(alpha = 0.86f),
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.45f))
+                        border = BorderStroke(1.dp, ResearchHeroTokens.LabPillBorder.copy(alpha = 0.45f))
                     ) {
                         Text(
                             text = "LAB RISET IDX",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF6EE7B7),
+                            color = ResearchHeroTokens.LabPillText,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                         )
                     }
                     Surface(
-                        color = Color(0xFF0F172A).copy(alpha = 0.72f),
+                        color = ResearchHeroTokens.StatusPillSurface.copy(alpha = 0.72f),
                         shape = CircleShape,
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
                     ) {
@@ -259,7 +271,7 @@ private fun ResearchEditorialHeroBanner(
                             text = if (maturedSignals > 0) "$maturedSignals Sinyal Matang" else experienceMode.label,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFF8FAFC),
+                            color = ResearchHeroTokens.OnDarkPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
@@ -279,7 +291,7 @@ private fun ResearchEditorialHeroBanner(
                     Text(
                         text = "Backtest 2 tahun, scorecard live & kamus pasar.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFE2E8F0),
+                        color = ResearchHeroTokens.OnDarkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

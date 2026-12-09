@@ -127,6 +127,20 @@ fun FintechIconBadge(
     }
 }
 
+private object EditorialHeroTokens {
+    val SurfaceBase = Color(0xFF0E1C1E)
+    val ScrimHorizontalStart = Color(0xE8091719)
+    val ScrimHorizontalMid = Color(0xB80B1D20)
+    val ScrimHorizontalEnd = Color(0x380B1D20)
+    val ScrimVerticalStart = Color(0x1A091719)
+    val ScrimVerticalMid = Color(0x52091719)
+    val ScrimVerticalEnd = Color(0xCC071214)
+    val BadgeSurface = Color(0xCC0E2225)
+    val EyebrowOnDark = Color(0xFFD0ECE8)
+    val BadgeOnDark = Color(0xFFF3F8F7)
+    val SubtitleOnDark = Color(0xFFDDE9E8)
+}
+
 /**
  * Editorial 140dp rounded-20dp hero banner with WebP artwork and dual-axis dark scrim
  * so light foreground typography stays 100% legible in both Light and Dark themes.
@@ -148,7 +162,7 @@ fun EditorialHeroBanner(
             .fillMaxWidth()
             .heightIn(min = 140.dp),
         shape = bannerShape,
-        color = Color(0xFF0E1C1E),
+        color = EditorialHeroTokens.SurfaceBase,
         border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.55f))
     ) {
         Box(
@@ -171,9 +185,9 @@ fun EditorialHeroBanner(
                     .background(
                         Brush.horizontalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color(0xE8091719),
-                                0.52f to Color(0xB80B1D20),
-                                1.0f to Color(0x380B1D20)
+                                0.0f to EditorialHeroTokens.ScrimHorizontalStart,
+                                0.52f to EditorialHeroTokens.ScrimHorizontalMid,
+                                1.0f to EditorialHeroTokens.ScrimHorizontalEnd
                             )
                         )
                     )
@@ -184,9 +198,9 @@ fun EditorialHeroBanner(
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color(0x1A091719),
-                                0.55f to Color(0x52091719),
-                                1.0f to Color(0xCC071214)
+                                0.0f to EditorialHeroTokens.ScrimVerticalStart,
+                                0.55f to EditorialHeroTokens.ScrimVerticalMid,
+                                1.0f to EditorialHeroTokens.ScrimVerticalEnd
                             )
                         )
                     )
@@ -213,7 +227,7 @@ fun EditorialHeroBanner(
                                 fontWeight = FontWeight.SemiBold,
                                 letterSpacing = 0.8.sp
                             ),
-                            color = Color(0xFFD0ECE8),
+                            color = EditorialHeroTokens.EyebrowOnDark,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -221,7 +235,7 @@ fun EditorialHeroBanner(
                         if (!badgeText.isNullOrBlank()) {
                             Surface(
                                 shape = CircleShape,
-                                color = Color(0xCC0E2225),
+                                color = EditorialHeroTokens.BadgeSurface,
                                 border = BorderStroke(0.75.dp, badgeColor.copy(alpha = 0.55f))
                             ) {
                                 Row(
@@ -241,7 +255,7 @@ fun EditorialHeroBanner(
                                             fontWeight = FontWeight.SemiBold,
                                             fontFeatureSettings = "tnum"
                                         ),
-                                        color = Color(0xFFF3F8F7),
+                                        color = EditorialHeroTokens.BadgeOnDark,
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis
@@ -265,7 +279,7 @@ fun EditorialHeroBanner(
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFDDE9E8),
+                            color = EditorialHeroTokens.SubtitleOnDark,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

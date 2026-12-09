@@ -77,6 +77,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -96,19 +97,28 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ai.AiUiState
 import com.example.data.local.DataSourceMode
 import com.example.data.local.UserSettings
+import com.example.domain.AssistantStockDirective
 import com.example.domain.BandarOverlayEvaluator
+import com.example.domain.BandarOverlayResult
 import com.example.domain.BeiPricing
 import com.example.domain.EventCalendarRiskEvaluator
+import com.example.domain.EventCalendarRiskResult
 import com.example.domain.ForensicQualityEvaluator
+import com.example.domain.ForensicQualityReport
 import com.example.domain.IdxIcSector
 import com.example.domain.IdxSyariahUniverse
+import com.example.domain.LiquidityGuardResult
 import com.example.domain.LiquidityTradeabilityGuard
 import com.example.domain.PersonalAssistantEngine
 import com.example.domain.PreTradePortfolioGuard
+import com.example.domain.PreTradePortfolioGuardResult
 import com.example.domain.SectorRegimeEvaluator
+import com.example.domain.SectorRegimeSummary
 import com.example.domain.SetupCalibrationEngine
+import com.example.domain.StockRelativeStrengthResult
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.CompareStocksSubTab
 import com.example.ui.components.ExperienceModeSwitchStrip
@@ -145,12 +155,17 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarmAmber
 import com.example.ui.viewmodel.BacktestViewModel
 import com.example.ui.viewmodel.PortfolioSettingsViewModel
+import com.example.ui.viewmodel.PortfolioSummary
+import com.example.ui.viewmodel.PriceAlertUiState
 import com.example.ui.viewmodel.ScreenerDetailViewModel
 import com.example.ui.viewmodel.SevenLayerViewModel
+import com.example.ui.viewmodel.TrackerUiState
 import com.example.ui.viewmodel.UiLoadState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class MainTab(
     val label: String,
@@ -938,15 +953,49 @@ private fun SahamBotSideEffectsSlot(
     sevenLayerViewModel: SevenLayerViewModel,
     onShowSnackbar: (String) -> Unit
 ) {
-    val screenerState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
-    val detailState by screenerDetailViewModel.detailState.collectAsStateWithLifecycle()
-    val settingsState by portfolioSettingsViewModel.settingsState.collectAsStateWithLifecycle()
-    val backtestState by backtestViewModel.uiState.collectAsStateWithLifecycle()
-    val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
+    val marketSnapshotFlow = remember(screenerDetailViewModel) {
+        screenerDetailViewModel.screenerState
+            .map { state ->
+                val regime = (state.regimeState as? UiLoadState.Ready)?.data
+                val items = (state.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+                regime to items
+            }
+            .distinctUntilChanged()
+    }
+    val detailDataFlow = remember(screenerDetailViewModel) {
+        screenerDetailViewModel.detailState
+            .map { (it.detailState as? UiLoadState.Ready)?.data }
+            .distinctUntilChanged()
+    }
+    val detailActionFeedbackFlow = remember(screenerDetailViewModel) {
+        screenerDetailViewModel.detailState
+            .map { it.actionFeedback }
+            .distinctUntilChanged()
+    }
+    val settingsSavedBannerFlow = remember(portfolioSettingsViewModel) {
+        portfolioSettingsViewModel.settingsState
+            .map { it.savedBanner }
+            .distinctUntilChanged()
+    }
+    val backtestFeedbackFlow = remember(backtestViewModel) {
+        backtestViewModel.uiState
+            .map { it.feedbackMessage }
+            .distinctUntilChanged()
+    }
+    val sevenLayerFeedbackFlow = remember(sevenLayerViewModel) {
+        sevenLayerViewModel.uiState
+            .map { it.feedbackBanner }
+            .distinctUntilChanged()
+    }
 
-    val regimeData = (screenerState.regimeState as? UiLoadState.Ready)?.data
-    val screenerItems = (screenerState.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
-    val detailData = (detailState.detailState as? UiLoadState.Ready)?.data
+    val marketSnapshot by marketSnapshotFlow.collectAsStateWithLifecycle(initialValue = null to emptyList())
+    val regimeData = marketSnapshot.first
+    val screenerItems = marketSnapshot.second
+    val detailData by detailDataFlow.collectAsStateWithLifecycle(initialValue = null)
+    val detailActionFeedback by detailActionFeedbackFlow.collectAsStateWithLifecycle(initialValue = null)
+    val settingsSavedBanner by settingsSavedBannerFlow.collectAsStateWithLifecycle(initialValue = null)
+    val backtestFeedback by backtestFeedbackFlow.collectAsStateWithLifecycle(initialValue = null)
+    val sevenLayerFeedback by sevenLayerFeedbackFlow.collectAsStateWithLifecycle(initialValue = null)
 
     // Automatically run 12-Factor Z-Score, Market Breadth, 11-Sector Rotation, Buy Package & Signal Logging
     LaunchedEffect(canRunColdStartFetches, screenerItems, regimeData, defaultCapitalIdr) {
@@ -961,9 +1010,10 @@ private fun SahamBotSideEffectsSlot(
 
     // Automatically build 7-Layer Stock Report + Precomputed Institutional Quant & Empirical Realism Reports off Main Thread
     LaunchedEffect(canRunColdStartFetches, detailData?.ticker, detailData?.asOf, regimeData?.status, defaultCapitalIdr, screenerItems.size) {
-        if (canRunColdStartFetches && detailData != null) {
+        val currentDetail = detailData
+        if (canRunColdStartFetches && currentDetail != null) {
             sevenLayerViewModel.loadSevenLayerReportForDetail(
-                detail = detailData,
+                detail = currentDetail,
                 regime = regimeData,
                 forceRefreshNews = false,
                 capitalIdr = defaultCapitalIdr,
@@ -972,17 +1022,17 @@ private fun SahamBotSideEffectsSlot(
         }
     }
 
-    LaunchedEffect(detailState.actionFeedback) {
-        detailState.actionFeedback?.takeIf { it.isNotBlank() }?.let(onShowSnackbar)
+    LaunchedEffect(detailActionFeedback) {
+        detailActionFeedback?.takeIf { it.isNotBlank() }?.let(onShowSnackbar)
     }
-    LaunchedEffect(settingsState.savedBanner) {
-        settingsState.savedBanner?.takeIf { it.isNotBlank() }?.let(onShowSnackbar)
+    LaunchedEffect(settingsSavedBanner) {
+        settingsSavedBanner?.takeIf { it.isNotBlank() }?.let(onShowSnackbar)
     }
-    LaunchedEffect(backtestState.feedbackMessage) {
-        backtestState.feedbackMessage?.takeIf { it.isNotBlank() }?.let(onShowSnackbar)
+    LaunchedEffect(backtestFeedback) {
+        backtestFeedback?.takeIf { it.isNotBlank() }?.let(onShowSnackbar)
     }
-    LaunchedEffect(sevenLayerState.feedbackBanner) {
-        val msg = sevenLayerState.feedbackBanner?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+    LaunchedEffect(sevenLayerFeedback) {
+        val msg = sevenLayerFeedback?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         sevenLayerViewModel.clearFeedback()
         onShowSnackbar(msg)
     }
@@ -1301,6 +1351,17 @@ private fun ScreenerTabSlot(
     }
 }
 
+private data class DetailComputedOverlays(
+    val bandarOverlay: BandarOverlayResult? = null,
+    val forensicReport: ForensicQualityReport? = null,
+    val liquidityGuard: LiquidityGuardResult? = null,
+    val sectorRegime: SectorRegimeSummary? = null,
+    val eventCalendarRisk: EventCalendarRiskResult? = null,
+    val stockRelativeStrength: StockRelativeStrengthResult? = null,
+    val preTradePortfolioGuard: PreTradePortfolioGuardResult? = null,
+    val assistantDirective: AssistantStockDirective? = null
+)
+
 @Composable
 private fun AnalysisTabSlot(
     userSettings: UserSettings,
@@ -1340,98 +1401,84 @@ private fun AnalysisTabSlot(
         }
     }
     val regimeData = (screenerUiState.regimeState as? UiLoadState.Ready)?.data
-    val bandarOverlay = remember(
+    val screenerItems = (screenerUiState.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+    val overlayKey = remember(
         detailData,
         detailState.brokerTrend,
         detailState.stockbitEnrichment,
-        userSettings.overlayBandarEnabled
-    ) {
-        if (detailData != null && userSettings.overlayBandarEnabled) {
-            BandarOverlayEvaluator.evaluate(
-                trendDto = detailState.brokerTrend,
-                latestBandar = detailState.stockbitEnrichment?.takeIf { it.available }?.bandar,
-                currentPrice = detailData.price
-            )
-        } else {
-            null
-        }
-    }
-    val forensicReport = remember(
-        detailData,
         detailState.forensicFundamental,
-        userSettings.overlayForensicEnabled
+        detailState.calendarEvents,
+        screenerItems,
+        screenerUiState.sectorRegimeByName,
+        regimeData,
+        matchedTacticalCandidate,
+        portfolioSummary.matchedPositions,
+        portfolioSummary.realizedTrades,
+        sevenLayerState.activeStockReport,
+        sevenLayerState.portfolioRisk,
+        userSettings
     ) {
-        if (detailData != null && userSettings.overlayForensicEnabled) {
-            ForensicQualityEvaluator.evaluate(
-                ticker = detailData.ticker,
-                forensicDto = detailState.forensicFundamental,
-                fundamentalDto = detailData.fundamental,
-                sectorFallback = detailData.sector
-            )
-        } else {
-            null
-        }
+        Any()
     }
-    val liquidityGuard = remember(
-        detailData,
-        detailState.stockbitEnrichment,
-        userSettings.overlayLiquidityEnabled
+    val computedOverlays by produceState(
+        initialValue = DetailComputedOverlays(),
+        key1 = overlayKey
     ) {
-        if (detailData != null && userSettings.overlayLiquidityEnabled) {
-            LiquidityTradeabilityGuard.evaluate(
-                candles = detailData.candles,
-                board = detailData.board,
-                orderbook = detailState.stockbitEnrichment?.takeIf { it.available }?.orderbook,
-                warnings = detailData.cek?.warnings.orEmpty(),
-                vetoReasons = detailData.powerScore?.vetoReasons.orEmpty(),
-                arbGapRisk = detailData.levels?.arbGapRisk == true
-            )
-        } else {
-            null
+        val detail = detailData
+        if (detail == null) {
+            value = DetailComputedOverlays()
+            return@produceState
         }
-    }
-    val detailSector = remember(detailData) {
-        detailData?.let { detail ->
-            IdxSyariahUniverse.findMeta(detail.ticker)?.sector
+        value = withContext(Dispatchers.Default) {
+            val bandarOverlay = if (userSettings.overlayBandarEnabled) {
+                BandarOverlayEvaluator.evaluate(
+                    trendDto = detailState.brokerTrend,
+                    latestBandar = detailState.stockbitEnrichment?.takeIf { it.available }?.bandar,
+                    currentPrice = detail.price
+                )
+            } else {
+                null
+            }
+            val forensicReport = if (userSettings.overlayForensicEnabled) {
+                ForensicQualityEvaluator.evaluate(
+                    ticker = detail.ticker,
+                    forensicDto = detailState.forensicFundamental,
+                    fundamentalDto = detail.fundamental,
+                    sectorFallback = detail.sector
+                )
+            } else {
+                null
+            }
+            val liquidityGuard = if (userSettings.overlayLiquidityEnabled) {
+                LiquidityTradeabilityGuard.evaluate(
+                    candles = detail.candles,
+                    board = detail.board,
+                    orderbook = detailState.stockbitEnrichment?.takeIf { it.available }?.orderbook,
+                    warnings = detail.cek?.warnings.orEmpty(),
+                    vetoReasons = detail.powerScore?.vetoReasons.orEmpty(),
+                    arbGapRisk = detail.levels?.arbGapRisk == true
+                )
+            } else {
+                null
+            }
+            val detailSector = IdxSyariahUniverse.findMeta(detail.ticker)?.sector
                 ?.let { IdxIcSector.fromRawSector(it) }
                 ?: IdxIcSector.fromRawSector(detail.sector)
-        }
-    }
-    val sectorRegime = remember(
-        detailSector,
-        screenerUiState.sectorRegimeByName,
-        userSettings.overlaySectorRegimeEnabled
-    ) {
-        if (detailSector != null && userSettings.overlaySectorRegimeEnabled) {
-            screenerUiState.sectorRegimeByName[detailSector.name]
-        } else {
-            null
-        }
-    }
-    val eventCalendarRisk = remember(
-        detailData,
-        detailState.calendarEvents,
-        sevenLayerState.activeStockReport,
-        userSettings.overlayCalendarEnabled
-    ) {
-        if (detailData != null && userSettings.overlayCalendarEnabled) {
-            EventCalendarRiskEvaluator.evaluate(
-                calendarEvents = detailState.calendarEvents,
-                newsTitles = sevenLayerState.activeStockReport?.newsSummary?.articles?.map { it.title }.orEmpty(),
-                warnings = detailData.cek?.warnings.orEmpty(),
-                vetoReasons = detailData.powerScore?.vetoReasons.orEmpty()
-            )
-        } else {
-            null
-        }
-    }
-    val stockRelativeStrength = remember(
-        detailData,
-        detailSector,
-        screenerUiState.screenerState
-    ) {
-        detailData?.let { detail ->
-            val screenerItems = (screenerUiState.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
+            val sectorRegime = if (detailSector != null && userSettings.overlaySectorRegimeEnabled) {
+                screenerUiState.sectorRegimeByName[detailSector.name]
+            } else {
+                null
+            }
+            val eventCalendarRisk = if (userSettings.overlayCalendarEnabled) {
+                EventCalendarRiskEvaluator.evaluate(
+                    calendarEvents = detailState.calendarEvents,
+                    newsTitles = sevenLayerState.activeStockReport?.newsSummary?.articles?.map { it.title }.orEmpty(),
+                    warnings = detail.cek?.warnings.orEmpty(),
+                    vetoReasons = detail.powerScore?.vetoReasons.orEmpty()
+                )
+            } else {
+                null
+            }
             val matchedItem = screenerItems.firstOrNull { it.ticker.equals(detail.ticker, ignoreCase = true) }
             val sectorPeerRs20d = if (detailSector != null) {
                 screenerItems
@@ -1445,93 +1492,49 @@ private fun AnalysisTabSlot(
             } else {
                 emptyList()
             }
-            SectorRegimeEvaluator.computeRelativeStrength(
+            val stockRelativeStrength = SectorRegimeEvaluator.computeRelativeStrength(
                 candles = detail.candles,
                 sectorPeerRs20dList = sectorPeerRs20d,
                 fallbackRs20dVsIhsgPct = matchedItem?.rsIhsg20d
             )
-        }
-    }
-    val setupCalibrationReport = remember(portfolioSummary.realizedTrades) {
-        SetupCalibrationEngine.evaluate(portfolioSummary.realizedTrades)
-    }
-    val activeSetupCalibration = remember(
-        setupCalibrationReport,
-        detailData,
-        matchedTacticalCandidate,
-        regimeData
-    ) {
-        detailData?.let { detail ->
+            val setupCalibrationReport = SetupCalibrationEngine.evaluate(portfolioSummary.realizedTrades)
             val setupType = when {
                 matchedTacticalCandidate != null -> SetupCalibrationEngine.SETUP_TAKTIS
                 else -> SetupCalibrationEngine.normalizeSetupType(detail.cek?.verdict)
             }
-            setupCalibrationReport.bucketFor(
+            val activeSetupCalibration = setupCalibrationReport.bucketFor(
                 setupType = setupType,
                 regime = regimeData?.status
             )
-        }
-    }
-    val preTradePortfolioGuard = remember(
-        detailData,
-        detailSector,
-        portfolioSummary.matchedPositions,
-        userSettings.defaultCapitalIdr,
-        userSettings.effectiveFreeBalanceIdr,
-        userSettings.defaultRiskPct,
-        userSettings.overlayPortfolioRiskEnabled,
-        regimeData,
-        sevenLayerState.portfolioRisk
-    ) {
-        if (detailData != null && userSettings.overlayPortfolioRiskEnabled) {
-            val entry = detailData.price?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
-            val sl = detailData.levels?.sl1xAtr?.takeIf { it.isFinite() && it > 0.0 && it < entry }
-            val freeCap = userSettings.effectiveFreeBalanceIdr.coerceAtLeast(1.0)
-            val estOrderValueIdr = if (entry > 0.0 && sl != null) {
-                val riskPerShare = (entry - sl).coerceAtLeast(1.0)
-                val riskBudget = freeCap * (userSettings.defaultRiskPct.coerceIn(0.25, 5.0) / 100.0)
-                val lots = (riskBudget / (riskPerShare * BeiPricing.SHARES_PER_LOT)).toInt().coerceAtLeast(1)
-                (lots * BeiPricing.SHARES_PER_LOT * entry).coerceAtMost(freeCap)
+            val preTradePortfolioGuard = if (userSettings.overlayPortfolioRiskEnabled) {
+                val entry = detail.price?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                val sl = detail.levels?.sl1xAtr?.takeIf { it.isFinite() && it > 0.0 && it < entry }
+                val freeCap = userSettings.effectiveFreeBalanceIdr.coerceAtLeast(1.0)
+                val estOrderValueIdr = if (entry > 0.0 && sl != null) {
+                    val riskPerShare = (entry - sl).coerceAtLeast(1.0)
+                    val riskBudget = freeCap * (userSettings.defaultRiskPct.coerceIn(0.25, 5.0) / 100.0)
+                    val lots = (riskBudget / (riskPerShare * BeiPricing.SHARES_PER_LOT)).toInt().coerceAtLeast(1)
+                    (lots * BeiPricing.SHARES_PER_LOT * entry).coerceAtMost(freeCap)
+                } else {
+                    (freeCap * 0.15).coerceAtLeast(0.0)
+                }
+                PreTradePortfolioGuard.evaluate(
+                    candidateTicker = detail.ticker,
+                    candidateSectorRaw = detailSector?.name ?: detail.sector,
+                    candidateOrderValueIdr = estOrderValueIdr,
+                    openPositions = portfolioSummary.matchedPositions,
+                    totalCapitalIdr = userSettings.defaultCapitalIdr,
+                    regime = regimeData,
+                    portfolioRisk = sevenLayerState.portfolioRisk
+                )
             } else {
-                (freeCap * 0.15).coerceAtLeast(0.0)
+                null
             }
-            PreTradePortfolioGuard.evaluate(
-                candidateTicker = detailData.ticker,
-                candidateSectorRaw = detailSector?.name ?: detailData.sector,
-                candidateOrderValueIdr = estOrderValueIdr,
-                openPositions = portfolioSummary.matchedPositions,
-                totalCapitalIdr = userSettings.defaultCapitalIdr,
-                regime = regimeData,
-                portfolioRisk = sevenLayerState.portfolioRisk
-            )
-        } else {
-            null
-        }
-    }
-    val assistantDirective = remember(
-        detailData,
-        portfolioSummary.matchedPositions,
-        matchedTacticalCandidate,
-        userSettings.effectiveFreeBalanceIdr,
-        userSettings.defaultRiskPct,
-        regimeData,
-        bandarOverlay,
-        forensicReport,
-        liquidityGuard,
-        userSettings.overlayShadowMode,
-        sectorRegime,
-        eventCalendarRisk,
-        stockRelativeStrength,
-        preTradePortfolioGuard,
-        activeSetupCalibration,
-        setupCalibrationReport.isEnforcementReady
-    ) {
-        detailData?.let { detail ->
             val openPosition = PersonalAssistantEngine.aggregatePositionsForTicker(
                 positions = portfolioSummary.matchedPositions,
                 ticker = detail.ticker
             )
-            PersonalAssistantEngine.evaluateStockDirective(
+            val assistantDirective = PersonalAssistantEngine.evaluateStockDirective(
                 detail = detail,
                 openPosition = openPosition,
                 tacticalCandidate = matchedTacticalCandidate,
@@ -1548,6 +1551,16 @@ private fun AnalysisTabSlot(
                 portfolioGuard = preTradePortfolioGuard,
                 setupCalibration = activeSetupCalibration,
                 isEnforcementUnlocked = setupCalibrationReport.isEnforcementReady
+            )
+            DetailComputedOverlays(
+                bandarOverlay = bandarOverlay,
+                forensicReport = forensicReport,
+                liquidityGuard = liquidityGuard,
+                sectorRegime = sectorRegime,
+                eventCalendarRisk = eventCalendarRisk,
+                stockRelativeStrength = stockRelativeStrength,
+                preTradePortfolioGuard = preTradePortfolioGuard,
+                assistantDirective = assistantDirective
             )
         }
     }
@@ -1609,11 +1622,11 @@ private fun AnalysisTabSlot(
                 }
             },
             tacticalCandidate = matchedTacticalCandidate,
-            assistantDirective = assistantDirective,
-            bandarOverlay = bandarOverlay,
-            forensicReport = forensicReport,
-            eventCalendarRisk = eventCalendarRisk,
-            portfolioGuard = preTradePortfolioGuard
+            assistantDirective = computedOverlays.assistantDirective,
+            bandarOverlay = computedOverlays.bandarOverlay,
+            forensicReport = computedOverlays.forensicReport,
+            eventCalendarRisk = computedOverlays.eventCalendarRisk,
+            portfolioGuard = computedOverlays.preTradePortfolioGuard
         )
     }
 }
@@ -1632,19 +1645,39 @@ private fun PortfolioTabSlot(
     navigateToSettings: () -> Unit,
     onNavigateToScreener: () -> Unit
 ) {
+    // Shared badge/header collections across PortfolioSubTab
     val watchlist by portfolioSettingsViewModel.watchlist.collectAsStateWithLifecycle()
     val portfolioSummary by portfolioSettingsViewModel.portfolioSummary.collectAsStateWithLifecycle()
     val priceAlerts by portfolioSettingsViewModel.priceAlerts.collectAsStateWithLifecycle()
-    val priceAlertUiState by portfolioSettingsViewModel.priceAlertUiState.collectAsStateWithLifecycle()
-    val trackerState by portfolioSettingsViewModel.trackerState.collectAsStateWithLifecycle()
-    val settingsState by portfolioSettingsViewModel.settingsState.collectAsStateWithLifecycle()
-    val aiAuditState by portfolioSettingsViewModel.aiAuditState.collectAsStateWithLifecycle()
-    val sevenLayerState by sevenLayerViewModel.uiState.collectAsStateWithLifecycle()
-    val alertStatusLogs by sevenLayerViewModel.alertStatusLogs.collectAsStateWithLifecycle()
-    val screenerState by screenerDetailViewModel.screenerState.collectAsStateWithLifecycle()
-    val screenerItems = (screenerState.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty()
-    val setupCalibrationReport = remember(portfolioSummary.realizedTrades) {
-        SetupCalibrationEngine.evaluate(portfolioSummary.realizedTrades)
+    val hideBalanceFlow = remember(portfolioSettingsViewModel) {
+        portfolioSettingsViewModel.settingsState
+            .map { it.hidePortfolioBalance }
+            .distinctUntilChanged()
+    }
+    val hideBalance by hideBalanceFlow.collectAsStateWithLifecycle(initialValue = userSettings.hidePortfolioBalance)
+
+    // Sub-tab isolated StateFlow collections so inactive tabs never trigger recompositions
+    val aiAuditState = if (portfolioSubTab == PortfolioSubTab.POSITIONS) {
+        portfolioSettingsViewModel.aiAuditState.collectAsStateWithLifecycle().value
+    } else {
+        AiUiState.Idle
+    }
+    val priceAlertUiState = if (portfolioSubTab == PortfolioSubTab.ALERTS) {
+        portfolioSettingsViewModel.priceAlertUiState.collectAsStateWithLifecycle().value
+    } else {
+        PriceAlertUiState()
+    }
+    val trackerState = if (portfolioSubTab == PortfolioSubTab.TRACKER) {
+        portfolioSettingsViewModel.trackerState.collectAsStateWithLifecycle().value
+    } else {
+        TrackerUiState()
+    }
+    val setupCalibrationReport = if (portfolioSubTab == PortfolioSubTab.POSITIONS) {
+        remember(portfolioSummary.realizedTrades) {
+            SetupCalibrationEngine.evaluate(portfolioSummary.realizedTrades)
+        }
+    } else {
+        null
     }
 
     // Compute Portfolio Risk (VaR95/ES95/Beta/Correlation/Inv-Vol) only on Portfolio tab when positions exist
@@ -1679,7 +1712,7 @@ private fun PortfolioTabSlot(
         onCreatePriceAlert = portfolioSettingsViewModel::createPriceAlert,
         onTogglePriceAlert = portfolioSettingsViewModel::togglePriceAlert,
         onDeletePriceAlert = portfolioSettingsViewModel::deletePriceAlert,
-        hideBalance = settingsState.hidePortfolioBalance,
+        hideBalance = hideBalance,
         onToggleHideBalance = portfolioSettingsViewModel::toggleHidePortfolioBalance,
         onEditPosition = portfolioSettingsViewModel::updatePosition,
         onAveragePosition = portfolioSettingsViewModel::averageDownPosition,
@@ -1690,24 +1723,57 @@ private fun PortfolioTabSlot(
         onSelectSubTab = onSelectSubTab,
         setupCalibrationReport = setupCalibrationReport,
         riskAndJournalContent = {
-            PortfolioRiskAndJournalSubTab(
-                positions = portfolioSummary.matchedPositions,
-                screenerItems = screenerItems,
-                realizedTrades = portfolioSummary.realizedTrades,
-                riskAnalytics = sevenLayerState.portfolioRisk,
-                alertStatusLogs = alertStatusLogs,
-                isLoadingRisk = sevenLayerState.isLoadingPortfolioRisk,
-                onRefreshRisk = {
-                    sevenLayerViewModel.refreshPortfolioRisk(
-                        portfolioSummary.matchedPositions,
-                        userSettings.defaultCapitalIdr
-                    )
-                },
-                onOpenTicker = openTickerAndNavigate,
-                onCopiedCsv = sevenLayerViewModel::emitFeedback,
-                hideBalance = userSettings.hidePortfolioBalance
+            PortfolioRiskJournalSlot(
+                portfolioSummary = portfolioSummary,
+                defaultCapitalIdr = userSettings.defaultCapitalIdr,
+                hideBalance = hideBalance,
+                screenerDetailViewModel = screenerDetailViewModel,
+                sevenLayerViewModel = sevenLayerViewModel,
+                openTickerAndNavigate = openTickerAndNavigate
             )
         }
+    )
+}
+
+@Composable
+private fun PortfolioRiskJournalSlot(
+    portfolioSummary: PortfolioSummary,
+    defaultCapitalIdr: Double,
+    hideBalance: Boolean,
+    screenerDetailViewModel: ScreenerDetailViewModel,
+    sevenLayerViewModel: SevenLayerViewModel,
+    openTickerAndNavigate: (String) -> Unit
+) {
+    val riskSliceFlow = remember(sevenLayerViewModel) {
+        sevenLayerViewModel.uiState
+            .map { it.portfolioRisk to it.isLoadingPortfolioRisk }
+            .distinctUntilChanged()
+    }
+    val screenerItemsFlow = remember(screenerDetailViewModel) {
+        screenerDetailViewModel.screenerState
+            .map { (it.screenerState as? UiLoadState.Ready)?.data?.items.orEmpty() }
+            .distinctUntilChanged()
+    }
+    val riskSlice by riskSliceFlow.collectAsStateWithLifecycle(initialValue = null to false)
+    val screenerItems by screenerItemsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val alertStatusLogs by sevenLayerViewModel.alertStatusLogs.collectAsStateWithLifecycle()
+
+    PortfolioRiskAndJournalSubTab(
+        positions = portfolioSummary.matchedPositions,
+        screenerItems = screenerItems,
+        realizedTrades = portfolioSummary.realizedTrades,
+        riskAnalytics = riskSlice.first,
+        alertStatusLogs = alertStatusLogs,
+        isLoadingRisk = riskSlice.second,
+        onRefreshRisk = {
+            sevenLayerViewModel.refreshPortfolioRisk(
+                portfolioSummary.matchedPositions,
+                defaultCapitalIdr
+            )
+        },
+        onOpenTicker = openTickerAndNavigate,
+        onCopiedCsv = sevenLayerViewModel::emitFeedback,
+        hideBalance = hideBalance
     )
 }
 

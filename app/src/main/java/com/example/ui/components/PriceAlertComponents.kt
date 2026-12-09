@@ -901,8 +901,17 @@ private fun PriceAlertRowCard(
     }
 }
 
+private val ALERT_TIME_WIB_FORMAT = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("dd MMM HH:mm 'WIB'", Locale.forLanguageTag("id-ID")).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+        }
+}
+
 private fun formatAlertTimeWib(millis: Long): String {
-    val sdf = SimpleDateFormat("dd MMM HH:mm 'WIB'", Locale.forLanguageTag("id-ID"))
-    sdf.timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+    val sdf = ALERT_TIME_WIB_FORMAT.get()
+        ?: SimpleDateFormat("dd MMM HH:mm 'WIB'", Locale.forLanguageTag("id-ID")).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+        }
     return sdf.format(Date(millis))
 }

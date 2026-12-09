@@ -319,10 +319,29 @@ private fun DataSourceMetaRow(
     }
 }
 
+private val WIB_TIMESTAMP_WITH_SECONDS_FORMAT = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("dd MMM yyyy, HH:mm:ss 'WIB'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+        }
+}
+
+private val WIB_TIMESTAMP_MINUTE_FORMAT = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("dd MMM yyyy, HH:mm 'WIB'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+        }
+}
+
 internal fun formatWibTimestamp(millis: Long, includeSeconds: Boolean): String {
-    val pattern = if (includeSeconds) "dd MMM yyyy, HH:mm:ss 'WIB'" else "dd MMM yyyy, HH:mm 'WIB'"
-    val sdf = SimpleDateFormat(pattern, Locale.US)
-    sdf.timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+    val holder = if (includeSeconds) WIB_TIMESTAMP_WITH_SECONDS_FORMAT else WIB_TIMESTAMP_MINUTE_FORMAT
+    val sdf = holder.get()
+        ?: SimpleDateFormat(
+            if (includeSeconds) "dd MMM yyyy, HH:mm:ss 'WIB'" else "dd MMM yyyy, HH:mm 'WIB'",
+            Locale.US
+        ).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+        }
     return sdf.format(Date(millis))
 }
 

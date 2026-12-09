@@ -117,11 +117,37 @@ import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private object MarketHeroTokens {
+    val ScrimHorizontalStart = Color(0xE60B1520)
+    val ScrimHorizontalMid = Color(0xBD0B1520)
+    val ScrimHorizontalEnd = Color(0x730B1520)
+    val ScrimVerticalStart = Color(0x330B1520)
+    val ScrimVerticalMid = Color(0x660B1520)
+    val ScrimVerticalEnd = Color(0xCC0B1520)
+    val PillSurface = Color(0xB30F172A)
+    val OnDarkPrimary = Color(0xFFF8FAFC)
+    val OnDarkSecondary = Color(0xFFE2E8F0)
+    val OnDarkMuted = Color(0xFFCBD5E1)
+    val DotClosed = Color(0xFF94A3B8)
+    val AccentBullish = Color(0xFF34D399)
+    val AccentDefensive = Color(0xFFFBBF24)
+    val AccentBearish = Color(0xFFF87171)
+}
+
+private val ISO_DATE_UTC_FORMAT = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+            isLenient = false
+        }
+}
+
 private fun calendarDaysBetweenIso(startIso: String, endIso: String): Int? {
-    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-        timeZone = TimeZone.getTimeZone("UTC")
-        isLenient = false
-    }
+    val sdf = ISO_DATE_UTC_FORMAT.get()
+        ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+            isLenient = false
+        }
     val startMs = runCatching { sdf.parse(startIso.trim())?.time }.getOrNull() ?: return null
     val endMs = runCatching { sdf.parse(endIso.trim())?.time }.getOrNull() ?: return null
     return ((endMs - startMs) / 86_400_000L).toInt()
@@ -170,6 +196,7 @@ fun MarketOverviewScreen(
         sectorRotation.filter { it.stockCount > 0 }
     }
     var beginnerGuideExpanded by rememberSaveable { mutableStateOf(false) }
+    var sectorHeatmapExpanded by rememberSaveable { mutableStateOf(false) }
     var showAddDividendDialog by rememberSaveable { mutableStateOf(false) }
 
     if (showAddDividendDialog && onAddDividend != null) {
@@ -196,7 +223,7 @@ fun MarketOverviewScreen(
             val isDefensive = regime?.status?.equals("DEFENSIVE", ignoreCase = true) == true
             val accent = if (isDefensive) WarmAmber else EmeraldBullish
             val statusLabel = regime?.label ?: if (isDefensive) "DEFENSIF" else "RISK-ON"
-            val heroAccentBright = if (isDefensive) Color(0xFFFBBF24) else Color(0xFF34D399)
+            val heroAccentBright = if (isDefensive) MarketHeroTokens.AccentDefensive else MarketHeroTokens.AccentBullish
             val pulseLine = if (isDefensive) {
                 "Mode bertahan • Batasi eksposur & pilih defensif"
             } else {
@@ -230,9 +257,9 @@ fun MarketOverviewScreen(
                                 .background(
                                     Brush.horizontalGradient(
                                         colorStops = arrayOf(
-                                            0.0f to Color(0xE60B1520),
-                                            0.55f to Color(0xBD0B1520),
-                                            1.0f to Color(0x730B1520)
+                                            0.0f to MarketHeroTokens.ScrimHorizontalStart,
+                                            0.55f to MarketHeroTokens.ScrimHorizontalMid,
+                                            1.0f to MarketHeroTokens.ScrimHorizontalEnd
                                         )
                                     )
                                 )
@@ -243,9 +270,9 @@ fun MarketOverviewScreen(
                                 .background(
                                     Brush.verticalGradient(
                                         colorStops = arrayOf(
-                                            0.0f to Color(0x330B1520),
-                                            0.65f to Color(0x660B1520),
-                                            1.0f to Color(0xCC0B1520)
+                                            0.0f to MarketHeroTokens.ScrimVerticalStart,
+                                            0.65f to MarketHeroTokens.ScrimVerticalMid,
+                                            1.0f to MarketHeroTokens.ScrimVerticalEnd
                                         )
                                     )
                                 )
@@ -275,20 +302,20 @@ fun MarketOverviewScreen(
                                         modifier = Modifier
                                             .size(7.dp)
                                             .clip(CircleShape)
-                                            .background(if (session.isOpen) Color(0xFF34D399) else Color(0xFF94A3B8))
+                                            .background(if (session.isOpen) MarketHeroTokens.AccentBullish else MarketHeroTokens.DotClosed)
                                     )
                                     Text(
                                         text = "IHSG • ${session.label}",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFFE2E8F0),
+                                        color = MarketHeroTokens.OnDarkSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
                                 Surface(
-                                    color = Color(0xB30F172A),
+                                    color = MarketHeroTokens.PillSurface,
                                     shape = CircleShape,
                                     border = BorderStroke(1.dp, heroAccentBright.copy(alpha = 0.55f))
                                 ) {
@@ -315,15 +342,15 @@ fun MarketOverviewScreen(
                                         text = regime?.close?.let { String.format(Locale.US, "%,.1f", it) } ?: "Memuat...",
                                         style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFF8FAFC),
+                                        color = MarketHeroTokens.OnDarkPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
                                     regime?.gapPct?.let { gap ->
-                                        val gapColor = if (gap >= 0.0) Color(0xFF34D399) else Color(0xFFF87171)
+                                        val gapColor = if (gap >= 0.0) MarketHeroTokens.AccentBullish else MarketHeroTokens.AccentBearish
                                         Surface(
-                                            color = Color(0xB30F172A),
+                                            color = MarketHeroTokens.PillSurface,
                                             shape = RoundedCornerShape(8.dp),
                                             border = BorderStroke(1.dp, gapColor.copy(alpha = 0.45f))
                                         ) {
@@ -342,7 +369,7 @@ fun MarketOverviewScreen(
                                 Text(
                                     text = pulseLine,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFCBD5E1),
+                                    color = MarketHeroTokens.OnDarkMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -681,19 +708,47 @@ fun MarketOverviewScreen(
             }
         }
 
-        // 4. 11-Sector IDX-IC 2-Column Visual Heatmap Tile Grid
+        // 4. 11-Sector IDX-IC 2-Column Visual Heatmap Tile Grid (Collapsible secondary detail)
         item(key = "sector_heatmap_card", contentType = "sector_heatmap") {
+            val strongSectorsCount = remember(activeSectors) {
+                activeSectors.count {
+                    it.quadrant == SectorQuadrant.LEADING || it.quadrant == SectorQuadrant.IMPROVING
+                }
+            }
+            val summaryText = if (activeSectors.isEmpty()) {
+                "Memindai"
+            } else {
+                "$strongSectorsCount/${activeSectors.size} Kuat"
+            }
+            val summaryColor = when {
+                activeSectors.isEmpty() -> TextMuted
+                strongSectorsCount > 0 -> EmeraldBullish
+                else -> WarmAmber
+            }
+            val summaryBg = when {
+                activeSectors.isEmpty() -> ElevatedNavy
+                strongSectorsCount > 0 -> EmeraldSurface
+                else -> AmberSurface
+            }
+
             Card(
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
                 border = null,
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sector_heatmap_card")
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { sectorHeatmapExpanded = !sectorHeatmapExpanded },
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -719,39 +774,88 @@ fun MarketOverviewScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(onClick = onRefreshMarket, modifier = Modifier.size(48.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                color = summaryBg.copy(alpha = 0.7f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, summaryColor.copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = summaryText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = summaryColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                             Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Segarkan Sektor",
-                                tint = ElectricCyan
+                                imageVector = if (sectorHeatmapExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (sectorHeatmapExpanded) "Tutup heatmap sektor" else "Buka heatmap sektor",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
 
-                    if (activeSectors.isEmpty()) {
-                        Text(
-                            text = "Memindai 11 sektor IDX-IC...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else {
+                    AnimatedVisibility(visible = sectorHeatmapExpanded) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            activeSectors.chunked(2).forEach { pair ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    pair.forEach { row ->
-                                        SectorHeatmapTile(
-                                            row = row,
-                                            onOpenTicker = onOpenTicker,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    if (pair.size == 1) {
-                                        Spacer(Modifier.weight(1f))
+                            HorizontalDivider(color = HairlineBorder.copy(alpha = 0.45f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Rotasi 11 sektor IDX-IC (klik ubin untuk buka pemimpin)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                )
+                                IconButton(onClick = onRefreshMarket, modifier = Modifier.size(48.dp)) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Segarkan Sektor",
+                                        tint = ElectricCyan
+                                    )
+                                }
+                            }
+
+                            if (activeSectors.isEmpty()) {
+                                Text(
+                                    text = "Memindai 11 sektor IDX-IC...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    activeSectors.chunked(2).forEach { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            pair.forEach { row ->
+                                                SectorHeatmapTile(
+                                                    row = row,
+                                                    onOpenTicker = onOpenTicker,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            if (pair.size == 1) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
                                     }
                                 }
                             }

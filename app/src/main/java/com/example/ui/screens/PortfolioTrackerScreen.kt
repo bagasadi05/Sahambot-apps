@@ -2104,16 +2104,29 @@ private fun EditorialPortfolioEmptyCard(
 }
 
 
+private val PORTFOLIO_WIB_TIME_ZONE: java.util.TimeZone =
+    java.util.TimeZone.getTimeZone("Asia/Jakarta")
+
+private val PORTFOLIO_ISO_DATE_WIB_FORMAT = object : ThreadLocal<java.text.SimpleDateFormat>() {
+    override fun initialValue(): java.text.SimpleDateFormat =
+        java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = PORTFOLIO_WIB_TIME_ZONE
+            isLenient = false
+        }
+}
+
 private fun countBeiWeekdaysSince(orderDateWib: String, fallbackCreatedAt: Long): Int {
-    val tz = java.util.TimeZone.getTimeZone("Asia/Jakarta")
+    val tz = PORTFOLIO_WIB_TIME_ZONE
     val startCal = java.util.Calendar.getInstance(tz).apply {
         val clean = orderDateWib.trim().take(10)
         val parsed = if (clean.length == 10) {
             runCatching {
-                java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-                    timeZone = tz
-                    isLenient = false
-                }.parse(clean)
+                val sdf = PORTFOLIO_ISO_DATE_WIB_FORMAT.get()
+                    ?: java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                        timeZone = tz
+                        isLenient = false
+                    }
+                sdf.parse(clean)
             }.getOrNull()
         } else null
         timeInMillis = parsed?.time ?: fallbackCreatedAt

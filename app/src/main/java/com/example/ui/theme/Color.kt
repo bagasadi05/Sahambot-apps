@@ -38,7 +38,13 @@ data class TerminalColors(
     val regimeDefensiveEnd: Color,
     val portfolioHeroStart: Color,
     val portfolioHeroMid: Color,
-    val portfolioHeroEnd: Color
+    val portfolioHeroEnd: Color,
+    val heroScrimStart: Color = Color(0xE60B1520),
+    val heroScrimMid: Color = Color(0xBD0B1520),
+    val heroScrimEnd: Color = Color(0x730B1520),
+    val heroOnDarkPrimary: Color = Color(0xFFF8FAFC),
+    val heroOnDarkSecondary: Color = Color(0xFFE2E8F0),
+    val heroOnDarkMuted: Color = Color(0xFFCBD5E1)
 )
 
 // Editorial Deep Pine-Slate Dark Mode (calm contrast, zero harsh neon-AI glow, >= 4.5:1 WCAG AA)
@@ -73,7 +79,13 @@ val DarkTerminalColors = TerminalColors(
     regimeDefensiveEnd = Color(0xFF14181F),
     portfolioHeroStart = Color(0xFF121C1A),
     portfolioHeroMid = Color(0xFF14181F),
-    portfolioHeroEnd = Color(0xFF14181F)
+    portfolioHeroEnd = Color(0xFF14181F),
+    heroScrimStart = Color(0xE60B1520),
+    heroScrimMid = Color(0xBD0B1520),
+    heroScrimEnd = Color(0x730B1520),
+    heroOnDarkPrimary = Color(0xFFF8FAFC),
+    heroOnDarkSecondary = Color(0xFFE2E8F0),
+    heroOnDarkMuted = Color(0xFFCBD5E1)
 )
 
 // Clean Modern Stockbit/Bibit Light Mode (Pure flat white header + crisp borderless cards)
@@ -108,7 +120,13 @@ val LightTerminalColors = TerminalColors(
     regimeDefensiveEnd = Color(0xFFFFFFFF),
     portfolioHeroStart = Color(0xFFECFDF5),
     portfolioHeroMid = Color(0xFFF5F7FA),
-    portfolioHeroEnd = Color(0xFFFFFFFF)
+    portfolioHeroEnd = Color(0xFFFFFFFF),
+    heroScrimStart = Color(0xE60B1520),
+    heroScrimMid = Color(0xBD0B1520),
+    heroScrimEnd = Color(0x730B1520),
+    heroOnDarkPrimary = Color(0xFFF8FAFC),
+    heroOnDarkSecondary = Color(0xFFE2E8F0),
+    heroOnDarkMuted = Color(0xFFCBD5E1)
 )
 
 val LocalTerminalColors = staticCompositionLocalOf { LightTerminalColors }
@@ -167,3 +185,21 @@ val TextSecondary: Color
 
 val TextMuted: Color
     @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.textMuted
+
+val HeroScrimStart: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.heroScrimStart
+
+val HeroScrimMid: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.heroScrimMid
+
+val HeroScrimEnd: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.heroScrimEnd
+
+val HeroOnDarkPrimary: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.heroOnDarkPrimary
+
+val HeroOnDarkSecondary: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.heroOnDarkSecondary
+
+val HeroOnDarkMuted: Color
+    @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.heroOnDarkMuted
