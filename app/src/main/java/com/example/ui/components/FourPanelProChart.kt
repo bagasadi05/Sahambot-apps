@@ -117,7 +117,8 @@ private val MonoScrubBadgeStyle = TextStyle(
 private val MonoDateStyle = TextStyle(
     fontFamily = JetBrainsMonoFontFamily,
     fontSize = 11.sp,
-    fontWeight = FontWeight.Medium
+    fontWeight = FontWeight.Medium,
+    fontFeatureSettings = "tnum"
 )
 
 private val MonoLegendStyle = TextStyle(
@@ -445,7 +446,8 @@ fun FourPanelProChart(
                                     style = TextStyle(
                                         fontFamily = JetBrainsMonoFontFamily,
                                         fontSize = 11.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        fontFeatureSettings = "tnum"
                                     ),
                                     color = if (isSelected) ElectricCyan else TextMuted,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
@@ -492,7 +494,11 @@ fun FourPanelProChart(
                         text = if (showAdvancedPanels) "Pro Aktif" else "+ Indikator Pro",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (showAdvancedPanels) ObsidianBg else TextPrimary,
+                        color = if (showAdvancedPanels) {
+                            if (LocalTerminalColors.current.isDark) ObsidianBg else Color.White
+                        } else {
+                            TextPrimary
+                        },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
@@ -510,7 +516,7 @@ fun FourPanelProChart(
                             .fillMaxWidth()
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (onUpdateOverlays != null) {
                             OverlayToggleChip(
@@ -847,12 +853,15 @@ private fun ProReadoutStrip(
             ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f, fill = false)
                 ) {
                     Text(
                         text = bar.timestamp.take(10),
                         style = MonoValueStyle,
-                        color = TextPrimary
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (isScrubbing) {
                         Surface(
@@ -863,15 +872,20 @@ private fun ProReadoutStrip(
                                 text = "SCRUB",
                                 style = MonoScrubBadgeStyle,
                                 color = ElectricCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                             )
                         }
                     }
                 }
+                Spacer(modifier = Modifier.padding(horizontal = 4.dp))
                 Text(
                     text = "${BeiPricing.formatPriceIdr(bar.close)} (${BeiPricing.formatPercent(deltaPct)})",
                     style = MonoValueStyle,
-                    color = priceColor
+                    color = priceColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -983,7 +997,7 @@ private fun OverlayToggleChip(
         modifier = Modifier.testTag(tag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1095,7 +1109,8 @@ private fun ProPricePanelCanvas(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 9.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = colors.textMuted
+                    color = colors.textMuted,
+                    fontFeatureSettings = "tnum"
                 )
                 val axisPadPx = 4.dp.toPx()
                 val dividerStrokePx = 0.75.dp.toPx()
@@ -1229,7 +1244,8 @@ private fun ProPricePanelCanvas(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = pillTextColor
+                    color = pillTextColor,
+                    fontFeatureSettings = "tnum"
                 )
                 val crosshairVColor = colors.textPrimary.copy(alpha = 0.6f)
                 val crosshairHColor = colors.electricCyan.copy(alpha = 0.65f)
@@ -1470,10 +1486,11 @@ private fun ProVolumeCmfPanelCanvas(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = pillTextColor
+                    color = pillTextColor,
+                    fontFeatureSettings = "tnum"
                 )
 
-                val axisStyle = TextStyle(fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = colors.textMuted)
+                val axisStyle = TextStyle(fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = colors.textMuted, fontFeatureSettings = "tnum")
                 val topVolLabel = textMeasurer.measure(windowData.maxVolLabel, style = axisStyle)
                 val topVolOffset = Offset(plotWidth + 4.dp.toPx(), 2.dp.toPx())
 
@@ -1605,7 +1622,7 @@ private fun ProRsiStochPanelCanvas(
                 val midDash = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 4.dp.toPx()), 0f)
                 val crosshairDash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()), 0f)
 
-                val axisStyle = TextStyle(fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = colors.textMuted)
+                val axisStyle = TextStyle(fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = colors.textMuted, fontFeatureSettings = "tnum")
                 val label70 = textMeasurer.measure("70", style = axisStyle)
                 val label50 = textMeasurer.measure("50", style = axisStyle)
                 val label30 = textMeasurer.measure("30", style = axisStyle)
@@ -1641,7 +1658,8 @@ private fun ProRsiStochPanelCanvas(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = pillTextColor
+                    color = pillTextColor,
+                    fontFeatureSettings = "tnum"
                 )
 
                 onDrawBehind {
@@ -1805,10 +1823,11 @@ private fun ProMacdPanelCanvas(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = pillTextColor
+                    color = pillTextColor,
+                    fontFeatureSettings = "tnum"
                 )
 
-                val axisStyle = TextStyle(fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = colors.textMuted)
+                val axisStyle = TextStyle(fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = colors.textMuted, fontFeatureSettings = "tnum")
                 val zeroM = textMeasurer.measure("0", style = axisStyle)
                 val zeroOffset = Offset(
                     plotWidth + 4.dp.toPx(),

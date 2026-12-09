@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -706,7 +707,7 @@ fun ScreenerScreen(
                             },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = WarmAmber,
-                                selectedLabelColor = ObsidianBg,
+                                selectedLabelColor = if (LocalTerminalColors.current.isDark) ObsidianBg else TextPrimary,
                                 containerColor = SlateSurface,
                                 labelColor = TextSecondary
                             ),
@@ -1860,50 +1861,62 @@ private fun DirectionalMomentumIndicator(
     modifier: Modifier = Modifier
 ) {
     val baselineColor = HairlineBorder.copy(alpha = 0.55f)
-    Canvas(
-        modifier = modifier.semantics {
-            contentDescription = "Arah momentum RS20D ke harian"
-        }
-    ) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
+    Box(
+        modifier = modifier
+            .semantics {
+                contentDescription = "Arah momentum RS20D ke harian"
+            }
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) {
+                    return@drawWithCache onDrawBehind {}
+                }
 
-        val baselineY = h * 0.5f
-        drawLine(
-            color = baselineColor,
-            start = Offset(0f, baselineY),
-            end = Offset(w, baselineY),
-            strokeWidth = 1.dp.toPx()
-        )
+                val baselineY = h * 0.5f
+                val baselineStrokePx = 1.dp.toPx()
 
-        // Straight 2-segment trajectory: neutral start -> RS20d slope -> 1D daily move
-        val rsNorm = (rs20d.coerceIn(-15.0, 15.0) / 15.0).toFloat()
-        val dayNorm = (changePercent.coerceIn(-8.0, 8.0) / 8.0).toFloat()
-        val midYFrac = (0.5f - rsNorm * 0.32f).coerceIn(0.14f, 0.86f)
-        val endYFrac = (midYFrac - dayNorm * 0.28f).coerceIn(0.12f, 0.88f)
+                // Straight 2-segment trajectory: neutral start -> RS20d slope -> 1D daily move
+                val rsNorm = (rs20d.coerceIn(-15.0, 15.0) / 15.0).toFloat()
+                val dayNorm = (changePercent.coerceIn(-8.0, 8.0) / 8.0).toFloat()
+                val midYFrac = (0.5f - rsNorm * 0.32f).coerceIn(0.14f, 0.86f)
+                val endYFrac = (midYFrac - dayNorm * 0.28f).coerceIn(0.12f, 0.88f)
 
-        val xMid = w * 0.62f
-        val yMid = midYFrac * h
-        val xEnd = w - 2.dp.toPx()
-        val yEnd = endYFrac * h
+                val xMid = w * 0.62f
+                val yMid = midYFrac * h
+                val xEnd = w - 2.dp.toPx()
+                val yEnd = endYFrac * h
 
-        val path = Path().apply {
-            moveTo(0f, baselineY)
-            lineTo(xMid, yMid)
-            lineTo(xEnd, yEnd)
-        }
-        drawPath(
-            path = path,
-            color = lineColor.copy(alpha = 0.90f),
-            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        drawCircle(
-            color = lineColor,
-            radius = 2.2.dp.toPx(),
-            center = Offset(xEnd, yEnd)
-        )
-    }
+                val path = Path().apply {
+                    moveTo(0f, baselineY)
+                    lineTo(xMid, yMid)
+                    lineTo(xEnd, yEnd)
+                }
+                val lineStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val pathColor = lineColor.copy(alpha = 0.90f)
+                val dotRadius = 2.2.dp.toPx()
+                val endCenter = Offset(xEnd, yEnd)
+
+                onDrawBehind {
+                    drawLine(
+                        color = baselineColor,
+                        start = Offset(0f, baselineY),
+                        end = Offset(w, baselineY),
+                        strokeWidth = baselineStrokePx
+                    )
+                    drawPath(
+                        path = path,
+                        color = pathColor,
+                        style = lineStroke
+                    )
+                    drawCircle(
+                        color = lineColor,
+                        radius = dotRadius,
+                        center = endCenter
+                    )
+                }
+            }
+    )
 }
 
 @Composable

@@ -233,13 +233,6 @@ fun TerminalTopBar(
         label = "live_dot_alpha"
     )
 
-    val lightHeaderBrush = Brush.horizontalGradient(
-        colors = listOf(
-            colors.headerGradientStart,
-            colors.headerGradientMid,
-            colors.headerGradientEnd
-        )
-    )
     val titleTint = colors.headerOnSurface
     val iconTint = if (isDark) TextSecondary else colors.headerOnSurface.copy(alpha = 0.94f)
     val refreshTint = if (isDark) ElectricCyan else colors.headerOnSurface
@@ -392,9 +385,10 @@ fun TerminalTopBar(
                         }
                     }
                 }
-                if (isDark) {
-                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.65f))
-                }
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = if (isDark) HairlineBorder.copy(alpha = 0.65f) else HairlineBorder
+                )
             }
         }
     }
@@ -781,7 +775,13 @@ fun ErrorStateCard(
                     ),
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Coba Lagi", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Coba Lagi",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 if (onOpenSettings != null) {
                     OutlinedButton(
@@ -790,7 +790,13 @@ fun ErrorStateCard(
                         border = BorderStroke(1.dp, HairlineBorder),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text("Pengaturan API", color = TextPrimary)
+                        Text(
+                            text = "Pengaturan API",
+                            color = TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -820,8 +826,34 @@ fun EmptyStateCard(
                     painter = painterResource(id = R.drawable.img_header_fresh_bg_1795834258906),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    alpha = 0.30f,
+                    alpha = 0.16f,
                     modifier = Modifier.matchParentSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    SlateSurface.copy(alpha = 0.18f),
+                                    SlateSurface.copy(alpha = 0.72f),
+                                    SlateSurface.copy(alpha = 0.94f)
+                                )
+                            )
+                        )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    CyanMuted.copy(alpha = 0.32f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
                 )
             }
             Column(
@@ -878,7 +910,13 @@ fun EmptyStateCard(
                         ),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text(actionLabel, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = actionLabel,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

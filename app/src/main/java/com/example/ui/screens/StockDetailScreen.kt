@@ -55,6 +55,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -701,7 +703,7 @@ fun StockDetailScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Entry ${BeiPricing.formatPriceIdr(entryPrice)}",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -713,7 +715,7 @@ fun StockDetailScreen(
                             } else {
                                 activeDetail.cek?.verdict ?: "Pantau"
                             },
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = if (isBuyVerdict) EmeraldBullish else TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -722,7 +724,7 @@ fun StockDetailScreen(
                     FilledTonalButton(
                         onClick = { showPriceAlertDialog = true },
                         shape = CircleShape,
-                        modifier = Modifier.heightIn(min = 44.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text("Alert", style = MaterialTheme.typography.labelLarge)
                     }
@@ -734,9 +736,9 @@ fun StockDetailScreen(
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isBuyVerdict) EmeraldBullish else ElectricCyan,
-                            contentColor = ObsidianBg
+                            contentColor = if (LocalTerminalColors.current.isDark) ObsidianBg else Color.White
                         ),
-                        modifier = Modifier.heightIn(min = 44.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(
                             text = if (isBuyVerdict) "Hitung Lot Beli" else "Simulasi Lot",
@@ -789,7 +791,7 @@ private fun DetailSegmentedBar(
                     shadowElevation = 0.dp,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 40.dp)
+                        .heightIn(min = 48.dp)
                         .clip(CircleShape)
                         .semantics {
                             role = Role.Tab
@@ -1189,19 +1191,27 @@ private fun PersonalAssistantDirectiveCard(
                     }
 
                     if (hiddenCount > 0) {
-                        Text(
-                            text = if (showAllOverlayWarnings) {
-                                "Sembunyikan peringatan tambahan"
-                            } else {
-                                "Lihat $hiddenCount peringatan lainnya"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ElectricCyan,
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable { showAllOverlayWarnings = !showAllOverlayWarnings }
-                                .padding(vertical = 2.dp)
-                        )
+                                .padding(horizontal = 4.dp)
+                        ) {
+                            Text(
+                                text = if (showAllOverlayWarnings) {
+                                    "Sembunyikan peringatan tambahan"
+                                } else {
+                                    "Lihat $hiddenCount peringatan lainnya"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ElectricCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -1284,6 +1294,8 @@ private fun PersonalAssistantDirectiveCard(
                                     ),
                                     style = MonoLabelSmallStyle,
                                     color = if (portfolioGuard.isBetaExposureBreached) CoralBearish else TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -1300,6 +1312,8 @@ private fun PersonalAssistantDirectiveCard(
                                     text = "Max Pairwise Correlation: $corrDisplay",
                                     style = MonoLabelSmallStyle,
                                     color = if (portfolioGuard.isCorrelationWarning) WarmAmber else TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -1321,6 +1335,8 @@ private fun PersonalAssistantDirectiveCard(
                                     ),
                                     style = MonoLabelSmallStyle,
                                     color = if (portfolioGuard.isSectorCapBreached) CoralBearish else TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -1557,6 +1573,13 @@ private fun ForensicQualityCard(
         DataAvailabilityStatus.INSUFFICIENT_HISTORY,
         DataAvailabilityStatus.UNAVAILABLE -> TextMuted
     }
+    val hasFlagsOrWarnings = report.redFlags.isNotEmpty() ||
+        report.checks.any { it.status == ForensicMetricStatus.WARNING }
+    val hasCompleteChecklist = report.dataStatus == DataAvailabilityStatus.COMPLETE &&
+        report.checks.isNotEmpty()
+    var expanded by remember(report.ticker, hasFlagsOrWarnings, hasCompleteChecklist) {
+        mutableStateOf(hasFlagsOrWarnings || hasCompleteChecklist)
+    }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -1573,7 +1596,11 @@ private fun ForensicQualityCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { expanded = !expanded },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1595,28 +1622,41 @@ private fun ForensicQualityCard(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    color = gradeSurface,
-                    shape = CircleShape,
-                    border = BorderStroke(0.75.dp, gradeAccent.copy(alpha = 0.65f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val gradeText = if (report.grade == ForensicGrade.UNAVAILABLE) {
-                        "Grade N/A"
-                    } else {
-                        val scoreSuffix = report.scorePct?.let { " • $it%" }.orEmpty()
-                        "Grade ${report.grade.name}$scoreSuffix"
+                    Surface(
+                        color = gradeSurface,
+                        shape = CircleShape,
+                        border = BorderStroke(0.75.dp, gradeAccent.copy(alpha = 0.65f))
+                    ) {
+                        val gradeText = if (report.grade == ForensicGrade.UNAVAILABLE) {
+                            "Grade N/A"
+                        } else {
+                            val scoreSuffix = report.scorePct?.let { " • $it%" }.orEmpty()
+                            "Grade ${report.grade.name}$scoreSuffix"
+                        }
+                        Text(
+                            text = gradeText,
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = gradeAccent,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
-                    Text(
-                        text = gradeText,
-                        style = MonoLabelSmallStyle,
-                        fontWeight = FontWeight.Bold,
-                        color = gradeAccent,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "Tutup detail forensik" else "Buka detail forensik",
+                        tint = TextMuted,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1859,6 +1899,8 @@ private fun ForensicQualityCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
+                }
+            }
         }
     }
 }
@@ -2326,7 +2368,7 @@ private fun MuseSendSignalCard(
                         border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.6f)),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("muse_send_settings_button")
                     ) {
                         Icon(
@@ -3501,7 +3543,9 @@ private fun EligibilityAndLevelsCard(
                 Text(
                     text = "Audit Kelayakan & Sinyal",
                     style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     VerdictChip(verdict = cek?.verdict)
@@ -3514,6 +3558,8 @@ private fun EligibilityAndLevelsCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = ElectricCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
@@ -3856,7 +3902,7 @@ private fun TradeLevelsGrid(detail: StockDetailResponse) {
                         )
                         Text(
                             text = "${BeiPricing.formatDecimal(odds.distAtr, " ATR")} • ${odds.expiryDays ?: 5} hari bursa",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -4080,7 +4126,7 @@ private fun WhyWaitingUnlockCard(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 42.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Text(
                     text = "Pantau Zona Ini (Pasang Alert)",
@@ -4118,6 +4164,12 @@ private fun EventCalendarWibCard(
         risk.hasCautionEvent -> WarmAmber.copy(alpha = 0.5f)
         else -> HairlineBorder.copy(alpha = 0.55f)
     }
+    val hasUpcomingEvents = risk.exDividendDateWib != null ||
+        risk.earningsDateWib != null ||
+        risk.flags.isNotEmpty() ||
+        risk.hasHighRiskEvent ||
+        risk.hasCautionEvent
+    var expanded by remember(risk) { mutableStateOf(hasUpcomingEvents) }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -4134,7 +4186,11 @@ private fun EventCalendarWibCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { expanded = !expanded },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -4149,25 +4205,38 @@ private fun EventCalendarWibCard(
                         .weight(1f)
                         .padding(end = 8.dp)
                 )
-                Surface(
-                    color = ElevatedNavy,
-                    shape = CircleShape,
-                    border = BorderStroke(0.75.dp, statusAccent.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .semantics(mergeDescendants = true) {}
-                        .testTag("detail_event_calendar_status_badge")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = if (isLoading) "Memuat..." else "Data: ${risk.dataStatus.labelId}",
-                        style = MonoLabelSmallStyle,
-                        fontWeight = FontWeight.SemiBold,
-                        color = statusAccent,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    Surface(
+                        color = ElevatedNavy,
+                        shape = CircleShape,
+                        border = BorderStroke(0.75.dp, statusAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("detail_event_calendar_status_badge")
+                    ) {
+                        Text(
+                            text = if (isLoading) "Memuat..." else "Data: ${risk.dataStatus.labelId}",
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusAccent,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "Tutup kalender aksi korporasi" else "Buka kalender aksi korporasi",
+                        tint = TextMuted,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (risk.exDividendDateWib != null || risk.earningsDateWib != null) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -4297,6 +4366,8 @@ private fun EventCalendarWibCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted
             )
+                }
+            }
         }
     }
 }

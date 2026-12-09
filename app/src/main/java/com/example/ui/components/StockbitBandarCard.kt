@@ -1,7 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -39,8 +43,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -299,16 +308,16 @@ private fun formatStockbitReasonText(
         }
         return if (detail.isNotBlank() && !detail.equals("HTTP_402", ignoreCase = true)) {
             if (detail.contains("402", ignoreCase = true)) {
-                "Token Stockbit valid, namun akses ditolak — $detail"
+                "Token Stockbit valid, akses ditolak — $detail"
             } else {
-                "Token Stockbit valid, namun Stockbit menolak permintaan (HTTP 402 Payment Required): $detail"
+                "Token Stockbit valid, akses butuh paket Pro/RDN (HTTP 402): $detail"
             }
         } else {
-            "Token Stockbit valid, namun Stockbit mengembalikan HTTP 402 Payment Required. Pastikan akun Stockbit memiliki akses Pro / RDN aktif atau paket datafeed terkait."
+            "Token Stockbit valid, namun butuh akun Stockbit Pro / RDN aktif (HTTP 402)."
         }
     }
     return reason.ifBlank { msg }.ifBlank {
-        "Aktifkan Mode Server Pribadi & isi token Stockbit di Pengaturan untuk melihat Broker Summary, Orderbook, dan Keystats."
+        "Hubungkan Server Pribadi & token Stockbit di Pengaturan untuk Broker Summary, Orderbook, dan Keystats."
     }
 }
 
@@ -420,7 +429,7 @@ private fun StockbitUnavailableBanner(
                     contentColor = ElectricCyan
                 ),
                 modifier = Modifier
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("stockbit_open_settings_button")
             ) {
                 Icon(
@@ -546,6 +555,8 @@ private fun BandarDetectorSection(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
@@ -568,7 +579,13 @@ private fun BandarDetectorSection(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text("Buyer vs Seller", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    Text(
+                        text = "Buyer vs Seller",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -600,7 +617,13 @@ private fun BandarDetectorSection(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text("Net Foreign", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    Text(
+                        text = "Net Foreign",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     val nf = resolvedNetForeign
                     val nfColor = when {
                         nf == null -> TextSecondary
@@ -760,9 +783,14 @@ private fun OrderbookSection(
     showNetForeign: Boolean = false
 ) {
     val refPrice = orderbook.lastPrice?.takeIf { it > 0.0 } ?: fallbackLastPrice?.takeIf { it > 0.0 }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { expanded = !expanded },
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -770,26 +798,44 @@ private fun OrderbookSection(
                 text = "Orderbook (Top 5)",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color = TextPrimary
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-            if (orderbook.marketClosed) {
-                Surface(
-                    color = AmberSurface,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.5f)),
-                    modifier = Modifier.testTag("stockbit_after_hours_badge")
-                ) {
-                    Text(
-                        text = "Pasar Tutup (After-Hours)",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = WarmAmber,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (orderbook.marketClosed) {
+                    Surface(
+                        color = AmberSurface,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.5f)),
+                        modifier = Modifier.testTag("stockbit_after_hours_badge")
+                    ) {
+                        Text(
+                            text = "Pasar Tutup (After-Hours)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = WarmAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Tutup Orderbook" else "Buka Orderbook",
+                    tint = TextMuted,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
 
+        AnimatedVisibility(visible = expanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // ARA / ARB (with % distance from lastPrice) & optional Net Foreign (only if not already shown in Bandar)
         val hasMeta = orderbook.ara != null || orderbook.arb != null || (showNetForeign && orderbook.netForeign != null)
         if (hasMeta) {
@@ -1011,6 +1057,8 @@ private fun OrderbookSection(
                 color = TextMuted
             )
         }
+            }
+        }
     }
 }
 
@@ -1066,13 +1114,45 @@ private fun KeystatsSection(keystats: StockbitKeystatsDto) {
     }
     if (chips.isEmpty()) return
 
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "Keystats Stockbit",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { expanded = !expanded },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Keystats Stockbit",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "${chips.size} rasio",
+                    style = MonoLabelSmallStyle,
+                    color = TextMuted,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Tutup Keystats" else "Buka Keystats",
+                    tint = TextMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        AnimatedVisibility(visible = expanded) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1107,6 +1187,7 @@ private fun KeystatsSection(keystats: StockbitKeystatsDto) {
                     }
                 }
             }
+        }
         }
     }
 }

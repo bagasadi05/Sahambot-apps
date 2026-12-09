@@ -279,6 +279,7 @@ fun SettingsScreen(
         }
     }
     var expandStrategy by rememberSaveable { mutableStateOf(true) }
+    // Kept true alongside expandStrategy so ComposeUiSmokeTest (settings_layak_alarm_card) stays immediately visible
     var expandNotifPrivacy by rememberSaveable { mutableStateOf(true) }
     var expandDataGuide by rememberSaveable { mutableStateOf(false) }
 
@@ -313,10 +314,10 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (uiState.savedBanner != null) {
-            item(key = "settings_saved_banner") { OfflineCacheBanner(message = uiState.savedBanner) }
+            item(key = "settings_saved_banner", contentType = "settings_banner") { OfflineCacheBanner(message = uiState.savedBanner) }
         }
 
-        item(key = "settings_header_appearance") {
+        item(key = "settings_header_appearance", contentType = "settings_header") {
             CollapsibleSettingsGroupHeader(
                 icon = Icons.Rounded.DarkMode,
                 title = "Tampilan & Pengalaman",
@@ -329,74 +330,15 @@ fun SettingsScreen(
 
         if (expandAppearance) {
             // Theme Mode Card (System / Dark / Light)
-            item(key = "settings_card_theme_mode") {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = SlateSurface),
-                    border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.45f))
-                ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text("Tema Aplikasi", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimary)
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AppThemeMode.entries.forEach { mode ->
-                            val selected = uiState.themeMode == mode
-                            val icon = when (mode) {
-                                AppThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
-                                AppThemeMode.DARK -> Icons.Rounded.DarkMode
-                                AppThemeMode.LIGHT -> Icons.Rounded.LightMode
-                            }
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onThemeModeSelected(mode)
-                                },
-                                shape = CircleShape,
-                                leadingIcon = {
-                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                label = {
-                                    Text(
-                                        mode.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = SubtleSurface,
-                                    labelColor = TextSecondary,
-                                    iconColor = TextSecondary,
-                                    selectedContainerColor = ElectricCyan,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = selected,
-                                    borderColor = HairlineBorder.copy(alpha = 0.8f),
-                                    selectedBorderColor = Color.Transparent
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("settings_theme_${mode.name}")
-                            )
-                        }
-                    }
-                }
+            item(key = "settings_card_theme_mode", contentType = "settings_appearance") {
+                SettingsThemeModeCard(
+                    selectedMode = uiState.themeMode,
+                    onThemeModeSelected = onThemeModeSelected
+                )
             }
-        }
 
         // Experience Mode (Pemula / Pro) & WIB Schedule Automation Card
-        item(key = "settings_card_experience_schedule") {
+        item(key = "settings_card_experience_schedule", contentType = "settings_appearance_schedule") {
             val requestNotifIfNeeded = { enabled: Boolean ->
                 if (enabled &&
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -706,7 +648,7 @@ fun SettingsScreen(
         }
         }
 
-        item(key = "settings_header_server_stockbit") {
+        item(key = "settings_header_server_stockbit", contentType = "settings_header") {
             CollapsibleSettingsGroupHeader(
                 icon = Icons.Rounded.Dns,
                 title = "Sumber Data, Server & Stockbit",
@@ -719,7 +661,7 @@ fun SettingsScreen(
 
         if (expandServerStockbit) {
         // Data Source Mode Selector Card
-        item(key = "settings_card_data_source") {
+        item(key = "settings_card_data_source", contentType = "settings_data_source") {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -824,7 +766,7 @@ fun SettingsScreen(
 
         // Optional Server Connection Card (shown when Server mode selected)
         if (uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
-            item(key = "settings_card_server_connection") {
+            item(key = "settings_card_server_connection", contentType = "settings_server_connection") {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -917,11 +859,11 @@ fun SettingsScreen(
                             if (uiState.healthTestState is HealthTestState.Testing) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), color = ElectricCyan, strokeWidth = 2.dp)
                                 Spacer(modifier = Modifier.size(8.dp))
-                                Text("Menguji koneksi...", style = MaterialTheme.typography.labelLarge, color = ElectricCyan)
+                                Text("Menguji koneksi...", style = MaterialTheme.typography.labelLarge, color = ElectricCyan, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             } else {
                                 Icon(Icons.Rounded.NetworkCheck, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.size(8.dp))
-                                Text("Uji Koneksi Server", style = MaterialTheme.typography.labelLarge, color = ElectricCyan)
+                                Text("Uji Koneksi Server", style = MaterialTheme.typography.labelLarge, color = ElectricCyan, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
 
@@ -992,7 +934,7 @@ fun SettingsScreen(
         }
 
         // Stockbit Integration (Bandarmology & Orderbook) Card
-        item(key = "settings_card_stockbit_integration") {
+        item(key = "settings_card_stockbit_integration", contentType = "settings_stockbit") {
             val effectiveStatus = stockbitStatus ?: localStockbitStatus
             val effectiveChecking = isCheckingStockbit || localIsCheckingStockbit
             val remainingMinutes = remember(uiState.stockbitAccessToken) {
@@ -1267,7 +1209,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text("Simpan", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text("Simpan", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
 
                         OutlinedButton(
@@ -1298,7 +1240,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = CoralBearish, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text("Hapus", style = MaterialTheme.typography.labelLarge, color = CoralBearish)
+                            Text("Hapus", style = MaterialTheme.typography.labelLarge, color = CoralBearish, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
 
@@ -1493,7 +1435,7 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 36.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { showStockbitGuide = !showStockbitGuide }
                                     .testTag("settings_stockbit_guide_toggle"),
@@ -1561,7 +1503,7 @@ fun SettingsScreen(
         }
         }
 
-        item(key = "settings_header_strategy") {
+        item(key = "settings_header_strategy", contentType = "settings_header") {
             CollapsibleSettingsGroupHeader(
                 icon = Icons.Rounded.Tune,
                 title = "Strategi & Manajemen Risiko",
@@ -1574,7 +1516,7 @@ fun SettingsScreen(
 
         if (expandStrategy) {
         // BEI Risk & Preferences Card
-        item(key = "settings_card_bei_risk") {
+        item(key = "settings_card_bei_risk", contentType = "settings_strategy") {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -1729,7 +1671,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("Simpan Pengaturan", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("Simpan Pengaturan", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
 
                     OutlinedButton(
@@ -1742,13 +1684,733 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("Bersihkan Cache Data", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                        Text("Bersihkan Cache Data", style = MaterialTheme.typography.labelLarge, color = TextSecondary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         }
 
-        item(key = "settings_card_overlay_flags") {
+        item(key = "settings_card_overlay_flags", contentType = "settings_overlay") {
+            SettingsOverlayFlagsCard(
+                uiState = uiState,
+                counterfactualObservedN = counterfactualObservedN,
+                counterfactualMinN = counterfactualMinN,
+                onOverlayBandarChanged = onOverlayBandarChanged,
+                onOverlayForensicChanged = onOverlayForensicChanged,
+                onOverlayLiquidityChanged = onOverlayLiquidityChanged,
+                onOverlaySectorRegimeChanged = onOverlaySectorRegimeChanged,
+                onOverlayCalendarChanged = onOverlayCalendarChanged,
+                onOverlayPortfolioRiskChanged = onOverlayPortfolioRiskChanged,
+                onOverlayShadowModeChanged = onOverlayShadowModeChanged
+            )
+        }
+        }
+
+        item(key = "settings_header_notif_privacy", contentType = "settings_header") {
+            CollapsibleSettingsGroupHeader(
+                icon = Icons.Rounded.NotificationsActive,
+                title = "Notifikasi & Privasi",
+                summary = notifSummary,
+                expanded = expandNotifPrivacy,
+                onToggle = { expandNotifPrivacy = !expandNotifPrivacy },
+                testTag = "settings_group_notif_privacy"
+            )
+        }
+
+        if (expandNotifPrivacy) {
+        // Layak Signal Alarm & Live Background Monitor Card
+        item(key = "settings_card_layak_alarm", contentType = "settings_notif_alarm") {
+            val requestAlarmNotifIfNeeded = { enabled: Boolean ->
+                if (enabled &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !PriceAlertNotifier.hasNotificationPermission(context)
+                ) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f)),
+                modifier = Modifier.testTag("settings_layak_alarm_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Alarm Sinyal & Pantau Latar Belakang",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Alarm saham baru LAYAK & pantau jam bursa Sen–Jum 08:45–16:15 WIB.",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Alarm Sinyal Layak", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Bunyi alarm saat kandidat baru masuk BUY/ACCUMULATE",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.layakAlarmEnabled,
+                            onCheckedChange = { enabled ->
+                                requestAlarmNotifIfNeeded(enabled)
+                                onLayakAlarmEnabledChanged(enabled)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = EmeraldBullish,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_layak_alarm_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Bunyi Berulang (Insistent)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Berbunyi terus hingga ketuk 'Matikan' pada notifikasi",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.layakAlarmInsistent,
+                            onCheckedChange = onLayakAlarmInsistentChanged,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = WarmAmber,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_layak_alarm_insistent_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Ikutkan Kandidat Taktis", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Sertakan kandidat Taktis (Risk-Off) saat rezim IHSG defensif",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.layakAlarmIncludeTactical,
+                            onCheckedChange = onLayakAlarmIncludeTacticalChanged,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = ElectricCyan,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_layak_alarm_tactical_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Mode Pantau Live", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Aktif tiap 15 mnt jam bursa BEI (jeda di luar jam bursa)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.liveMonitorServiceEnabled,
+                            onCheckedChange = { enabled ->
+                                requestAlarmNotifIfNeeded(enabled)
+                                onLiveMonitorServiceEnabledChanged(enabled)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = ElectricCyan,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_live_monitor_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+
+                    FilledTonalButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            requestAlarmNotifIfNeeded(true)
+                            onTestLayakAlarm()
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = ElectricCyan.copy(alpha = 0.16f),
+                            contentColor = ElectricCyan
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_test_layak_alarm_button")
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("Tes Bunyi Alarm", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = openBatterySettings,
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isBatteryOptimized) WarmAmber.copy(alpha = 0.75f) else HairlineBorder.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_battery_unrestricted_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BatteryAlert,
+                                contentDescription = null,
+                                tint = if (isBatteryOptimized) WarmAmber else TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "Baterai Tanpa Pembatasan",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = openAlarmChannelSettings,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_alarm_channel_sound_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = ElectricCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "Suara Channel Alarm",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Background Price Alerts Card
+        item(key = "settings_card_price_alerts", contentType = "settings_notif_alerts") {
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.45f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Notifikasi Harga Otomatis", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Pantau di Latar Belakang", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = "Cek otomatis tiap ±15 menit",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = uiState.backgroundAlertsEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !PriceAlertNotifier.hasNotificationPermission(context)
+                                ) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                onBackgroundAlertsChanged(enabled)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = EmeraldBullish,
+                                uncheckedThumbColor = TextMuted,
+                                uncheckedTrackColor = ElevatedNavy,
+                                uncheckedBorderColor = HairlineBorder
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_bg_alerts_switch")
+                        )
+                    }
+
+                    if (uiState.backgroundAlertsEnabled) {
+                        HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text("Khusus Jam Bursa BEI", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text(
+                                    text = "Senin–Jumat, 09.00–16.15 WIB",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = uiState.backgroundAlertsMarketHoursOnly,
+                                onCheckedChange = onBackgroundAlertsMarketHoursChanged,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = ElectricCyan,
+                                    uncheckedThumbColor = TextMuted,
+                                    uncheckedTrackColor = ElevatedNavy,
+                                    uncheckedBorderColor = HairlineBorder
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_bg_alerts_hours_switch")
+                            )
+                        }
+
+                        if (isBatteryOptimized) {
+                            HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
+                            Surface(
+                                color = AmberSurface.copy(alpha = 0.65f),
+                                shape = MaterialTheme.shapes.medium,
+                                border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.BatteryAlert,
+                                            contentDescription = null,
+                                            tint = WarmAmber,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Pengoptimalan baterai Android aktif",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary
+                                        )
+                                    }
+                                    Text(
+                                        text = "Atur baterai ke Tidak Dibatasi agar alert tepat waktu.",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                    OutlinedButton(
+                                        onClick = openBatterySettings,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.7f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("settings_battery_guidance_button")
+                                    ) {
+                                        Text(
+                                            text = "Atur Baterai Aplikasi",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Privacy & Security Card
+        item(key = "settings_card_privacy_security", contentType = "settings_privacy") {
+            SettingsPrivacySecurityCard(
+                hidePortfolioBalance = uiState.hidePortfolioBalance,
+                appLockEnabled = uiState.appLockEnabled,
+                isDeviceAuthReady = isDeviceAuthReady,
+                onHideBalanceChanged = onHideBalanceChanged,
+                onAppLockChanged = onAppLockChanged
+            )
+        }
+        }
+
+        item(key = "settings_header_data_guide", contentType = "settings_header") {
+            CollapsibleSettingsGroupHeader(
+                icon = Icons.Rounded.School,
+                title = "Backup, Panduan & Diagnostik",
+                summary = "Ekspor/Impor JSON • Panduan • OJK",
+                expanded = expandDataGuide,
+                onToggle = { expandDataGuide = !expandDataGuide },
+                testTag = "settings_group_data_guide"
+            )
+        }
+
+        if (expandDataGuide) {
+        // Local Backup & Restore (SAF JSON / CSV) Card
+        item(key = "settings_card_backup_restore", contentType = "settings_data_backup") {
+            SettingsBackupRestoreCard(
+                isBackupBusy = uiState.isBackupBusy,
+                onExportJson = { exportJsonLauncher.launch("sahambot_backup_$fileDateStamp.json") },
+                onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                onExportCsv = { exportCsvLauncher.launch("sahambot_portofolio_$fileDateStamp.csv") }
+            )
+        }
+
+        // Onboarding, Legal Compliance & Release Diagnostics Card
+        item(key = "settings_card_onboarding_compliance", contentType = "settings_data_guide") {
+            SettingsOnboardingComplianceCard(
+                onOpenOnboarding = onOpenOnboarding,
+                onOpenPrivacy = { activeComplianceTab = ComplianceSheetTab.PRIVACY },
+                onOpenDiagnostics = { activeComplianceTab = ComplianceSheetTab.DIAGNOSTICS }
+            )
+        }
+
+        // Real-Device QA Diagnostics & 2-Day IDX Field-Test Checklist Card (Debug builds only)
+        if (com.example.BuildConfig.DEBUG) {
+            item(key = "settings_card_debug_qa", contentType = "settings_debug_qa") {
+                RealDeviceQaCard(
+                    dataSourceMode = uiState.dataSourceMode
+                )
+            }
+        }
+        }
+    }
+
+    activeComplianceTab?.let { tab ->
+        LegalComplianceSheet(
+            initialTab = tab,
+            onDismiss = { activeComplianceTab = null },
+            onOpenBatterySettings = openBatterySettings
+        )
+    }
+}
+
+@Composable
+private fun CollapsibleSettingsGroupHeader(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    testTag: String
+) {
+    val haptic = LocalHapticFeedback.current
+    Surface(
+        color = if (expanded) CyanMuted.copy(alpha = 0.55f) else SlateSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (expanded) ElectricCyan.copy(alpha = 0.45f) else HairlineBorder.copy(alpha = 0.65f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggle()
+            }
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                color = if (expanded) ElectricCyan.copy(alpha = 0.16f) else ElevatedNavy,
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (expanded) ElectricCyan else TextSecondary,
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .size(18.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (expanded) ElectricCyan else TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = if (expanded) "Tutup bagian" else "Buka bagian",
+                tint = if (expanded) ElectricCyan else TextMuted,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+private fun formatStockbitRemainingDuration(totalMinutes: Long): String {
+    if (totalMinutes <= 0L) return "0 menit"
+    val days = totalMinutes / (24L * 60L)
+    val remAfterDays = totalMinutes % (24L * 60L)
+    val hours = remAfterDays / 60L
+    val mins = remAfterDays % 60L
+    return when {
+        days > 0L && hours > 0L -> "${days} hari ${hours} jam"
+        days > 0L -> "${days} hari"
+        hours > 0L -> "${hours}j ${mins}m"
+        else -> "${mins} menit"
+    }
+}
+
+private fun formatStockbitCircuitLabel(status: StockbitStatusDto): String {
+    val circuit = status.circuitState.uppercase(Locale.US)
+    if (status.configured && status.valid && circuit == "CLOSED") {
+        return "Terhubung & Siap"
+    }
+    return when {
+        circuit == "TOKEN_EXPIRED" -> "Token Kadaluwarsa"
+        circuit == "PAYMENT_REQUIRED" -> "Butuh Akun Pro / RDN (402)"
+        circuit == "CLOUDFLARE_CHALLENGE" || circuit.contains("CLOUDFLARE") -> "Terbatas Cloudflare"
+        circuit == "SERVER_REQUIRED" -> "Butuh Server Pribadi"
+        circuit == "RATE_LIMITED" -> "Batas Permintaan Tercapai"
+        circuit == "UNREACHABLE" -> "Server Tidak Terjangkau"
+        circuit == "CLOSED" && !status.configured -> "Token Belum Diatur"
+        circuit == "CLOSED" && !status.valid -> "Token Tidak Valid"
+        else -> "Perlu Perhatian"
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsThemeModeCard(
+    selectedMode: AppThemeMode,
+    onThemeModeSelected: (AppThemeMode) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                    border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.45f))
+                ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Tema Aplikasi", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimary)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppThemeMode.entries.forEach { mode ->
+                            val selected = selectedMode == mode
+                            val icon = when (mode) {
+                                AppThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                                AppThemeMode.DARK -> Icons.Rounded.DarkMode
+                                AppThemeMode.LIGHT -> Icons.Rounded.LightMode
+                            }
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onThemeModeSelected(mode)
+                                },
+                                shape = CircleShape,
+                                leadingIcon = {
+                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = {
+                                    Text(
+                                        mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = SubtleSurface,
+                                    labelColor = TextSecondary,
+                                    iconColor = TextSecondary,
+                                    selectedContainerColor = ElectricCyan,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = HairlineBorder.copy(alpha = 0.8f),
+                                    selectedBorderColor = Color.Transparent
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_theme_${mode.name}")
+                            )
+                        }
+                    }
+                }
+            }
+}
+
+@Composable
+private fun SettingsOverlayFlagsCard(
+    uiState: SettingsUiState,
+    counterfactualObservedN: Int,
+    counterfactualMinN: Int,
+    onOverlayBandarChanged: (Boolean) -> Unit,
+    onOverlayForensicChanged: (Boolean) -> Unit,
+    onOverlayLiquidityChanged: (Boolean) -> Unit,
+    onOverlaySectorRegimeChanged: (Boolean) -> Unit,
+    onOverlayCalendarChanged: (Boolean) -> Unit,
+    onOverlayPortfolioRiskChanged: (Boolean) -> Unit,
+    onOverlayShadowModeChanged: (Boolean) -> Unit
+) {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -2083,460 +2745,16 @@ fun SettingsScreen(
                     }
                 }
             }
-        }
-        }
+}
 
-        item(key = "settings_header_notif_privacy") {
-            CollapsibleSettingsGroupHeader(
-                icon = Icons.Rounded.NotificationsActive,
-                title = "Notifikasi & Privasi",
-                summary = notifSummary,
-                expanded = expandNotifPrivacy,
-                onToggle = { expandNotifPrivacy = !expandNotifPrivacy },
-                testTag = "settings_group_notif_privacy"
-            )
-        }
-
-        if (expandNotifPrivacy) {
-        // Layak Signal Alarm & Live Background Monitor Card
-        item(key = "settings_card_layak_alarm") {
-            val requestAlarmNotifIfNeeded = { enabled: Boolean ->
-                if (enabled &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    !PriceAlertNotifier.hasNotificationPermission(context)
-                ) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = SlateSurface),
-                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f)),
-                modifier = Modifier.testTag("settings_layak_alarm_card")
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Alarm Sinyal & Pantau Latar Belakang",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "Alarm saham baru LAYAK & pantau jam bursa Sen–Jum 08:45–16:15 WIB.",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text("Alarm Sinyal Layak", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text(
-                                text = "Bunyi alarm saat kandidat baru masuk BUY/ACCUMULATE",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        Switch(
-                            checked = uiState.layakAlarmEnabled,
-                            onCheckedChange = { enabled ->
-                                requestAlarmNotifIfNeeded(enabled)
-                                onLayakAlarmEnabledChanged(enabled)
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = EmeraldBullish,
-                                uncheckedThumbColor = TextMuted,
-                                uncheckedTrackColor = ElevatedNavy,
-                                uncheckedBorderColor = HairlineBorder
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("settings_layak_alarm_switch")
-                        )
-                    }
-
-                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text("Bunyi Berulang (Insistent)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text(
-                                text = "Berbunyi terus hingga ketuk 'Matikan' pada notifikasi",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        Switch(
-                            checked = uiState.layakAlarmInsistent,
-                            onCheckedChange = onLayakAlarmInsistentChanged,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = WarmAmber,
-                                uncheckedThumbColor = TextMuted,
-                                uncheckedTrackColor = ElevatedNavy,
-                                uncheckedBorderColor = HairlineBorder
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("settings_layak_alarm_insistent_switch")
-                        )
-                    }
-
-                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text("Ikutkan Kandidat Taktis", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text(
-                                text = "Sertakan kandidat Taktis (Risk-Off) saat rezim IHSG defensif",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        Switch(
-                            checked = uiState.layakAlarmIncludeTactical,
-                            onCheckedChange = onLayakAlarmIncludeTacticalChanged,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = ElectricCyan,
-                                uncheckedThumbColor = TextMuted,
-                                uncheckedTrackColor = ElevatedNavy,
-                                uncheckedBorderColor = HairlineBorder
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("settings_layak_alarm_tactical_switch")
-                        )
-                    }
-
-                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text("Mode Pantau Live", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text(
-                                text = "Aktif tiap 15 mnt jam bursa BEI (jeda di luar jam bursa)",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        Switch(
-                            checked = uiState.liveMonitorServiceEnabled,
-                            onCheckedChange = { enabled ->
-                                requestAlarmNotifIfNeeded(enabled)
-                                onLiveMonitorServiceEnabledChanged(enabled)
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = ElectricCyan,
-                                uncheckedThumbColor = TextMuted,
-                                uncheckedTrackColor = ElevatedNavy,
-                                uncheckedBorderColor = HairlineBorder
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("settings_live_monitor_switch")
-                        )
-                    }
-
-                    HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
-
-                    FilledTonalButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            requestAlarmNotifIfNeeded(true)
-                            onTestLayakAlarm()
-                        },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = ElectricCyan.copy(alpha = 0.16f),
-                            contentColor = ElectricCyan
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("settings_test_layak_alarm_button")
-                    ) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("Tes Bunyi Alarm", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = openBatterySettings,
-                            shape = CircleShape,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isBatteryOptimized) WarmAmber.copy(alpha = 0.75f) else HairlineBorder.copy(alpha = 0.55f)
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_battery_unrestricted_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.BatteryAlert,
-                                contentDescription = null,
-                                tint = if (isBatteryOptimized) WarmAmber else TextSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(
-                                text = "Baterai Tanpa Pembatasan",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = openAlarmChannelSettings,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.55f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("settings_alarm_channel_sound_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = null,
-                                tint = ElectricCyan,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(
-                                text = "Suara Channel Alarm",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Background Price Alerts Card
-        item(key = "settings_card_price_alerts") {
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = SlateSurface),
-                border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.45f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text("Notifikasi Harga Otomatis", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text("Pantau di Latar Belakang", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text(
-                                text = "Cek otomatis tiap ±15 menit",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        Switch(
-                            checked = uiState.backgroundAlertsEnabled,
-                            onCheckedChange = { enabled ->
-                                if (enabled &&
-                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    !PriceAlertNotifier.hasNotificationPermission(context)
-                                ) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                                onBackgroundAlertsChanged(enabled)
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = EmeraldBullish,
-                                uncheckedThumbColor = TextMuted,
-                                uncheckedTrackColor = ElevatedNavy,
-                                uncheckedBorderColor = HairlineBorder
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("settings_bg_alerts_switch")
-                        )
-                    }
-
-                    if (uiState.backgroundAlertsEnabled) {
-                        HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text("Khusus Jam Bursa BEI", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                Text(
-                                    text = "Senin–Jumat, 09.00–16.15 WIB",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary
-                                )
-                            }
-                            Switch(
-                                checked = uiState.backgroundAlertsMarketHoursOnly,
-                                onCheckedChange = onBackgroundAlertsMarketHoursChanged,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                    checkedTrackColor = ElectricCyan,
-                                    uncheckedThumbColor = TextMuted,
-                                    uncheckedTrackColor = ElevatedNavy,
-                                    uncheckedBorderColor = HairlineBorder
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("settings_bg_alerts_hours_switch")
-                            )
-                        }
-
-                        if (isBatteryOptimized) {
-                            HorizontalDivider(color = HairlineBorder.copy(alpha = 0.5f))
-                            Surface(
-                                color = AmberSurface.copy(alpha = 0.65f),
-                                shape = MaterialTheme.shapes.medium,
-                                border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.BatteryAlert,
-                                            contentDescription = null,
-                                            tint = WarmAmber,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Pengoptimalan baterai Android aktif",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = TextPrimary
-                                        )
-                                    }
-                                    Text(
-                                        text = "Atur baterai ke Tidak Dibatasi agar alert tepat waktu.",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
-                                    )
-                                    OutlinedButton(
-                                        onClick = openBatterySettings,
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.7f)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("settings_battery_guidance_button")
-                                    ) {
-                                        Text(
-                                            text = "Atur Baterai Aplikasi",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = TextPrimary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Privacy & Security Card
-        item(key = "settings_card_privacy_security") {
+@Composable
+private fun SettingsPrivacySecurityCard(
+    hidePortfolioBalance: Boolean,
+    appLockEnabled: Boolean,
+    isDeviceAuthReady: Boolean,
+    onHideBalanceChanged: (Boolean) -> Unit,
+    onAppLockChanged: (Boolean) -> Unit
+) {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -2569,7 +2787,7 @@ fun SettingsScreen(
                             )
                         }
                         Switch(
-                            checked = uiState.hidePortfolioBalance,
+                            checked = hidePortfolioBalance,
                             onCheckedChange = onHideBalanceChanged,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
@@ -2605,8 +2823,8 @@ fun SettingsScreen(
                             )
                         }
                         Switch(
-                            checked = uiState.appLockEnabled,
-                            enabled = isDeviceAuthReady || uiState.appLockEnabled,
+                            checked = appLockEnabled,
+                            enabled = isDeviceAuthReady || appLockEnabled,
                             onCheckedChange = onAppLockChanged,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
@@ -2622,23 +2840,15 @@ fun SettingsScreen(
                     }
                 }
             }
-        }
-        }
+}
 
-        item(key = "settings_header_data_guide") {
-            CollapsibleSettingsGroupHeader(
-                icon = Icons.Rounded.School,
-                title = "Backup, Panduan & Diagnostik",
-                summary = "Ekspor/Impor JSON • Panduan • OJK",
-                expanded = expandDataGuide,
-                onToggle = { expandDataGuide = !expandDataGuide },
-                testTag = "settings_group_data_guide"
-            )
-        }
-
-        if (expandDataGuide) {
-        // Local Backup & Restore (SAF JSON / CSV) Card
-        item(key = "settings_card_backup_restore") {
+@Composable
+private fun SettingsBackupRestoreCard(
+    isBackupBusy: Boolean,
+    onExportJson: () -> Unit,
+    onImportJson: () -> Unit,
+    onExportCsv: () -> Unit
+) {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -2664,8 +2874,8 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilledTonalButton(
-                            onClick = { exportJsonLauncher.launch("sahambot_backup_$fileDateStamp.json") },
-                            enabled = !uiState.isBackupBusy,
+                            onClick = { onExportJson() },
+                            enabled = !isBackupBusy,
                             shape = CircleShape,
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = ElevatedNavy,
@@ -2678,12 +2888,12 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text("Ekspor JSON", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Ekspor JSON", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
 
                         FilledTonalButton(
-                            onClick = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                            enabled = !uiState.isBackupBusy,
+                            onClick = { onImportJson() },
+                            enabled = !isBackupBusy,
                             shape = CircleShape,
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = SubtleSurface,
@@ -2696,13 +2906,13 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text("Impor JSON", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Impor JSON", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
 
                     OutlinedButton(
-                        onClick = { exportCsvLauncher.launch("sahambot_portofolio_$fileDateStamp.csv") },
-                        enabled = !uiState.isBackupBusy,
+                        onClick = { onExportCsv() },
+                        enabled = !isBackupBusy,
                         shape = CircleShape,
                         border = BorderStroke(0.5.dp, HairlineBorder.copy(alpha = 0.38f)),
                         modifier = Modifier
@@ -2712,14 +2922,18 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.TableChart, contentDescription = null, tint = EmeraldBullish, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("Ekspor CSV", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        Text("Ekspor CSV", style = MaterialTheme.typography.labelLarge, color = TextPrimary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
-        }
+}
 
-        // Onboarding, Legal Compliance & Release Diagnostics Card
-        item(key = "settings_card_onboarding_compliance") {
+@Composable
+private fun SettingsOnboardingComplianceCard(
+    onOpenOnboarding: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onOpenDiagnostics: () -> Unit
+) {
             Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -2750,10 +2964,10 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Info, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("Buka Panduan Aplikasi", style = MaterialTheme.typography.labelLarge, color = ElectricCyan)
+                        Text("Buka Panduan Aplikasi", style = MaterialTheme.typography.labelLarge, color = ElectricCyan, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
-                        onClick = { activeComplianceTab = ComplianceSheetTab.PRIVACY },
+                        onClick = { onOpenPrivacy() },
                         shape = CircleShape,
                         border = BorderStroke(0.5.dp, HairlineBorder.copy(alpha = 0.38f)),
                         modifier = Modifier
@@ -2763,10 +2977,10 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.PrivacyTip, contentDescription = null, tint = EmeraldBullish, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("Privasi, Data Safety & Penafian OJK", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        Text("Privasi, Data Safety & Penafian OJK", style = MaterialTheme.typography.labelLarge, color = TextPrimary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
-                        onClick = { activeComplianceTab = ComplianceSheetTab.DIAGNOSTICS },
+                        onClick = { onOpenDiagnostics() },
                         shape = CircleShape,
                         border = BorderStroke(0.5.dp, HairlineBorder.copy(alpha = 0.38f)),
                         modifier = Modifier
@@ -2776,136 +2990,8 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.HealthAndSafety, contentDescription = null, tint = WarmAmber, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("Kesehatan & Diagnostik Rilis", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        Text("Kesehatan & Diagnostik Rilis", style = MaterialTheme.typography.labelLarge, color = TextPrimary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
-        }
-
-        // Real-Device QA Diagnostics & 2-Day IDX Field-Test Checklist Card (Debug builds only)
-        if (com.example.BuildConfig.DEBUG) {
-            item(key = "settings_card_debug_qa") {
-                RealDeviceQaCard(
-                    dataSourceMode = uiState.dataSourceMode
-                )
-            }
-        }
-        }
-    }
-
-    activeComplianceTab?.let { tab ->
-        LegalComplianceSheet(
-            initialTab = tab,
-            onDismiss = { activeComplianceTab = null },
-            onOpenBatterySettings = openBatterySettings
-        )
-    }
-}
-
-@Composable
-private fun CollapsibleSettingsGroupHeader(
-    icon: ImageVector,
-    title: String,
-    summary: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    testTag: String
-) {
-    val haptic = LocalHapticFeedback.current
-    Surface(
-        color = if (expanded) CyanMuted.copy(alpha = 0.55f) else SlateSurface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (expanded) ElectricCyan.copy(alpha = 0.45f) else HairlineBorder.copy(alpha = 0.65f)
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onToggle()
-            }
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                color = if (expanded) ElectricCyan.copy(alpha = 0.16f) else ElevatedNavy,
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (expanded) ElectricCyan else TextSecondary,
-                    modifier = Modifier
-                        .padding(8.dp)
-                        .size(18.dp)
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (expanded) ElectricCyan else TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Icon(
-                imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                contentDescription = if (expanded) "Tutup bagian" else "Buka bagian",
-                tint = if (expanded) ElectricCyan else TextMuted,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-    }
-}
-
-private fun formatStockbitRemainingDuration(totalMinutes: Long): String {
-    if (totalMinutes <= 0L) return "0 menit"
-    val days = totalMinutes / (24L * 60L)
-    val remAfterDays = totalMinutes % (24L * 60L)
-    val hours = remAfterDays / 60L
-    val mins = remAfterDays % 60L
-    return when {
-        days > 0L && hours > 0L -> "${days} hari ${hours} jam"
-        days > 0L -> "${days} hari"
-        hours > 0L -> "${hours}j ${mins}m"
-        else -> "${mins} menit"
-    }
-}
-
-private fun formatStockbitCircuitLabel(status: StockbitStatusDto): String {
-    val circuit = status.circuitState.uppercase(Locale.US)
-    if (status.configured && status.valid && circuit == "CLOSED") {
-        return "Terhubung & Siap"
-    }
-    return when {
-        circuit == "TOKEN_EXPIRED" -> "Token Kadaluwarsa"
-        circuit == "PAYMENT_REQUIRED" -> "Butuh Akun Pro / RDN (402)"
-        circuit == "CLOUDFLARE_CHALLENGE" || circuit.contains("CLOUDFLARE") -> "Terbatas Cloudflare"
-        circuit == "SERVER_REQUIRED" -> "Butuh Server Pribadi"
-        circuit == "RATE_LIMITED" -> "Batas Permintaan Tercapai"
-        circuit == "UNREACHABLE" -> "Server Tidak Terjangkau"
-        circuit == "CLOSED" && !status.configured -> "Token Belum Diatur"
-        circuit == "CLOSED" && !status.valid -> "Token Tidak Valid"
-        else -> "Perlu Perhatian"
-    }
 }

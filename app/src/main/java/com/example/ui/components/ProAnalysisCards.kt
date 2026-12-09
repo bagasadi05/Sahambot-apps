@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -74,7 +75,12 @@ private fun AdaptiveProMetricGrid(
     modifier: Modifier = Modifier
 ) {
     val isLargeFont = LocalDensity.current.fontScale >= 1.35f
-    val columns = if (isLargeFont) minOf(2, defaultColumns) else defaultColumns
+    val isCompactWidth = LocalConfiguration.current.screenWidthDp < 400
+    val columns = when {
+        isLargeFont -> minOf(2, defaultColumns)
+        isCompactWidth && defaultColumns >= 4 -> 2
+        else -> defaultColumns
+    }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -844,14 +850,24 @@ fun ProFundamentalCard(fundamental: FundamentalDto?) {
                 fundamental.quarterly.forEach { q ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(q.period ?: "-", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text(
+                            text = q.period ?: "-",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = "Rev ${BeiPricing.formatPercent(q.revenueGrowthPct)} • NI ${BeiPricing.formatPercent(q.netIncomeGrowthPct)} • NPM ${BeiPricing.formatPercent(q.npmPct, signed = false)}",
-                            style = MonoLabelSmallStyle,
-                            color = TextPrimary
+                            style = MonoLabelSmallStyle.copy(fontFeatureSettings = "tnum"),
+                            color = TextPrimary,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }

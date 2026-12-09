@@ -302,7 +302,7 @@ private fun LiveScorecardSubTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "alpha_live_eval_card") {
+        item(key = "alpha_live_eval_card", contentType = "alpha_live_eval") {
             AlphaEngineLiveEvaluationCard(
                 refreshTick = alphaRefreshTick,
                 onRefreshClick = {
@@ -312,7 +312,7 @@ private fun LiveScorecardSubTab(
             )
         }
         // 2-Column Bento KPI Grid Card
-        item {
+        item(key = "alpha_scorecard_bento", contentType = "scorecard_bento") {
             val sc = scorecard
             val winRateAccent = when {
                 sc == null -> ElectricCyan
@@ -496,7 +496,7 @@ private fun LiveScorecardSubTab(
 
         // Signal history list
         if (history.isEmpty()) {
-            item {
+            item(key = "alpha_history_empty", contentType = "empty_state") {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = SlateSurface),
                     border = BorderStroke(1.dp, HairlineBorder),
@@ -536,7 +536,7 @@ private fun LiveScorecardSubTab(
                 }
             }
         } else {
-            items(history.take(30), key = { it.signalKey }) { sig ->
+            items(history.take(30), key = { it.signalKey }, contentType = { "signal_history_row" }) { sig ->
                 val isEval = sig.evaluatedAfter20d
                 val ret = sig.return20dPct
                 val (badgeColor, badgeBg) = when {
@@ -612,7 +612,7 @@ private fun LiveScorecardSubTab(
             }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item(key = "alpha_bottom_spacer", contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
     }
 }
 
@@ -692,7 +692,7 @@ private fun EducationGlossarySubTab(onNavigateTab: (Int) -> Unit) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "glossary_search_bar", contentType = "search_bar") {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -710,7 +710,7 @@ private fun EducationGlossarySubTab(onNavigateTab: (Int) -> Unit) {
             )
         }
 
-        item {
+        item(key = "glossary_category_filters", contentType = "category_filters") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -732,7 +732,7 @@ private fun EducationGlossarySubTab(onNavigateTab: (Int) -> Unit) {
             }
         }
 
-        items(filtered, key = { it.term }) { entry ->
+        items(filtered, key = { it.term }, contentType = { "glossary_card" }) { entry ->
             val isExpanded = expandedMap[entry.term] == true
             ExpandableGlossaryCard(
                 entry = entry,
@@ -741,7 +741,7 @@ private fun EducationGlossarySubTab(onNavigateTab: (Int) -> Unit) {
             )
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item(key = "glossary_bottom_spacer", contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
     }
 }
 

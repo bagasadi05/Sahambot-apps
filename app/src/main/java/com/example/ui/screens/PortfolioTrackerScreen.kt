@@ -596,7 +596,7 @@ private fun WatchlistTabContent(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (watchlist.isEmpty()) {
             item(key = "watchlist_empty", contentType = "empty_state") {
@@ -1456,6 +1456,7 @@ private fun PortfolioPositionCard(
                     FilledTonalButton(
                         onClick = onEdit,
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = SubtleSurface,
                             contentColor = TextPrimary
@@ -1483,6 +1484,7 @@ private fun PortfolioPositionCard(
                     FilledTonalButton(
                         onClick = onCloseSell,
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = EmeraldBullish.copy(alpha = 0.16f),
                             contentColor = EmeraldBullish
@@ -1518,6 +1520,7 @@ private fun PortfolioPositionCard(
                     FilledTonalButton(
                         onClick = onEdit,
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = SubtleSurface,
                             contentColor = TextPrimary
@@ -1536,12 +1539,16 @@ private fun PortfolioPositionCard(
                         Text(
                             "Edit",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     FilledTonalButton(
                         onClick = onMarkMatched,
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = EmeraldBullish.copy(alpha = 0.16f),
                             contentColor = EmeraldBullish
@@ -2151,25 +2158,30 @@ private fun BehaviorCoachCard(
         }
     }
 
-    val patuhReturns = buildList {
-        matchedPositions
-            .filter { it.notes.contains("[PATUH]", ignoreCase = true) }
-            .mapNotNullTo(this) { matchedNetReturnPct(it) }
-        realizedTrades
-            .filter { it.notes.contains("[PATUH]", ignoreCase = true) }
-            .mapTo(this) { it.realizedPnlPct }
+    val (patuhReturns, overrideReturns, patuhAvg, overrideAvg) = remember(matchedPositions, realizedTrades) {
+        val patuh = buildList {
+            matchedPositions
+                .filter { it.notes.contains("[PATUH]", ignoreCase = true) }
+                .mapNotNullTo(this) { matchedNetReturnPct(it) }
+            realizedTrades
+                .filter { it.notes.contains("[PATUH]", ignoreCase = true) }
+                .mapTo(this) { it.realizedPnlPct }
+        }
+        val overrides = buildList {
+            matchedPositions
+                .filter { it.notes.contains("[OVERRIDE]", ignoreCase = true) }
+                .mapNotNullTo(this) { matchedNetReturnPct(it) }
+            realizedTrades
+                .filter { it.notes.contains("[OVERRIDE]", ignoreCase = true) }
+                .mapTo(this) { it.realizedPnlPct }
+        }
+        BehaviorCoachMetrics(
+            patuhReturns = patuh,
+            overrideReturns = overrides,
+            patuhAvg = if (patuh.isEmpty()) null else patuh.average(),
+            overrideAvg = if (overrides.isEmpty()) null else overrides.average()
+        )
     }
-    val overrideReturns = buildList {
-        matchedPositions
-            .filter { it.notes.contains("[OVERRIDE]", ignoreCase = true) }
-            .mapNotNullTo(this) { matchedNetReturnPct(it) }
-        realizedTrades
-            .filter { it.notes.contains("[OVERRIDE]", ignoreCase = true) }
-            .mapTo(this) { it.realizedPnlPct }
-    }
-
-    val patuhAvg = if (patuhReturns.isEmpty()) null else patuhReturns.average()
-    val overrideAvg = if (overrideReturns.isEmpty()) null else overrideReturns.average()
 
     Card(
         colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -2737,3 +2749,10 @@ private fun SetupCalibrationBucketRow(
         }
     }
 }
+
+private data class BehaviorCoachMetrics(
+    val patuhReturns: List<Double>,
+    val overrideReturns: List<Double>,
+    val patuhAvg: Double?,
+    val overrideAvg: Double?
+)

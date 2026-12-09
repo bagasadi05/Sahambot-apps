@@ -188,7 +188,7 @@ fun BacktestScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Fresh Visual Strategy & Simulation Runner Card
-        item {
+        item(key = "backtest_runner_card", contentType = "runner_card") {
             val isDark = LocalTerminalColors.current.isDark
             Card(
                 shape = MaterialTheme.shapes.large,
@@ -430,11 +430,11 @@ fun BacktestScreen(
         }
 
         if (!uiState.feedbackMessage.isNullOrBlank()) {
-            item { OfflineCacheBanner(message = uiState.feedbackMessage) }
+            item(key = "backtest_feedback_banner", contentType = "feedback_banner") { OfflineCacheBanner(message = uiState.feedbackMessage) }
         }
 
         if (!uiState.errorMessage.isNullOrBlank()) {
-            item {
+            item(key = "backtest_error_banner", contentType = "error_banner") {
                 WarningBanner(
                     title = "Simulasi Gagal",
                     message = uiState.errorMessage,
@@ -445,7 +445,7 @@ fun BacktestScreen(
 
         // 2. 3-Profile Strategy Comparison Board
         if (uiState.profileComparisons.isNotEmpty()) {
-            item {
+            item(key = "backtest_three_profile_card", contentType = "three_profile_comparison") {
                 ThreeProfileComparisonCard(
                     comparisons = uiState.profileComparisons,
                     selectedStrategy = uiState.selectedStrategy,
@@ -458,7 +458,7 @@ fun BacktestScreen(
 
         // 3. Performance Metrics & Interactive Equity Curve
         if (uiState.runs.isEmpty()) {
-            item {
+            item(key = "backtest_empty_state", contentType = "empty_state") {
                 EmptyStateCard(
                     icon = Icons.Rounded.Science,
                     title = "Belum Ada Simulasi ${uiState.selectedStrategy.label}",
@@ -473,7 +473,7 @@ fun BacktestScreen(
                 )
             }
         } else {
-            item {
+            item(key = "backtest_winrate_card", contentType = "winrate_card") {
                 WinRatePerformanceCard(
                     strategy = uiState.selectedStrategy,
                     metrics = uiState.metrics
@@ -481,7 +481,7 @@ fun BacktestScreen(
             }
 
             if (uiState.equityCurve.size >= 2) {
-                item {
+                item(key = "backtest_equity_curve", contentType = "equity_curve") {
                     EquityCurveAndDrawdownCard(
                         strategy = uiState.selectedStrategy,
                         equityCurve = uiState.equityCurve,
@@ -491,7 +491,7 @@ fun BacktestScreen(
             }
 
             // 4. Stored Simulation Runs per Ticker
-            item {
+            item(key = "backtest_runs_header", contentType = "section_header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -537,7 +537,7 @@ fun BacktestScreen(
                 }
             }
 
-            items(uiState.runs, key = { it.runId }) { run ->
+            items(uiState.runs, key = { it.runId }, contentType = { "backtest_run_card" }) { run ->
                 BacktestRunCard(
                     run = run,
                     onOpenTicker = { onOpenTicker(run.ticker) },
@@ -548,7 +548,7 @@ fun BacktestScreen(
 
             // 5. Historical Simulated Trades Ledger
             if (uiState.trades.isNotEmpty()) {
-                item {
+                item(key = "backtest_trades_header", contentType = "section_header") {
                     Column(
                         modifier = Modifier.padding(top = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -618,7 +618,7 @@ fun BacktestScreen(
                     }
                 }
 
-                items(visibleTrades, key = { "trade_${it.id}" }) { trade ->
+                items(visibleTrades, key = { "trade_${it.id}" }, contentType = { "simulated_trade_row" }) { trade ->
                     SimulatedTradeRowCard(
                         trade = trade,
                         onOpenTicker = { onOpenTicker(trade.ticker) },
@@ -627,7 +627,7 @@ fun BacktestScreen(
                 }
 
                 if (filteredTrades.size > 25) {
-                    item {
+                    item(key = "backtest_toggle_all_trades", contentType = "action_button") {
                         OutlinedButton(
                             onClick = { showAllTrades = !showAllTrades },
                             shape = CircleShape,

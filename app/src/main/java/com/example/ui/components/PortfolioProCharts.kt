@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -308,201 +308,209 @@ fun EquityBenchmarkChart(
                         )
                     }
             ) {
-                Canvas(
+                Box(
                     modifier = Modifier
                         .matchParentSize()
                         .padding(horizontal = 8.dp, vertical = 12.dp)
-                ) {
-                    val plotW = (size.width - rightAxisPx).coerceAtLeast(1f)
-                    val plotH = size.height
+                        .drawWithCache {
+                            val plotW = (size.width - rightAxisPx).coerceAtLeast(1f)
+                            val plotH = size.height
 
-                    val allVals = if (hasBenchmark) alignedPort + alignedIhsg else alignedPort
-                    val rawMin = min(0.0, allVals.minOrNull() ?: 0.0)
-                    val rawMax = max(0.0, allVals.maxOrNull() ?: 0.0)
-                    val span = (rawMax - rawMin).coerceAtLeast(2.0)
-                    val pad = span * 0.14
-                    val minVal = rawMin - pad
-                    val maxVal = rawMax + pad
-                    val totalSpan = (maxVal - minVal).coerceAtLeast(1.0)
+                            val allVals = if (hasBenchmark) alignedPort + alignedIhsg else alignedPort
+                            val rawMin = min(0.0, allVals.minOrNull() ?: 0.0)
+                            val rawMax = max(0.0, allVals.maxOrNull() ?: 0.0)
+                            val span = (rawMax - rawMin).coerceAtLeast(2.0)
+                            val pad = span * 0.14
+                            val minVal = rawMin - pad
+                            val maxVal = rawMax + pad
+                            val totalSpan = (maxVal - minVal).coerceAtLeast(1.0)
 
-                    fun valToY(v: Double): Float {
-                        val r = ((v - minVal) / totalSpan).toFloat().coerceIn(0f, 1f)
-                        return plotH - r * plotH
-                    }
-
-                    val axisStyle = TextStyle(
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.textMuted
-                    )
-
-                    // Horizontal gridlines & right Y-axis labels
-                    for (step in 0..2) {
-                        val frac = step / 2f
-                        val y = plotH * frac
-                        val v = maxVal - totalSpan * frac
-                        drawLine(
-                            color = colors.hairlineBorder.copy(alpha = 0.5f),
-                            start = Offset(0f, y),
-                            end = Offset(plotW, y),
-                            strokeWidth = 0.75.dp.toPx()
-                        )
-                        val label = String.format(Locale.US, "%+.1f%%", v)
-                        val measured = textMeasurer.measure(label, style = axisStyle)
-                        val ly = (y - measured.size.height / 2f)
-                            .coerceIn(0f, (plotH - measured.size.height).coerceAtLeast(0f))
-                        drawText(measured, topLeft = Offset(plotW + 4.dp.toPx(), ly))
-                    }
-
-                    // Zero return baseline
-                    val zeroY = valToY(0.0)
-                    drawLine(
-                        color = colors.textMuted.copy(alpha = 0.55f),
-                        start = Offset(0f, zeroY),
-                        end = Offset(plotW, zeroY),
-                        strokeWidth = 1.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()), 0f)
-                    )
-
-                    val stepX = plotW / max(1, pointCount - 1).toFloat()
-
-                    // Segment-by-segment alpha shading between Portfolio and IHSG
-                    if (hasBenchmark) {
-                        for (i in 0 until pointCount - 1) {
-                            val x0 = i * stepX
-                            val x1 = (i + 1) * stepX
-                            val p0 = alignedPort[i]
-                            val p1 = alignedPort[i + 1]
-                            val b0 = alignedIhsg[i]
-                            val b1 = alignedIhsg[i + 1]
-                            val d0 = p0 - b0
-                            val d1 = p1 - b1
-
-                            val py0 = valToY(p0)
-                            val py1 = valToY(p1)
-                            val by0 = valToY(b0)
-                            val by1 = valToY(b1)
-
-                            if ((d0 >= 0.0 && d1 >= 0.0) || (d0 <= 0.0 && d1 <= 0.0)) {
-                                val isOutperforming = (d0 + d1) >= 0.0
-                                val shadeColor = if (isOutperforming) {
-                                    colors.emeraldBullish.copy(alpha = 0.22f)
-                                } else {
-                                    colors.coralBearish.copy(alpha = 0.20f)
-                                }
-                                val quad = Path().apply {
-                                    moveTo(x0, py0)
-                                    lineTo(x1, py1)
-                                    lineTo(x1, by1)
-                                    lineTo(x0, by0)
-                                    close()
-                                }
-                                drawPath(path = quad, color = shadeColor)
-                            } else {
-                                // Curves cross inside segment: split cleanly at crossover
-                                val denom = (d0 - d1)
-                                val t = if (abs(denom) > 1e-9) (d0 / denom).toFloat().coerceIn(0f, 1f) else 0.5f
-                                val cx = x0 + (x1 - x0) * t
-                                val cy = py0 + (py1 - py0) * t
-
-                                val firstColor = if (d0 >= 0.0) {
-                                    colors.emeraldBullish.copy(alpha = 0.22f)
-                                } else {
-                                    colors.coralBearish.copy(alpha = 0.20f)
-                                }
-                                val secondColor = if (d1 >= 0.0) {
-                                    colors.emeraldBullish.copy(alpha = 0.22f)
-                                } else {
-                                    colors.coralBearish.copy(alpha = 0.20f)
-                                }
-
-                                val tri1 = Path().apply {
-                                    moveTo(x0, py0)
-                                    lineTo(cx, cy)
-                                    lineTo(x0, by0)
-                                    close()
-                                }
-                                val tri2 = Path().apply {
-                                    moveTo(cx, cy)
-                                    lineTo(x1, py1)
-                                    lineTo(x1, by1)
-                                    close()
-                                }
-                                drawPath(path = tri1, color = firstColor)
-                                drawPath(path = tri2, color = secondColor)
+                            fun valToY(v: Double): Float {
+                                val r = ((v - minVal) / totalSpan).toFloat().coerceIn(0f, 1f)
+                                return plotH - r * plotH
                             }
-                        }
-                    }
 
-                    // IHSG benchmark line (dashed warm amber)
-                    if (hasBenchmark) {
-                        val ihsgPath = Path()
-                        alignedIhsg.forEachIndexed { idx, v ->
-                            val x = idx * stepX
-                            val y = valToY(v)
-                            if (idx == 0) ihsgPath.moveTo(x, y) else ihsgPath.lineTo(x, y)
-                        }
-                        drawPath(
-                            path = ihsgPath,
-                            color = colors.warmAmber.copy(alpha = 0.85f),
-                            style = Stroke(
+                            val axisStyle = TextStyle(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textMuted
+                            )
+                            val gridStrokePx = 0.75.dp.toPx()
+                            val labelPadPx = 4.dp.toPx()
+                            val zeroStrokePx = 1.dp.toPx()
+                            val zeroDash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()), 0f)
+                            val crosshairDash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()), 0f)
+
+                            val gridEntries = (0..2).map { step ->
+                                val frac = step / 2f
+                                val y = plotH * frac
+                                val v = maxVal - totalSpan * frac
+                                val label = String.format(Locale.US, "%+.1f%%", v)
+                                val measured = textMeasurer.measure(label, style = axisStyle)
+                                val ly = (y - measured.size.height / 2f)
+                                    .coerceIn(0f, (plotH - measured.size.height).coerceAtLeast(0f))
+                                Triple(y, measured, ly)
+                            }
+
+                            val zeroY = valToY(0.0)
+                            val stepX = plotW / max(1, pointCount - 1).toFloat()
+
+                            // Cache crossover-aware alpha shading in two reusable Paths
+                            val alphaPosPath = Path()
+                            val alphaNegPath = Path()
+                            if (hasBenchmark) {
+                                for (i in 0 until pointCount - 1) {
+                                    val x0 = i * stepX
+                                    val x1 = (i + 1) * stepX
+                                    val p0 = alignedPort[i]
+                                    val p1 = alignedPort[i + 1]
+                                    val b0 = alignedIhsg[i]
+                                    val b1 = alignedIhsg[i + 1]
+                                    val d0 = p0 - b0
+                                    val d1 = p1 - b1
+
+                                    val py0 = valToY(p0)
+                                    val py1 = valToY(p1)
+                                    val by0 = valToY(b0)
+                                    val by1 = valToY(b1)
+
+                                    if ((d0 >= 0.0 && d1 >= 0.0) || (d0 <= 0.0 && d1 <= 0.0)) {
+                                        val target = if ((d0 + d1) >= 0.0) alphaPosPath else alphaNegPath
+                                        target.moveTo(x0, py0)
+                                        target.lineTo(x1, py1)
+                                        target.lineTo(x1, by1)
+                                        target.lineTo(x0, by0)
+                                        target.close()
+                                    } else {
+                                        val denom = (d0 - d1)
+                                        val t = if (abs(denom) > 1e-9) (d0 / denom).toFloat().coerceIn(0f, 1f) else 0.5f
+                                        val cx = x0 + (x1 - x0) * t
+                                        val cy = py0 + (py1 - py0) * t
+
+                                        val firstTarget = if (d0 >= 0.0) alphaPosPath else alphaNegPath
+                                        firstTarget.moveTo(x0, py0)
+                                        firstTarget.lineTo(cx, cy)
+                                        firstTarget.lineTo(x0, by0)
+                                        firstTarget.close()
+
+                                        val secondTarget = if (d1 >= 0.0) alphaPosPath else alphaNegPath
+                                        secondTarget.moveTo(cx, cy)
+                                        secondTarget.lineTo(x1, py1)
+                                        secondTarget.lineTo(x1, by1)
+                                        secondTarget.close()
+                                    }
+                                }
+                            }
+
+                            val ihsgPath = if (hasBenchmark) {
+                                Path().apply {
+                                    alignedIhsg.forEachIndexed { idx, v ->
+                                        val x = idx * stepX
+                                        val y = valToY(v)
+                                        if (idx == 0) moveTo(x, y) else lineTo(x, y)
+                                    }
+                                }
+                            } else null
+                            val ihsgStroke = Stroke(
                                 width = 1.75.dp.toPx(),
                                 cap = StrokeCap.Round,
                                 join = StrokeJoin.Round,
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
                             )
-                        )
-                    }
 
-                    // Portfolio line (solid electric cyan)
-                    val portPath = Path()
-                    alignedPort.forEachIndexed { idx, v ->
-                        val x = idx * stepX
-                        val y = valToY(v)
-                        if (idx == 0) portPath.moveTo(x, y) else portPath.lineTo(x, y)
-                    }
-                    drawPath(
-                        path = portPath,
-                        color = colors.electricCyan,
-                        style = Stroke(
-                            width = 2.4.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round
-                        )
-                    )
+                            val portPath = Path().apply {
+                                alignedPort.forEachIndexed { idx, v ->
+                                    val x = idx * stepX
+                                    val y = valToY(v)
+                                    if (idx == 0) moveTo(x, y) else lineTo(x, y)
+                                }
+                            }
+                            val portStroke = Stroke(
+                                width = 2.4.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
 
-                    // Active point markers + scrub crosshair
-                    val ax = activeIdx * stepX
-                    val apy = valToY(activePortPct)
-                    if (selectedIdx != null) {
-                        drawLine(
-                            color = colors.textPrimary.copy(alpha = 0.45f),
-                            start = Offset(ax, 0f),
-                            end = Offset(ax, plotH),
-                            strokeWidth = 1.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()), 0f)
-                        )
-                    }
-                    if (hasBenchmark) {
-                        val aby = valToY(activeIhsgPct)
-                        drawCircle(
-                            color = colors.warmAmber,
-                            radius = 3.2.dp.toPx(),
-                            center = Offset(ax, aby)
-                        )
-                    }
-                    drawCircle(
-                        color = colors.electricCyan.copy(alpha = 0.25f),
-                        radius = 7.dp.toPx(),
-                        center = Offset(ax, apy)
-                    )
-                    drawCircle(
-                        color = colors.electricCyan,
-                        radius = 3.8.dp.toPx(),
-                        center = Offset(ax, apy)
-                    )
-                }
+                            val gridColor = colors.hairlineBorder.copy(alpha = 0.5f)
+                            val zeroColor = colors.textMuted.copy(alpha = 0.55f)
+                            val posShadeColor = colors.emeraldBullish.copy(alpha = 0.22f)
+                            val negShadeColor = colors.coralBearish.copy(alpha = 0.20f)
+                            val ihsgColor = colors.warmAmber.copy(alpha = 0.85f)
+                            val crosshairColor = colors.textPrimary.copy(alpha = 0.45f)
+                            val haloColor = colors.electricCyan.copy(alpha = 0.25f)
+                            val benchDotRadius = 3.2.dp.toPx()
+                            val haloRadius = 7.dp.toPx()
+                            val portDotRadius = 3.8.dp.toPx()
+
+                            onDrawBehind {
+                                // Horizontal gridlines & right Y-axis labels
+                                gridEntries.forEach { (y, measured, ly) ->
+                                    drawLine(
+                                        color = gridColor,
+                                        start = Offset(0f, y),
+                                        end = Offset(plotW, y),
+                                        strokeWidth = gridStrokePx
+                                    )
+                                    drawText(measured, topLeft = Offset(plotW + labelPadPx, ly))
+                                }
+
+                                // Zero return baseline
+                                drawLine(
+                                    color = zeroColor,
+                                    start = Offset(0f, zeroY),
+                                    end = Offset(plotW, zeroY),
+                                    strokeWidth = zeroStrokePx,
+                                    pathEffect = zeroDash
+                                )
+
+                                // Alpha shading between Portfolio and IHSG
+                                if (hasBenchmark) {
+                                    drawPath(path = alphaPosPath, color = posShadeColor)
+                                    drawPath(path = alphaNegPath, color = negShadeColor)
+                                }
+
+                                // IHSG benchmark line (dashed warm amber)
+                                if (ihsgPath != null) {
+                                    drawPath(path = ihsgPath, color = ihsgColor, style = ihsgStroke)
+                                }
+
+                                // Portfolio line (solid electric cyan)
+                                drawPath(path = portPath, color = colors.electricCyan, style = portStroke)
+
+                                // Active point markers + scrub crosshair
+                                val ax = activeIdx * stepX
+                                val apy = valToY(activePortPct)
+                                if (selectedIdx != null) {
+                                    drawLine(
+                                        color = crosshairColor,
+                                        start = Offset(ax, 0f),
+                                        end = Offset(ax, plotH),
+                                        strokeWidth = zeroStrokePx,
+                                        pathEffect = crosshairDash
+                                    )
+                                }
+                                if (hasBenchmark) {
+                                    val aby = valToY(activeIhsgPct)
+                                    drawCircle(
+                                        color = colors.warmAmber,
+                                        radius = benchDotRadius,
+                                        center = Offset(ax, aby)
+                                    )
+                                }
+                                drawCircle(
+                                    color = haloColor,
+                                    radius = haloRadius,
+                                    center = Offset(ax, apy)
+                                )
+                                drawCircle(
+                                    color = colors.electricCyan,
+                                    radius = portDotRadius,
+                                    center = Offset(ax, apy)
+                                )
+                            }
+                        }
+                )
             }
 
             // Shading footer legend

@@ -148,6 +148,8 @@ import com.example.ui.viewmodel.PortfolioSettingsViewModel
 import com.example.ui.viewmodel.ScreenerDetailViewModel
 import com.example.ui.viewmodel.SevenLayerViewModel
 import com.example.ui.viewmodel.UiLoadState
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 enum class MainTab(
@@ -507,7 +509,7 @@ fun SahamBotApp(
                                         colors = NavigationRailItemDefaults.colors(
                                             selectedIconColor = ElectricCyan,
                                             selectedTextColor = ElectricCyan,
-                                            indicatorColor = Color.Transparent,
+                                            indicatorColor = CyanMuted,
                                             unselectedIconColor = TextMuted,
                                             unselectedTextColor = TextMuted
                                         ),
@@ -784,7 +786,7 @@ fun SahamBotApp(
                                                 colors = NavigationBarItemDefaults.colors(
                                                     selectedIconColor = ElectricCyan,
                                                     selectedTextColor = ElectricCyan,
-                                                    indicatorColor = Color.Transparent,
+                                                    indicatorColor = CyanMuted,
                                                     unselectedIconColor = TextMuted,
                                                     unselectedTextColor = TextMuted
                                                 ),
@@ -1000,8 +1002,13 @@ private fun SahamBotTopBarSlot(
     refreshMarketOverview: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
+    val selectedTickerFlow = remember(screenerDetailViewModel) {
+        screenerDetailViewModel.detailState
+            .map { it.selectedTicker }
+            .distinctUntilChanged()
+    }
     val selectedTicker = if (!showSettingsScreen && currentTab == MainTab.ANALYSIS) {
-        screenerDetailViewModel.detailState.collectAsStateWithLifecycle().value.selectedTicker
+        selectedTickerFlow.collectAsStateWithLifecycle(initialValue = null).value
     } else {
         null
     }

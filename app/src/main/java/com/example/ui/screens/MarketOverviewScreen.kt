@@ -188,7 +188,7 @@ fun MarketOverviewScreen(
             .fillMaxSize()
             .background(ObsidianBg)
             .testTag("market_overview_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Editorial Hero Banner — IHSG Status & 1-Line Market Pulse
@@ -935,6 +935,7 @@ fun MarketOverviewScreen(
                                 shape = RoundedCornerShape(999.dp),
                                 border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.45f)),
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(999.dp))
                                     .clickable { showAddDividendDialog = true }
                                     .testTag("btn_add_dividend")
@@ -1025,7 +1026,7 @@ fun MarketOverviewScreen(
                                         if (onDeleteDividend != null) {
                                             IconButton(
                                                 onClick = { onDeleteDividend(div.id) },
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.size(48.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.DeleteOutline,
@@ -1160,12 +1161,24 @@ private fun AddDividendDialog(
                 enabled = isValid,
                 colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = ObsidianBg)
             ) {
-                Text("Simpan", fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Simpan",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Batal", color = TextSecondary)
+                Text(
+                    text = "Batal",
+                    color = TextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     )
@@ -1518,13 +1531,13 @@ private fun DailyActionItemRow(
         AssistantAction.JUAL_CUT_LOSS,
         AssistantAction.HINDARI -> Triple(
             CoralBearish,
-            if (isDark) ObsidianBg else Color.White,
+            if (isDark) ObsidianBg else MaterialTheme.colorScheme.onError,
             CoralBearish.copy(alpha = 0.40f)
         )
         AssistantAction.JUAL_AMBIL_PROFIT,
         AssistantAction.BELI -> Triple(
             EmeraldBullish,
-            if (isDark) ObsidianBg else Color.White,
+            if (isDark) ObsidianBg else MaterialTheme.colorScheme.onSecondary,
             EmeraldBullish.copy(alpha = 0.35f)
         )
         AssistantAction.BELI_TAKTIS,
@@ -1536,7 +1549,7 @@ private fun DailyActionItemRow(
         )
         AssistantAction.TAHAN_PANTAU -> Triple(
             ElectricCyan,
-            if (isDark) ObsidianBg else Color.White,
+            if (isDark) ObsidianBg else MaterialTheme.colorScheme.onPrimary,
             ElectricCyan.copy(alpha = 0.35f)
         )
     }

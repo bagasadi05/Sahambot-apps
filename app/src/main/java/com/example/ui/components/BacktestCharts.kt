@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -40,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -244,120 +244,135 @@ fun EquityCurveAndDrawdownCard(
                         )
                     }
             ) {
-                Canvas(
+                Box(
                     modifier = Modifier
                         .matchParentSize()
                         .padding(horizontal = 6.dp, vertical = 10.dp)
-                ) {
-                    val plotW = (size.width - rightAxisPx).coerceAtLeast(1f)
-                    val plotH = size.height
-                    val rawMin = min(0.0, equityCurve.minOf { it.equityPct })
-                    val rawMax = max(0.0, equityCurve.maxOf { it.equityPct })
-                    val span = (rawMax - rawMin).coerceAtLeast(4.0)
-                    val pad = span * 0.12
-                    val minVal = rawMin - pad
-                    val maxVal = rawMax + pad
-                    val totalSpan = (maxVal - minVal).coerceAtLeast(1.0)
+                        .drawWithCache {
+                            val plotW = (size.width - rightAxisPx).coerceAtLeast(1f)
+                            val plotH = size.height
+                            val rawMin = min(0.0, equityCurve.minOf { it.equityPct })
+                            val rawMax = max(0.0, equityCurve.maxOf { it.equityPct })
+                            val span = (rawMax - rawMin).coerceAtLeast(4.0)
+                            val pad = span * 0.12
+                            val minVal = rawMin - pad
+                            val maxVal = rawMax + pad
+                            val totalSpan = (maxVal - minVal).coerceAtLeast(1.0)
 
-                    fun valToY(v: Double): Float {
-                        val r = ((v - minVal) / totalSpan).toFloat().coerceIn(0f, 1f)
-                        return plotH - r * plotH
-                    }
+                            fun valToY(v: Double): Float {
+                                val r = ((v - minVal) / totalSpan).toFloat().coerceIn(0f, 1f)
+                                return plotH - r * plotH
+                            }
 
-                    val axisStyle = TextStyle(
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.textMuted
-                    )
+                            val axisStyle = TextStyle(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.textMuted
+                            )
+                            val gridStrokePx = 0.75.dp.toPx()
+                            val labelPadPx = 4.dp.toPx()
+                            val zeroStrokePx = 1.dp.toPx()
+                            val zeroDash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()), 0f)
+                            val crosshairDash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()), 0f)
 
-                    // Horizontal grid + axis labels
-                    for (step in 0..2) {
-                        val frac = step / 2f
-                        val y = plotH * frac
-                        val v = maxVal - totalSpan * frac
-                        drawLine(
-                            color = colors.hairlineBorder.copy(alpha = 0.5f),
-                            start = Offset(0f, y),
-                            end = Offset(plotW, y),
-                            strokeWidth = 0.75.dp.toPx()
-                        )
-                        val label = String.format(Locale.US, "%+.0f%%", v)
-                        val measured = textMeasurer.measure(label, style = axisStyle)
-                        val ly = (y - measured.size.height / 2f).coerceIn(0f, (plotH - measured.size.height).coerceAtLeast(0f))
-                        drawText(measured, topLeft = Offset(plotW + 4.dp.toPx(), ly))
-                    }
+                            val gridEntries = (0..2).map { step ->
+                                val frac = step / 2f
+                                val y = plotH * frac
+                                val v = maxVal - totalSpan * frac
+                                val label = String.format(Locale.US, "%+.0f%%", v)
+                                val measured = textMeasurer.measure(label, style = axisStyle)
+                                val ly = (y - measured.size.height / 2f)
+                                    .coerceIn(0f, (plotH - measured.size.height).coerceAtLeast(0f))
+                                Triple(y, measured, ly)
+                            }
 
-                    // Zero baseline
-                    val zeroY = valToY(0.0)
-                    drawLine(
-                        color = colors.textMuted.copy(alpha = 0.55f),
-                        start = Offset(0f, zeroY),
-                        end = Offset(plotW, zeroY),
-                        strokeWidth = 1.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()), 0f)
-                    )
+                            val zeroY = valToY(0.0)
+                            val stepX = plotW / max(1, equityCurve.lastIndex).toFloat()
+                            val linePath = Path()
+                            val fillPath = Path()
+                            equityCurve.forEachIndexed { idx, pt ->
+                                val x = idx * stepX
+                                val y = valToY(pt.equityPct)
+                                if (idx == 0) {
+                                    linePath.moveTo(x, y)
+                                    fillPath.moveTo(x, zeroY)
+                                    fillPath.lineTo(x, y)
+                                } else {
+                                    linePath.lineTo(x, y)
+                                    fillPath.lineTo(x, y)
+                                }
+                            }
+                            fillPath.lineTo(equityCurve.lastIndex * stepX, zeroY)
+                            fillPath.close()
 
-                    val stepX = plotW / max(1, equityCurve.lastIndex).toFloat()
-                    val linePath = Path()
-                    val fillPath = Path()
-                    equityCurve.forEachIndexed { idx, pt ->
-                        val x = idx * stepX
-                        val y = valToY(pt.equityPct)
-                        if (idx == 0) {
-                            linePath.moveTo(x, y)
-                            fillPath.moveTo(x, zeroY)
-                            fillPath.lineTo(x, y)
-                        } else {
-                            linePath.lineTo(x, y)
-                            fillPath.lineTo(x, y)
+                            val fillBrush = Brush.verticalGradient(
+                                colors = listOf(curveColor.copy(alpha = 0.28f), curveColor.copy(alpha = 0.02f)),
+                                startY = 0f,
+                                endY = plotH
+                            )
+                            val lineStroke = Stroke(
+                                width = 2.25.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                            val gridColor = colors.hairlineBorder.copy(alpha = 0.5f)
+                            val zeroColor = colors.textMuted.copy(alpha = 0.55f)
+                            val crosshairColor = colors.textPrimary.copy(alpha = 0.5f)
+                            val haloColor = curveColor.copy(alpha = 0.25f)
+                            val haloRadius = 7.dp.toPx()
+                            val dotRadius = 3.5.dp.toPx()
+
+                            onDrawBehind {
+                                // Horizontal grid + axis labels
+                                gridEntries.forEach { (y, measured, ly) ->
+                                    drawLine(
+                                        color = gridColor,
+                                        start = Offset(0f, y),
+                                        end = Offset(plotW, y),
+                                        strokeWidth = gridStrokePx
+                                    )
+                                    drawText(measured, topLeft = Offset(plotW + labelPadPx, ly))
+                                }
+
+                                // Zero baseline
+                                drawLine(
+                                    color = zeroColor,
+                                    start = Offset(0f, zeroY),
+                                    end = Offset(plotW, zeroY),
+                                    strokeWidth = zeroStrokePx,
+                                    pathEffect = zeroDash
+                                )
+
+                                drawPath(path = fillPath, brush = fillBrush)
+                                drawPath(path = linePath, color = curveColor, style = lineStroke)
+
+                                // Active point cursor
+                                val activeIndex = selectedIdx ?: equityCurve.lastIndex
+                                val ax = activeIndex * stepX
+                                val ay = valToY(equityCurve[activeIndex].equityPct)
+                                if (selectedIdx != null) {
+                                    drawLine(
+                                        color = crosshairColor,
+                                        start = Offset(ax, 0f),
+                                        end = Offset(ax, plotH),
+                                        strokeWidth = zeroStrokePx,
+                                        pathEffect = crosshairDash
+                                    )
+                                }
+                                drawCircle(
+                                    color = haloColor,
+                                    radius = haloRadius,
+                                    center = Offset(ax, ay)
+                                )
+                                drawCircle(
+                                    color = curveColor,
+                                    radius = dotRadius,
+                                    center = Offset(ax, ay)
+                                )
+                            }
                         }
-                    }
-                    fillPath.lineTo(equityCurve.lastIndex * stepX, zeroY)
-                    fillPath.close()
-
-                    drawPath(
-                        path = fillPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(curveColor.copy(alpha = 0.28f), curveColor.copy(alpha = 0.02f)),
-                            startY = 0f,
-                            endY = plotH
-                        )
-                    )
-                    drawPath(
-                        path = linePath,
-                        color = curveColor,
-                        style = Stroke(
-                            width = 2.25.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round
-                        )
-                    )
-
-                    // Active point cursor
-                    val activeIndex = selectedIdx ?: equityCurve.lastIndex
-                    val ax = activeIndex * stepX
-                    val ay = valToY(equityCurve[activeIndex].equityPct)
-                    if (selectedIdx != null) {
-                        drawLine(
-                            color = colors.textPrimary.copy(alpha = 0.5f),
-                            start = Offset(ax, 0f),
-                            end = Offset(ax, plotH),
-                            strokeWidth = 1.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()), 0f)
-                        )
-                    }
-                    drawCircle(
-                        color = curveColor.copy(alpha = 0.25f),
-                        radius = 7.dp.toPx(),
-                        center = Offset(ax, ay)
-                    )
-                    drawCircle(
-                        color = curveColor,
-                        radius = 3.5.dp.toPx(),
-                        center = Offset(ax, ay)
-                    )
-                }
+                )
             }
 
             // Underwater Drawdown Strip
@@ -379,62 +394,65 @@ fun EquityCurveAndDrawdownCard(
                 )
             }
 
-            Canvas(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(SubtleSurface)
                     .padding(horizontal = 6.dp, vertical = 4.dp)
-            ) {
-                val plotW = (size.width - rightAxisPx).coerceAtLeast(1f)
-                val plotH = size.height
-                val maxDdDepth = max(5.0, equityCurve.minOfOrNull { it.drawdownPct }?.let { -it } ?: 5.0)
-                val stepX = plotW / max(1, equityCurve.lastIndex).toFloat()
+                    .drawWithCache {
+                        val plotW = (size.width - rightAxisPx).coerceAtLeast(1f)
+                        val plotH = size.height
+                        val maxDdDepth = max(5.0, equityCurve.minOfOrNull { it.drawdownPct }?.let { -it } ?: 5.0)
+                        val stepX = plotW / max(1, equityCurve.lastIndex).toFloat()
 
-                val ddPath = Path()
-                val ddFill = Path()
-                ddFill.moveTo(0f, 0f)
-                equityCurve.forEachIndexed { idx, pt ->
-                    val x = idx * stepX
-                    val depth = (-pt.drawdownPct).coerceIn(0.0, maxDdDepth)
-                    val y = ((depth / maxDdDepth).toFloat() * plotH)
-                    if (idx == 0) {
-                        ddPath.moveTo(x, y)
-                        ddFill.lineTo(x, y)
-                    } else {
-                        ddPath.lineTo(x, y)
-                        ddFill.lineTo(x, y)
+                        val ddPath = Path()
+                        val ddFill = Path()
+                        ddFill.moveTo(0f, 0f)
+                        equityCurve.forEachIndexed { idx, pt ->
+                            val x = idx * stepX
+                            val depth = (-pt.drawdownPct).coerceIn(0.0, maxDdDepth)
+                            val y = ((depth / maxDdDepth).toFloat() * plotH)
+                            if (idx == 0) {
+                                ddPath.moveTo(x, y)
+                                ddFill.lineTo(x, y)
+                            } else {
+                                ddPath.lineTo(x, y)
+                                ddFill.lineTo(x, y)
+                            }
+                        }
+                        ddFill.lineTo(equityCurve.lastIndex * stepX, 0f)
+                        ddFill.close()
+
+                        val ddFillBrush = Brush.verticalGradient(
+                            colors = listOf(colors.coralBearish.copy(alpha = 0.08f), colors.coralBearish.copy(alpha = 0.35f)),
+                            startY = 0f,
+                            endY = plotH
+                        )
+                        val ddStroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val ddLineColor = colors.coralBearish.copy(alpha = 0.9f)
+                        val crosshairColor = colors.textPrimary.copy(alpha = 0.5f)
+                        val crosshairStrokePx = 1.dp.toPx()
+                        val crosshairDash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()), 0f)
+
+                        onDrawBehind {
+                            drawPath(path = ddFill, brush = ddFillBrush)
+                            drawPath(path = ddPath, color = ddLineColor, style = ddStroke)
+
+                            selectedIdx?.let { idx ->
+                                val sx = idx * stepX
+                                drawLine(
+                                    color = crosshairColor,
+                                    start = Offset(sx, 0f),
+                                    end = Offset(sx, plotH),
+                                    strokeWidth = crosshairStrokePx,
+                                    pathEffect = crosshairDash
+                                )
+                            }
+                        }
                     }
-                }
-                ddFill.lineTo(equityCurve.lastIndex * stepX, 0f)
-                ddFill.close()
-
-                drawPath(
-                    path = ddFill,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(colors.coralBearish.copy(alpha = 0.08f), colors.coralBearish.copy(alpha = 0.35f)),
-                        startY = 0f,
-                        endY = plotH
-                    )
-                )
-                drawPath(
-                    path = ddPath,
-                    color = colors.coralBearish.copy(alpha = 0.9f),
-                    style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-
-                selectedIdx?.let { idx ->
-                    val sx = idx * stepX
-                    drawLine(
-                        color = colors.textPrimary.copy(alpha = 0.5f),
-                        start = Offset(sx, 0f),
-                        end = Offset(sx, plotH),
-                        strokeWidth = 1.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()), 0f)
-                    )
-                }
-            }
+            )
 
             // Timeline footer
             Row(
@@ -573,89 +591,115 @@ fun ThreeProfileComparisonCard(
                     }
                 }
 
-                Canvas(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(144.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(SubtleSurface)
                         .padding(horizontal = 6.dp, vertical = 10.dp)
-                ) {
-                    val plotW = (size.width - rightAxisPx).coerceAtLeast(1f)
-                    val plotH = size.height
+                        .drawWithCache {
+                            val plotW = (size.width - rightAxisPx).coerceAtLeast(1f)
+                            val plotH = size.height
 
-                    val allEquityVals = comparisons.flatMap { c -> c.equityCurve.map { it.equityPct } }
-                    val rawMin = min(0.0, allEquityVals.minOrNull() ?: 0.0)
-                    val rawMax = max(0.0, allEquityVals.maxOrNull() ?: 0.0)
-                    val span = (rawMax - rawMin).coerceAtLeast(4.0)
-                    val pad = span * 0.14
-                    val minVal = rawMin - pad
-                    val maxVal = rawMax + pad
-                    val totalSpan = (maxVal - minVal).coerceAtLeast(1.0)
+                            val allEquityVals = comparisons.flatMap { c -> c.equityCurve.map { it.equityPct } }
+                            val rawMin = min(0.0, allEquityVals.minOrNull() ?: 0.0)
+                            val rawMax = max(0.0, allEquityVals.maxOrNull() ?: 0.0)
+                            val span = (rawMax - rawMin).coerceAtLeast(4.0)
+                            val pad = span * 0.14
+                            val minVal = rawMin - pad
+                            val maxVal = rawMax + pad
+                            val totalSpan = (maxVal - minVal).coerceAtLeast(1.0)
 
-                    fun valToY(v: Double): Float {
-                        val r = ((v - minVal) / totalSpan).toFloat().coerceIn(0f, 1f)
-                        return plotH - r * plotH
-                    }
-
-                    val axisStyle = TextStyle(
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 11.sp,
-                        color = colors.textMuted
-                    )
-                    for (step in 0..2) {
-                        val frac = step / 2f
-                        val y = plotH * frac
-                        val v = maxVal - totalSpan * frac
-                        drawLine(
-                            color = colors.hairlineBorder.copy(alpha = 0.5f),
-                            start = Offset(0f, y),
-                            end = Offset(plotW, y),
-                            strokeWidth = 0.75.dp.toPx()
-                        )
-                        val measured = textMeasurer.measure(String.format(Locale.US, "%+.0f%%", v), style = axisStyle)
-                        val ly = (y - measured.size.height / 2f).coerceIn(0f, (plotH - measured.size.height).coerceAtLeast(0f))
-                        drawText(measured, topLeft = Offset(plotW + 4.dp.toPx(), ly))
-                    }
-
-                    val zeroY = valToY(0.0)
-                    drawLine(
-                        color = colors.textMuted.copy(alpha = 0.5f),
-                        start = Offset(0f, zeroY),
-                        end = Offset(plotW, zeroY),
-                        strokeWidth = 1.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()), 0f)
-                    )
-
-                    comparisons.forEach { summary ->
-                        val curve = summary.equityCurve
-                        if (curve.size >= 2) {
-                            val accent = profileAccent(summary.profile)
-                            val isSelected = summary.profile == selectedStrategy
-                            val path = Path()
-                            curve.forEachIndexed { idx, pt ->
-                                val x = (idx.toFloat() / curve.lastIndex.toFloat()) * plotW
-                                val y = valToY(pt.equityPct)
-                                if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            fun valToY(v: Double): Float {
+                                val r = ((v - minVal) / totalSpan).toFloat().coerceIn(0f, 1f)
+                                return plotH - r * plotH
                             }
-                            drawPath(
-                                path = path,
-                                color = accent.copy(alpha = if (isSelected) 1f else 0.7f),
-                                style = Stroke(
-                                    width = if (isSelected) 2.6.dp.toPx() else 1.7.dp.toPx(),
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round
+
+                            val axisStyle = TextStyle(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 11.sp,
+                                color = colors.textMuted
+                            )
+                            val gridStrokePx = 0.75.dp.toPx()
+                            val labelPadPx = 4.dp.toPx()
+                            val zeroStrokePx = 1.dp.toPx()
+                            val zeroDash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()), 0f)
+                            val gridColor = colors.hairlineBorder.copy(alpha = 0.5f)
+                            val zeroColor = colors.textMuted.copy(alpha = 0.5f)
+
+                            val gridEntries = (0..2).map { step ->
+                                val frac = step / 2f
+                                val y = plotH * frac
+                                val v = maxVal - totalSpan * frac
+                                val measured = textMeasurer.measure(String.format(Locale.US, "%+.0f%%", v), style = axisStyle)
+                                val ly = (y - measured.size.height / 2f)
+                                    .coerceIn(0f, (plotH - measured.size.height).coerceAtLeast(0f))
+                                Triple(y, measured, ly)
+                            }
+                            val zeroY = valToY(0.0)
+
+                            val selectedStroke = Stroke(
+                                width = 2.6.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                            val unselectedStroke = Stroke(
+                                width = 1.7.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                            val selectedDotR = 4.dp.toPx()
+                            val unselectedDotR = 3.dp.toPx()
+
+                            val cachedCurves = comparisons.mapNotNull { summary ->
+                                val curve = summary.equityCurve
+                                if (curve.size < 2) return@mapNotNull null
+                                val accent = profileAccent(summary.profile)
+                                val isSelected = summary.profile == selectedStrategy
+                                val path = Path().apply {
+                                    curve.forEachIndexed { idx, pt ->
+                                        val x = (idx.toFloat() / curve.lastIndex.toFloat()) * plotW
+                                        val y = valToY(pt.equityPct)
+                                        if (idx == 0) moveTo(x, y) else lineTo(x, y)
+                                    }
+                                }
+                                CachedProfileCurve(
+                                    path = path,
+                                    lineColor = accent.copy(alpha = if (isSelected) 1f else 0.7f),
+                                    stroke = if (isSelected) selectedStroke else unselectedStroke,
+                                    dotColor = accent,
+                                    dotRadius = if (isSelected) selectedDotR else unselectedDotR,
+                                    endCenter = Offset(plotW, valToY(curve.last().equityPct))
                                 )
-                            )
-                            val lastPt = curve.last()
-                            drawCircle(
-                                color = accent,
-                                radius = if (isSelected) 4.dp.toPx() else 3.dp.toPx(),
-                                center = Offset(plotW, valToY(lastPt.equityPct))
-                            )
+                            }
+
+                            onDrawBehind {
+                                gridEntries.forEach { (y, measured, ly) ->
+                                    drawLine(
+                                        color = gridColor,
+                                        start = Offset(0f, y),
+                                        end = Offset(plotW, y),
+                                        strokeWidth = gridStrokePx
+                                    )
+                                    drawText(measured, topLeft = Offset(plotW + labelPadPx, ly))
+                                }
+
+                                drawLine(
+                                    color = zeroColor,
+                                    start = Offset(0f, zeroY),
+                                    end = Offset(plotW, zeroY),
+                                    strokeWidth = zeroStrokePx,
+                                    pathEffect = zeroDash
+                                )
+
+                                cachedCurves.forEach { c ->
+                                    drawPath(path = c.path, color = c.lineColor, style = c.stroke)
+                                    drawCircle(color = c.dotColor, radius = c.dotRadius, center = c.endCenter)
+                                }
+                            }
                         }
-                    }
-                }
+                )
             }
 
             // 3-Column Comparison Cards (equal height, tap to switch active strategy)
@@ -746,3 +790,13 @@ fun ThreeProfileComparisonCard(
         }
     }
 }
+
+private data class CachedProfileCurve(
+    val path: Path,
+    val lineColor: Color,
+    val stroke: Stroke,
+    val dotColor: Color,
+    val dotRadius: Float,
+    val endCenter: Offset
+)
+
