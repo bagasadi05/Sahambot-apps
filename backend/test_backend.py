@@ -314,6 +314,7 @@ class TestSahamBotBackendEndpoints(unittest.TestCase):
                 "geminiConfigured",
                 "geminiModel",
                 "overlayFlags",
+                "ohlcvBackup",
             },
         )
         self.assertEqual(data_auth["status"], "ok")

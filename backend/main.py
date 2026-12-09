@@ -27,7 +27,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 import pydantic
 from pydantic import BaseModel, Field
 
+from cache import create_cache
 from fcm import FcmPushClient
+from ohlcv_backup import create_resilient_yahoo_provider
 from gemini_ai import (
     GeminiApiError,
     GeminiNotConfiguredError,
@@ -118,6 +120,7 @@ class AuthenticatedHealthResponse(HealthResponse):
     geminiConfigured: bool = False
     geminiModel: Optional[str] = None
     overlayFlags: Dict[str, bool] = Field(default_factory=dict)
+    ohlcvBackup: Dict[str, Any] = Field(default_factory=dict)
 
 
 class RegimeResponse(BaseModel):
@@ -882,7 +885,14 @@ def create_app(
     stockbit_provider: Optional[StockbitProvider] = None,
     api_key: Optional[str] = None,
 ) -> FastAPI:
-    market_service = service or IDXMarketDataService()
+    if service is not None:
+        market_service = service
+    else:
+        shared_cache = create_cache()
+        market_service = IDXMarketDataService(
+            cache=shared_cache,
+            yahoo=create_resilient_yahoo_provider(shared_cache),
+        )
     push_client = fcm_client or FcmPushClient()
     ai_client = gemini_client or GeminiRestClient()
     sb_provider = stockbit_provider or StockbitProvider()
@@ -1225,6 +1235,11 @@ def create_app(
             geminiConfigured=gemini.is_configured(),
             geminiModel=gemini.model,
             overlayFlags=_get_overlay_flags(),
+            ohlcvBackup=(
+                market_service.yahoo.backup_stats()
+                if hasattr(market_service.yahoo, "backup_stats")
+                else {}
+            ),
         )
 
     @app.get(

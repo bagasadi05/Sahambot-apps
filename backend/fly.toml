@@ -13,6 +13,9 @@ kill_timeout = 10
 [env]
   ALPHA_DB_PATH = '/app/data/alpha.db'
   TRACKER_SQLITE_PATH = '/app/data/tracker.db'
+  CACHE_BACKEND = 'sqlite'
+  CACHE_SQLITE_PATH = '/app/data/cache.db'
+  OHLCV_BACKUP_SQLITE_PATH = '/app/data/ohlcv_backup.db'
   LIVE_SCAN_ENABLED = 'false'
   LIVE_SCAN_LIMIT = '120'
 
