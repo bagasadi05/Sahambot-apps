@@ -203,7 +203,7 @@ def cross_sectional_ic_summary(
 
 def brier_score(probs: Sequence[float], y_true: Sequence[int]) -> float:
     """Binary Brier score `mean((p - y)^2)`. Lower is better (0.25 = uninformative 50%)."""
-    if not probs:
+    if len(probs) == 0:
         return 1.0
     sq = [(max(0.0, min(1.0, float(p))) - float(y)) ** 2 for p, y in zip(probs, y_true)]
     return sum(sq) / len(sq)

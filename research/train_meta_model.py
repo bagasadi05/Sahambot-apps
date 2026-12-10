@@ -277,9 +277,9 @@ def train_and_evaluate(
         # 1) Linear Baseline (imputed & scaled strictly inside train fold)
         lr_pipe = Pipeline(
             [
-                ("imp", SimpleImputer(strategy="median")),
+                ("imp", SimpleImputer(strategy="median", keep_empty_features=True)),
                 ("sc", StandardScaler()),
-                ("clf", LogisticRegression(C=0.2, max_iter=500, random_state=20261204)),
+                ("clf", LogisticRegression(max_iter=500, random_state=20261204)),
             ]
         )
         lr_pipe.fit(X_tr, y_tr)
