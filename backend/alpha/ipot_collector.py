@@ -284,8 +284,8 @@ def fetch_ipot_broker_summary(
     ticker: str,
     trade_date: str,
     *,
-    timeout: float = 8.0,
-    max_attempts: int = 3,
+    timeout: float = 4.0,
+    max_attempts: int = 2,
     client: Optional[httpx.Client] = None,
 ) -> Optional[dict[str, Any]]:
     """Fetch and parse single-day IPOT broker summary for `ticker` on `YYYY-MM-DD`."""

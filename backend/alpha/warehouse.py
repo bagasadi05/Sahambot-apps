@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -400,7 +401,25 @@ def capture_daily_warehouse(
             except Exception as exc:
                 log.warning("Warehouse corporate catalyst capture failed for %s: %s", t, exc)
 
-    # 3) Free IPOT broker summary & foreign net flow fallback for tickers without Stockbit flow
+    # 3) Daily Macro & Commodity drivers (fast Yahoo v8 chart batch)
+    macro_stats: Optional[dict[str, Any]] = None
+    if capture_macro:
+        try:
+            macro_stats = capture_daily_macro(db_path=db_path)
+        except Exception as exc:
+            log.warning("Warehouse macro capture failed: %s", exc)
+            macro_stats = {"error": str(exc)}
+
+    # 4) Daily Indonesian Financial News Sentiment (CNBC ID + Google News ID + Kontan RSS)
+    news_stats: Optional[dict[str, Any]] = None
+    if capture_news:
+        try:
+            news_stats = capture_daily_news_sentiment(tickers, db_path=db_path)
+        except Exception as exc:
+            log.warning("Warehouse news sentiment capture failed: %s", exc)
+            news_stats = {"error": str(exc)}
+
+    # 5) Free IPOT broker summary & foreign net flow fallback (hard 15s wall-clock budget + 3-fail breaker)
     ipot_circuit_broken = False
     if capture_ipot:
         try:
@@ -415,15 +434,20 @@ def capture_daily_warehouse(
         ][:max_ipot]
         if ipot_candidates:
             consec_failures = 0
-            with httpx.Client(timeout=8.0, follow_redirects=True) as ipot_http:
+            ipot_deadline = time.monotonic() + float(os.getenv("IPOT_WAREHOUSE_BUDGET_SECONDS", "15"))
+            with httpx.Client(timeout=4.0, follow_redirects=True) as ipot_http:
                 for t in ipot_candidates:
-                    if consec_failures >= 5:
+                    if consec_failures >= 3 or time.monotonic() >= ipot_deadline:
                         ipot_circuit_broken = True
-                        log.warning("IPOT circuit breaker tripped after %d consecutive failures", consec_failures)
+                        log.warning(
+                            "IPOT circuit breaker / budget tripped (failures=%d, saved=%d)",
+                            consec_failures,
+                            ipot_saved,
+                        )
                         break
                     snap_date = ticker_trade_dates.get(t) or latest_trade_date
                     try:
-                        parsed = fetch_ipot_broker_summary(t, snap_date, client=ipot_http)
+                        parsed = fetch_ipot_broker_summary(t, snap_date, timeout=4.0, max_attempts=2, client=ipot_http)
                         if parsed is None:
                             consec_failures += 1
                             continue
@@ -464,24 +488,6 @@ def capture_daily_warehouse(
                     except Exception as exc:
                         consec_failures += 1
                         log.debug("Warehouse IPOT capture failed for %s: %s", t, exc)
-
-    # 4) Daily Macro & Commodity drivers
-    macro_stats: Optional[dict[str, Any]] = None
-    if capture_macro:
-        try:
-            macro_stats = capture_daily_macro(db_path=db_path)
-        except Exception as exc:
-            log.warning("Warehouse macro capture failed: %s", exc)
-            macro_stats = {"error": str(exc)}
-
-    # 5) Daily Indonesian Financial News Sentiment (CNBC ID + Kontan RSS)
-    news_stats: Optional[dict[str, Any]] = None
-    if capture_news:
-        try:
-            news_stats = capture_daily_news_sentiment(tickers, db_path=db_path)
-        except Exception as exc:
-            log.warning("Warehouse news sentiment capture failed: %s", exc)
-            news_stats = {"error": str(exc)}
 
     if checked > 0:
         with tx(db_path) as cx:
