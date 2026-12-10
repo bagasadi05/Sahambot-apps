@@ -1,4 +1,4 @@
-"""IDX Research Warehouse: daily perishable archive (foreign flow, ARA/ARB extremes, corporate catalysts).
+"""IDX Research Warehouse: daily perishable archive (foreign flow, broker flow, ARA/ARB extremes, macro, news sentiment, corporate catalysts).
 
 Runs cleanly alongside the 17:30 WIB LIVE scan without touching frozen v1 signal_log logic.
 """
@@ -7,12 +7,24 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+import httpx
+
+from alpha.bei_rules import (
+    ara_limit_pct,
+    arb_limit_pct,
+    describe_active_arb_rule,
+    is_ara_hit,
+    is_arb_hit,
+)
 from alpha.db import get_conn, init_db, tx
+from alpha.ipot_collector import compute_broker_flow_metrics, fetch_ipot_broker_summary
+from alpha.macro_news import capture_daily_macro, capture_daily_news_sentiment
 from alpha.market_data import load_cached, normalize_symbol
 
 log = logging.getLogger("alpha.warehouse")
@@ -32,6 +44,28 @@ CREATE TABLE IF NOT EXISTS daily_foreign_flow (
 );
 CREATE INDEX IF NOT EXISTS idx_ff_date_ticker ON daily_foreign_flow(trade_date, ticker);
 
+CREATE TABLE IF NOT EXISTS daily_broker_flow (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_date TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    total_value REAL,
+    foreign_net REAL,
+    foreign_net_ratio REAL,
+    top3_buy_val REAL,
+    top3_sell_val REAL,
+    top3_net_val REAL,
+    top3_concentration REAL,
+    top5_concentration REAL,
+    foreign_broker_net REAL,
+    retail_broker_net REAL,
+    top_buyer_avg_price REAL,
+    source TEXT NOT NULL DEFAULT 'ipot',
+    raw_json TEXT,
+    captured_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(trade_date, ticker)
+);
+CREATE INDEX IF NOT EXISTS idx_bf_date_ticker ON daily_broker_flow(trade_date, ticker);
+
 CREATE TABLE IF NOT EXISTS daily_market_extremes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     trade_date TEXT NOT NULL UNIQUE,
@@ -43,6 +77,52 @@ CREATE TABLE IF NOT EXISTS daily_market_extremes (
     snapshot_json TEXT,
     captured_at TEXT DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS daily_microstructure_flags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_date TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    board TEXT NOT NULL DEFAULT 'MAIN',
+    is_fca INTEGER NOT NULL DEFAULT 0,
+    notations_json TEXT,
+    ara_limit_pct REAL,
+    arb_limit_pct REAL,
+    is_ara_hit INTEGER NOT NULL DEFAULT 0,
+    is_arb_hit INTEGER NOT NULL DEFAULT 0,
+    captured_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(trade_date, ticker)
+);
+CREATE INDEX IF NOT EXISTS idx_ms_date_ticker ON daily_microstructure_flags(trade_date, ticker);
+
+CREATE TABLE IF NOT EXISTS daily_macro (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_date TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    close REAL NOT NULL,
+    ret_1d REAL,
+    ret_5d REAL,
+    ret_20d REAL,
+    source TEXT NOT NULL DEFAULT 'yahoo',
+    captured_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(trade_date, symbol)
+);
+CREATE INDEX IF NOT EXISTS idx_macro_date_sym ON daily_macro(trade_date, symbol);
+
+CREATE TABLE IF NOT EXISTS daily_news_sentiment (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_date TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    news_count INTEGER NOT NULL DEFAULT 0,
+    sentiment_score REAL NOT NULL DEFAULT 0.0,
+    pos_count INTEGER NOT NULL DEFAULT 0,
+    neg_count INTEGER NOT NULL DEFAULT 0,
+    event_tags_json TEXT,
+    headlines_json TEXT,
+    source TEXT NOT NULL DEFAULT 'rss_lexicon_v1',
+    captured_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(trade_date, ticker)
+);
+CREATE INDEX IF NOT EXISTS idx_news_date_ticker ON daily_news_sentiment(trade_date, ticker);
 
 CREATE TABLE IF NOT EXISTS corporate_catalyst_archive (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -87,12 +167,90 @@ def init_warehouse_tables(db_path: Optional[Path | str] = None) -> None:
 
 
 def _ara_limit_pct(prev_close: float) -> float:
-    """BEI symmetric/asymmetric auto-rejection upper thresholds."""
-    if prev_close <= 200:
-        return 35.0
-    if prev_close <= 5000:
-        return 25.0
-    return 20.0
+    """Backward-compatible wrapper around date/board-aware `bei_rules.ara_limit_pct`."""
+    return ara_limit_pct(prev_close, board="MAIN")
+
+
+def _persist_broker_flow_row(
+    db_path: Optional[Path | str],
+    trade_date: str,
+    ticker: str,
+    total_value: Optional[float],
+    foreign_net: Optional[float],
+    metrics: dict[str, Optional[float]],
+    source: str,
+    raw_payload: Optional[dict[str, Any]] = None,
+) -> bool:
+    with tx(db_path) as cx:
+        cur = cx.execute(
+            """
+            INSERT OR REPLACE INTO daily_broker_flow
+            (trade_date, ticker, total_value, foreign_net, foreign_net_ratio,
+             top3_buy_val, top3_sell_val, top3_net_val, top3_concentration,
+             top5_concentration, foreign_broker_net, retail_broker_net,
+             top_buyer_avg_price, source, raw_json)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                trade_date,
+                ticker,
+                total_value,
+                foreign_net,
+                metrics.get("foreign_net_ratio"),
+                metrics.get("top3_buy_val"),
+                metrics.get("top3_sell_val"),
+                metrics.get("top3_net_val"),
+                metrics.get("top3_concentration"),
+                metrics.get("top5_concentration"),
+                metrics.get("foreign_broker_net"),
+                metrics.get("retail_broker_net"),
+                metrics.get("top_buyer_avg_price"),
+                source,
+                json.dumps(raw_payload, ensure_ascii=False) if raw_payload is not None else None,
+            ),
+        )
+        return cur.rowcount > 0
+
+
+def _extract_stockbit_broker_lists(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Optional[float]]:
+    """Extract normalized buyers/sellers & total value from a cached Stockbit enrichment payload."""
+    bs = payload.get("brokerSummary") or payload.get("broker_summary") or {}
+    if not isinstance(bs, dict):
+        return [], [], None
+    raw_buyers = bs.get("topBuyers") or bs.get("buyers") or []
+    raw_sellers = bs.get("topSellers") or bs.get("sellers") or []
+    buyers: list[dict[str, Any]] = []
+    sellers: list[dict[str, Any]] = []
+    for item in raw_buyers[:10]:
+        if isinstance(item, dict) and item.get("code"):
+            buyers.append(
+                {
+                    "code": str(item["code"]).upper(),
+                    "kind": str(item.get("type") or item.get("kind") or "unknown").lower(),
+                    "value": item.get("value") if item.get("value") is not None else item.get("netVal"),
+                    "avg_price": item.get("avgPrice") if item.get("avgPrice") is not None else item.get("avg_price"),
+                }
+            )
+    for item in raw_sellers[:10]:
+        if isinstance(item, dict) and item.get("code"):
+            sellers.append(
+                {
+                    "code": str(item["code"]).upper(),
+                    "kind": str(item.get("type") or item.get("kind") or "unknown").lower(),
+                    "value": abs(float(item.get("value") if item.get("value") is not None else (item.get("netVal") or 0.0))),
+                    "avg_price": item.get("avgPrice") if item.get("avgPrice") is not None else item.get("avg_price"),
+                }
+            )
+    total_val = bs.get("totalValue") or bs.get("total_value")
+    if total_val is None:
+        ob = payload.get("orderbook") or {}
+        if isinstance(ob, dict):
+            total_val = ob.get("value") or ob.get("totalValue")
+    try:
+        tv_float = float(total_val) if total_val is not None else None
+    except (TypeError, ValueError):
+        tv_float = None
+    return buyers, sellers, tv_float
 
 
 def capture_daily_warehouse(
@@ -101,8 +259,13 @@ def capture_daily_warehouse(
     stockbit_provider: Any = None,
     capture_catalysts: bool = False,
     db_path: Optional[Path | str] = None,
+    *,
+    capture_ipot: bool = False,
+    capture_macro: bool = False,
+    capture_news: bool = False,
+    ipot_max_tickers: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Capture daily ARA/ARB extremes, foreign flow (if Stockbit active), and optional corporate catalysts."""
+    """Capture daily ARA/ARB extremes (date-aware BEI rules), foreign/broker flow, macro, news & catalysts."""
     init_warehouse_tables(db_path)
     now_wib = datetime.now(WIB_TZ)
     captured_date = now_wib.strftime("%Y-%m-%d")
@@ -121,9 +284,11 @@ def capture_daily_warehouse(
             ticker_trade_dates[t] = td
 
     latest_trade_date = max((td for _, td, _, _ in bar_snapshots), default=captured_date)
+    arb_rule_meta = describe_active_arb_rule(latest_trade_date)
 
     ara_list: list[dict[str, Any]] = []
     arb_list: list[dict[str, Any]] = []
+    ms_flag_rows: list[tuple[Any, ...]] = []
     checked = 0
     for t, td, prev_c, last_c in bar_snapshots:
         if td != latest_trade_date:
@@ -131,19 +296,39 @@ def capture_daily_warehouse(
         checked += 1
         if prev_c > 0:
             chg_pct = ((last_c / prev_c) - 1.0) * 100.0
-            ara_lim = _ara_limit_pct(prev_c)
-            if chg_pct >= ara_lim - 1.0:
-                ara_list.append({"ticker": t, "close": last_c, "chg_pct": round(chg_pct, 2)})
-            elif chg_pct <= -14.5:  # BEI ARB 15% threshold (with 0.5% tick tolerance)
-                arb_list.append({"ticker": t, "close": last_c, "chg_pct": round(chg_pct, 2)})
+            ara_lim = ara_limit_pct(prev_c, board="MAIN")
+            arb_lim = arb_limit_pct(prev_c, trade_date=td, board="MAIN")
+            hit_ara = is_ara_hit(prev_c, last_c, board="MAIN")
+            hit_arb = is_arb_hit(prev_c, last_c, trade_date=td, board="MAIN")
+            if hit_ara:
+                ara_list.append({"ticker": t, "close": last_c, "chg_pct": round(chg_pct, 2), "ara_limit_pct": ara_lim})
+                ms_flag_rows.append((td, t, "MAIN", 0, "[]", ara_lim, arb_lim, 1, 0))
+            elif hit_arb:
+                arb_list.append({"ticker": t, "close": last_c, "chg_pct": round(chg_pct, 2), "arb_limit_pct": arb_lim})
+                ms_flag_rows.append((td, t, "MAIN", 0, "[]", ara_lim, arb_lim, 0, 1))
+
+    if ms_flag_rows:
+        with tx(db_path) as cx:
+            cx.executemany(
+                """
+                INSERT OR REPLACE INTO daily_microstructure_flags
+                (trade_date, ticker, board, is_fca, notations_json, ara_limit_pct, arb_limit_pct, is_ara_hit, is_arb_hit)
+                VALUES (?,?,?,?,?,?,?,?,?)
+                """,
+                ms_flag_rows,
+            )
 
     ff_saved = 0
+    bf_saved = 0
+    ipot_saved = 0
     cat_saved = 0
+    tickers_with_stockbit_ff: set[str] = set()
+
     for raw_t in tickers:
         t = normalize_symbol(raw_t)
         snap_date = ticker_trade_dates.get(t) or latest_trade_date
 
-        # Foreign flow from Stockbit broker_snapshot matching the latest bar trade date (zero extra rate-limit load)
+        # 1) Foreign & broker flow from cached Stockbit broker_snapshot (zero extra rate-limit load)
         if stockbit_provider is not None:
             try:
                 conn = get_conn(db_path)
@@ -169,10 +354,24 @@ def capture_daily_warehouse(
                             )
                             if cur.rowcount > 0:
                                 ff_saved += 1
+                                tickers_with_stockbit_ff.add(t)
+                    sb_buyers, sb_sellers, sb_tv = _extract_stockbit_broker_lists(payload)
+                    if sb_buyers or sb_sellers:
+                        metrics = compute_broker_flow_metrics(sb_buyers, sb_sellers, sb_tv, f_net)
+                        if _persist_broker_flow_row(
+                            db_path,
+                            str(snap["signal_date"]),
+                            t,
+                            sb_tv,
+                            f_net,
+                            metrics,
+                            "stockbit",
+                        ):
+                            bf_saved += 1
             except Exception as exc:
-                log.warning("Warehouse foreign flow capture failed for %s: %s", t, exc)
+                log.warning("Warehouse Stockbit flow capture failed for %s: %s", t, exc)
 
-        # Weekly/explicit corporate catalyst archive (dividends, splits, RUPS metadata)
+        # 2) Weekly/explicit corporate catalyst archive (dividends, splits, RUPS metadata)
         if capture_catalysts and market_service is not None:
             try:
                 ca = market_service.get_corporate_actions(t)
@@ -201,6 +400,89 @@ def capture_daily_warehouse(
             except Exception as exc:
                 log.warning("Warehouse corporate catalyst capture failed for %s: %s", t, exc)
 
+    # 3) Free IPOT broker summary & foreign net flow fallback for tickers without Stockbit flow
+    ipot_circuit_broken = False
+    if capture_ipot:
+        try:
+            env_cap = int(os.getenv("IPOT_WAREHOUSE_MAX_TICKERS", "40"))
+        except ValueError:
+            env_cap = 40
+        max_ipot = max(0, min(120, ipot_max_tickers if ipot_max_tickers is not None else env_cap))
+        ipot_candidates = [
+            normalize_symbol(raw_t)
+            for raw_t in tickers
+            if normalize_symbol(raw_t) not in tickers_with_stockbit_ff
+        ][:max_ipot]
+        if ipot_candidates:
+            consec_failures = 0
+            with httpx.Client(timeout=8.0, follow_redirects=True) as ipot_http:
+                for t in ipot_candidates:
+                    if consec_failures >= 5:
+                        ipot_circuit_broken = True
+                        log.warning("IPOT circuit breaker tripped after %d consecutive failures", consec_failures)
+                        break
+                    snap_date = ticker_trade_dates.get(t) or latest_trade_date
+                    try:
+                        parsed = fetch_ipot_broker_summary(t, snap_date, client=ipot_http)
+                        if parsed is None:
+                            consec_failures += 1
+                            continue
+                        consec_failures = 0
+                        if not parsed.get("traded"):
+                            continue
+                        td_eff = str(parsed.get("trade_date") or snap_date)[:10]
+                        f_net = parsed.get("foreign_net_value")
+                        if f_net is not None:
+                            with tx(db_path) as cx:
+                                cur = cx.execute(
+                                    """
+                                    INSERT OR IGNORE INTO daily_foreign_flow
+                                    (trade_date, ticker, foreign_buy, foreign_sell, foreign_net, source)
+                                    VALUES (?,?,NULL,NULL,?,'ipot')
+                                    """,
+                                    (td_eff, t, f_net),
+                                )
+                                if cur.rowcount > 0:
+                                    ff_saved += 1
+                        if _persist_broker_flow_row(
+                            db_path,
+                            td_eff,
+                            t,
+                            parsed.get("total_value"),
+                            f_net,
+                            parsed.get("metrics") or {},
+                            "ipot",
+                            raw_payload={
+                                "buyers": (parsed.get("buyers") or [])[:5],
+                                "sellers": (parsed.get("sellers") or [])[:5],
+                                "total_lots": parsed.get("total_lots"),
+                                "average_price": parsed.get("average_price"),
+                            },
+                        ):
+                            bf_saved += 1
+                            ipot_saved += 1
+                    except Exception as exc:
+                        consec_failures += 1
+                        log.debug("Warehouse IPOT capture failed for %s: %s", t, exc)
+
+    # 4) Daily Macro & Commodity drivers
+    macro_stats: Optional[dict[str, Any]] = None
+    if capture_macro:
+        try:
+            macro_stats = capture_daily_macro(db_path=db_path)
+        except Exception as exc:
+            log.warning("Warehouse macro capture failed: %s", exc)
+            macro_stats = {"error": str(exc)}
+
+    # 5) Daily Indonesian Financial News Sentiment (CNBC ID + Kontan RSS)
+    news_stats: Optional[dict[str, Any]] = None
+    if capture_news:
+        try:
+            news_stats = capture_daily_news_sentiment(tickers, db_path=db_path)
+        except Exception as exc:
+            log.warning("Warehouse news sentiment capture failed: %s", exc)
+            news_stats = {"error": str(exc)}
+
     if checked > 0:
         with tx(db_path) as cx:
             cx.execute(
@@ -216,17 +498,26 @@ def capture_daily_warehouse(
                     len(arb_list),
                     json.dumps([x["ticker"] for x in ara_list], ensure_ascii=False),
                     json.dumps([x["ticker"] for x in arb_list], ensure_ascii=False),
-                    json.dumps({"ara": ara_list, "arb": arb_list}, ensure_ascii=False),
+                    json.dumps(
+                        {"ara": ara_list, "arb": arb_list, "arb_rule": arb_rule_meta},
+                        ensure_ascii=False,
+                    ),
                 ),
             )
 
-    stats = {
+    stats: dict[str, Any] = {
         "trade_date": latest_trade_date,
         "universe_checked": checked,
         "ara_count": len(ara_list),
         "arb_count": len(arb_list),
+        "arb_rule": arb_rule_meta,
         "foreign_flow_saved": ff_saved,
+        "broker_flow_saved": bf_saved,
+        "ipot_broker_flow_saved": ipot_saved,
+        "ipot_circuit_broken": ipot_circuit_broken,
         "catalysts_saved": cat_saved,
+        "macro": macro_stats,
+        "news_sentiment": news_stats,
         "captured_at_wib": now_wib.isoformat(timespec="seconds"),
     }
     with tx(db_path) as cx:
@@ -242,18 +533,32 @@ def get_warehouse_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
     conn = get_conn(db_path)
     ext_cnt = int(conn.execute("SELECT COUNT(*) FROM daily_market_extremes").fetchone()[0])
     ff_cnt = int(conn.execute("SELECT COUNT(*) FROM daily_foreign_flow").fetchone()[0])
+    bf_cnt = int(conn.execute("SELECT COUNT(*) FROM daily_broker_flow").fetchone()[0])
+    macro_cnt = int(conn.execute("SELECT COUNT(*) FROM daily_macro").fetchone()[0])
+    news_cnt = int(conn.execute("SELECT COUNT(*) FROM daily_news_sentiment").fetchone()[0])
+    ms_cnt = int(conn.execute("SELECT COUNT(*) FROM daily_microstructure_flags").fetchone()[0])
     cat_cnt = int(conn.execute("SELECT COUNT(*) FROM corporate_catalyst_archive").fetchone()[0])
     snap_cnt = int(conn.execute("SELECT COUNT(*) FROM broker_snapshot").fetchone()[0])
     latest_ext = conn.execute(
         "SELECT trade_date, universe_checked, ara_count, arb_count FROM daily_market_extremes ORDER BY trade_date DESC LIMIT 1"
     ).fetchone()
+    latest_macro = conn.execute("SELECT MAX(trade_date) FROM daily_macro").fetchone()[0]
+    latest_news = conn.execute("SELECT MAX(trade_date) FROM daily_news_sentiment").fetchone()[0]
+    today_wib = datetime.now(WIB_TZ).strftime("%Y-%m-%d")
     return {
         "status": "OK",
         "broker_snapshots": snap_cnt,
         "daily_extremes_days": ext_cnt,
         "foreign_flow_rows": ff_cnt,
+        "broker_flow_rows": bf_cnt,
+        "macro_rows": macro_cnt,
+        "news_sentiment_rows": news_cnt,
+        "microstructure_flags_rows": ms_cnt,
         "corporate_catalysts_archived": cat_cnt,
         "latest_extremes": dict(latest_ext) if latest_ext else None,
+        "latest_macro_date": latest_macro,
+        "latest_news_date": latest_news,
+        "active_arb_rule": describe_active_arb_rule(today_wib),
         "checked_at_wib": datetime.now(WIB_TZ).isoformat(timespec="seconds"),
     }
 

@@ -257,22 +257,34 @@ def run_daily_live_scan(
     except Exception as exc:
         stats["errors"].append(f"paper_close: {exc}")
 
-    # Archive daily perishable IDX Research Warehouse data (ARA/ARB, foreign flow, weekly Friday catalysts)
+    # Archive daily perishable IDX Research Warehouse data (ARA/ARB, foreign/broker flow, macro, news, catalysts)
     try:
         from alpha.warehouse import capture_daily_warehouse
 
         is_friday = datetime.now(WIB_TZ).weekday() == 4
+        allow_net = bool(refresh_first)
+        cap_ipot = allow_net and os.getenv("WAREHOUSE_IPOT_ENABLED", "true").strip().lower() in {"1", "true", "yes"}
+        cap_macro = allow_net and os.getenv("WAREHOUSE_MACRO_ENABLED", "true").strip().lower() in {"1", "true", "yes"}
+        cap_news = allow_net and os.getenv("WAREHOUSE_NEWS_ENABLED", "true").strip().lower() in {"1", "true", "yes"}
         wh_stats = capture_daily_warehouse(
             tickers,
             market_service=market_service,
             stockbit_provider=stockbit_provider,
             capture_catalysts=is_friday,
             db_path=db_path,
+            capture_ipot=cap_ipot,
+            capture_macro=cap_macro,
+            capture_news=cap_news,
         )
         stats["warehouse"] = {
             "ara": wh_stats.get("ara_count", 0),
             "arb": wh_stats.get("arb_count", 0),
+            "arb_rule": (wh_stats.get("arb_rule") or {}).get("arb_pct"),
             "foreign_flow": wh_stats.get("foreign_flow_saved", 0),
+            "broker_flow": wh_stats.get("broker_flow_saved", 0),
+            "ipot_flow": wh_stats.get("ipot_broker_flow_saved", 0),
+            "macro_rows": (wh_stats.get("macro") or {}).get("rows_upserted", 0) if isinstance(wh_stats.get("macro"), dict) else 0,
+            "news_rows": (wh_stats.get("news_sentiment") or {}).get("sentiment_rows_saved", 0) if isinstance(wh_stats.get("news_sentiment"), dict) else 0,
             "catalysts": wh_stats.get("catalysts_saved", 0),
         }
     except Exception as exc:

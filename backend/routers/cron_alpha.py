@@ -126,4 +126,55 @@ def create_cron_alpha_router(
         finally:
             lock.release()
 
+    @router.post(
+        "/api/cron/warehouse-sync",
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
+    )
+    def cron_warehouse_sync(
+        limit: int = Query(default=120, ge=1, le=_MAX_CRON_TICKERS),
+        ipot_max: int = Query(default=30, ge=0, le=120),
+        include_ipot: bool = Query(default=True),
+        include_macro: bool = Query(default=True),
+        include_news: bool = Query(default=True),
+        include_catalysts: bool = Query(default=False),
+        svc: IDXMarketDataService = Depends(get_service),
+        sb: StockbitProvider = Depends(get_stockbit),
+    ) -> Dict[str, Any]:
+        """On-demand/scheduled Fase 0 warehouse sync (ARA/ARB 7%, IPOT flow, macro, news RSS)."""
+        lock = admin_job_locks.setdefault("warehouse-sync", threading.Lock())
+        if not lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Job 'warehouse-sync' sedang berjalan. Tunggu sampai selesai.",
+            )
+        try:
+            from alpha.warehouse import capture_daily_warehouse
+
+            tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:limit]
+            res = capture_daily_warehouse(
+                tickers_live,
+                market_service=svc,
+                stockbit_provider=sb,
+                capture_catalysts=include_catalysts,
+                capture_ipot=include_ipot,
+                capture_macro=include_macro,
+                capture_news=include_news,
+                ipot_max_tickers=ipot_max,
+            )
+            return {
+                "status": "ok",
+                "job": "warehouse-sync",
+                "tickersChecked": len(tickers_live),
+                "serverTimeWib": now_wib_iso(),
+                "result": res,
+            }
+        except Exception as exc:
+            logger.exception("Cron warehouse-sync failed")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal menjalankan warehouse-sync: {sanitize_error_detail(exc)}",
+            )
+        finally:
+            lock.release()
+
     return router

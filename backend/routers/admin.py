@@ -26,6 +26,7 @@ ADMIN_JOB_NAMES = (
     "backfill-outcomes",
     "paper-fills",
     "live-scan",
+    "warehouse-sync",
 )
 
 
