@@ -297,7 +297,7 @@ object DynamicServerClient {
     @Synchronized
     fun getApi(baseUrl: String, apiKey: String): SahamBotApi {
         val normalized = normalizeBaseUrl(baseUrl)
-            ?: throw ApiDiagnosticException("URL server tidak valid. Contoh: https://api.domain.com atau http://100.x.x.x:8000")
+            ?: throw ApiDiagnosticException("URL server tidak valid. Gunakan HTTPS, contoh: https://sahambot-apps.fly.dev atau https://api.domain.com")
         val cleanKey = apiKey.trim()
         val key = normalized to cleanKey
         val existing = cachedApi
@@ -318,7 +318,7 @@ object DynamicServerClient {
     @Synchronized
     fun getApiDirect(baseUrl: String, apiKey: String): SahamBotApi {
         val normalized = normalizeBaseUrl(baseUrl)
-            ?: throw ApiDiagnosticException("URL server tidak valid. Contoh: https://api.domain.com atau http://100.x.x.x:8000")
+            ?: throw ApiDiagnosticException("URL server tidak valid. Gunakan HTTPS, contoh: https://sahambot-apps.fly.dev atau https://api.domain.com")
         val cleanKey = apiKey.trim()
         val key = normalized to cleanKey
         val existing = cachedDirectApi

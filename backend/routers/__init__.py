@@ -1,5 +1,8 @@
 """Modular FastAPI APIRouter package for SahamBot IDX Backend."""
 
+from routers.ai import create_ai_router
+from routers.cron_alpha import create_cron_alpha_router
+from routers.tracker import create_tracker_router
 from routers.admin import (
     ADMIN_JOB_NAMES,
     AlphaBackfillRequest,
@@ -83,6 +86,9 @@ __all__ = [
     "_validate_admin_tickers",
     "create_admin_job_locks",
     "create_admin_router",
+    "create_ai_router",
+    "create_cron_alpha_router",
+    "create_tracker_router",
     "create_fcm_router",
     "BROKER_TREND_TTL_MARKET_HOURS",
     "BROKER_TREND_TTL_OFF_HOURS",

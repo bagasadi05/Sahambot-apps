@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.sahambot.kxmpzq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 46
-    versionName = "23.6"
+    versionCode = 47
+    versionName = "23.7"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -143,4 +143,31 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
+}
+
+gradle.taskGraph.whenReady {
+  val needsReleaseSigning = allTasks.any { task ->
+    task.path.endsWith(":packageRelease") ||
+      task.path.endsWith(":bundleRelease") ||
+      task.path.endsWith(":assembleRelease")
+  }
+  if (needsReleaseSigning) {
+    val ksPath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() } ?: "${rootDir}/my-upload-key.jks"
+    val missing = mutableListOf<String>()
+    if (!file(ksPath).isFile) {
+      missing += "KEYSTORE_PATH (file tidak ditemukan: $ksPath)"
+    }
+    if (System.getenv("STORE_PASSWORD").isNullOrBlank()) {
+      missing += "STORE_PASSWORD"
+    }
+    if (System.getenv("KEY_PASSWORD").isNullOrBlank()) {
+      missing += "KEY_PASSWORD"
+    }
+    if (missing.isNotEmpty()) {
+      throw org.gradle.api.GradleException(
+        "Signing release gagal — variabel lingkungan wajib belum lengkap: ${missing.joinToString(", ")}. " +
+          "Set KEYSTORE_PATH, STORE_PASSWORD, dan KEY_PASSWORD sebelum menjalankan build release."
+      )
+    }
+  }
 }

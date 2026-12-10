@@ -63,6 +63,7 @@ class SahamBotApplication : Application() {
                 val overrides = database.syariahOverrideDao().getAllOnce()
                 IdxSyariahUniverse.applyOverrides(overrides.associate { it.ticker to it.isSyariah })
             }
+            runCatching { settingsDataStore.migratePlaintextCredentialsIfNeeded() }
             val settings = runCatching { settingsDataStore.settingsFlow.first() }.getOrNull()
             if (settings != null) {
                 DynamicServerClient.configureFailover(settings.backupBaseUrl, settings.backupApiKey)

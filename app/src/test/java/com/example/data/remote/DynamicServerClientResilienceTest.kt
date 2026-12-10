@@ -154,4 +154,20 @@ class DynamicServerClientResilienceTest {
         val strict = WibDateFormatters.get("yyyy-MM-dd", lenient = false)
         assertEquals(false, strict.isLenient)
     }
+
+    @Test
+    fun invalidUrlErrorMessage_suggestsHttpsOnlyForReleaseCompatibility() {
+        val err = runCatching { DynamicServerClient.getApi("", "") }.exceptionOrNull()
+        assertNotNull(err)
+        val msg = err!!.message.orEmpty()
+        assertTrue(msg.contains("https://"))
+        assertTrue(!msg.contains("http://100.x.x.x:8000"))
+    }
+
+    @Test
+    fun cryptoHelper_isEncryptedDetectsPrefixCleanly() {
+        assertTrue(com.example.data.local.CryptoHelper.isEncrypted("enc_v1:abc123"))
+        assertTrue(!com.example.data.local.CryptoHelper.isEncrypted("plaintext-api-key"))
+        assertTrue(!com.example.data.local.CryptoHelper.isEncrypted(""))
+    }
 }

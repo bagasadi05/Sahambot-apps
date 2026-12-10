@@ -414,6 +414,34 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
+    /**
+     * Re-encrypts any legacy plaintext API keys or Stockbit tokens still on disk
+     * into Android Keystore AES-256-GCM (enc_v1:) format. Safe no-op if already encrypted
+     * or if AndroidKeyStore is unavailable (e.g. JVM unit tests).
+     */
+    suspend fun migratePlaintextCredentialsIfNeeded(): Int {
+        var migrated = 0
+        val credentialKeys = listOf(
+            Keys.API_KEY_ENC,
+            Keys.BACKUP_API_KEY_ENC,
+            Keys.STOCKBIT_ACCESS_TOKEN_ENC,
+            Keys.STOCKBIT_REFRESH_TOKEN_ENC
+        )
+        context.dataStore.edit { prefs ->
+            for (key in credentialKeys) {
+                val raw = prefs[key]?.trim().orEmpty()
+                if (raw.isNotEmpty() && !CryptoHelper.isEncrypted(raw)) {
+                    val encrypted = CryptoHelper.encryptOrNull(raw)
+                    if (!encrypted.isNullOrEmpty() && CryptoHelper.isEncrypted(encrypted)) {
+                        prefs[key] = encrypted
+                        migrated++
+                    }
+                }
+            }
+        }
+        return migrated
+    }
+
     suspend fun saveServerConfig(
         baseUrl: String,
         apiKey: String,

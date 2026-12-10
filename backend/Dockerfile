@@ -14,9 +14,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY cache.py idx_universe.py providers.py ohlcv_backup.py main.py ./
+COPY cache.py idx_universe.py providers.py ohlcv_backup.py schemas.py main.py ./
 COPY fcm.py ./
-COPY gemini_ai.py stockbit_provider.py ./
+COPY gemini_ai.py stockbit_parsers.py stockbit_session.py stockbit_provider.py ./
 COPY alpha/ ./alpha/
 COPY routers/ ./routers/
 RUN mkdir -p /app/data && adduser --disabled-password --gecos "" appuser && chown -R appuser:appuser /app

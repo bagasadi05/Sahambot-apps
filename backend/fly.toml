@@ -16,6 +16,10 @@ kill_timeout = 10
   CACHE_BACKEND = 'sqlite'
   CACHE_SQLITE_PATH = '/app/data/cache.db'
   OHLCV_BACKUP_SQLITE_PATH = '/app/data/ohlcv_backup.db'
+  # In-process scheduler stays off when min_machines_running = 0;
+  # trigger daily jobs via external cron (e.g. cron-job.org):
+  #   09:10 WIB -> POST /api/cron/paper-fills
+  #   17:30 WIB -> POST /api/cron/live-scan
   LIVE_SCAN_ENABLED = 'false'
   LIVE_SCAN_LIMIT = '120'
 

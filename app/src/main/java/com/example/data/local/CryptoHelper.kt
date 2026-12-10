@@ -97,6 +97,10 @@ object CryptoHelper {
         return runCatching { encrypt(plainText) }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 
+    fun isEncrypted(storedValue: String): Boolean {
+        return storedValue.startsWith(PREFIX_ENC)
+    }
+
     fun decrypt(storedValue: String): String {
         if (storedValue.isEmpty()) return ""
         if (!storedValue.startsWith(PREFIX_ENC)) return storedValue

@@ -1,0 +1,129 @@
+"""External Cron endpoints for Alpha Engine daily jobs (Fly.io auto-stop compatible).
+
+Allows external schedulers (e.g., cron-job.org or GitHub Actions) to wake the
+Fly.io machine (``min_machines_running = 0``) and trigger idempotent daily jobs:
+- ``POST /api/cron/paper-fills`` (09:10 WIB)
+- ``POST /api/cron/live-scan``   (17:30 WIB)
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from typing import Any, Callable, Dict
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from providers import IDX_UNIVERSE, IDXMarketDataService, now_wib_iso
+from stockbit_provider import StockbitProvider
+
+logger = logging.getLogger("sahambot.cron_alpha")
+
+_MAX_CRON_TICKERS = 300
+
+
+def create_cron_alpha_router(
+    *,
+    admin_job_locks: Dict[str, threading.Lock],
+    get_service: Callable[[], IDXMarketDataService],
+    get_stockbit: Callable[[], StockbitProvider],
+    verify_admin_key: Callable[..., None],
+    enforce_api_rate_limit: Callable[..., None],
+    safe_int_env: Callable[..., int],
+    sanitize_error_detail: Callable[[BaseException | str], str],
+) -> APIRouter:
+    router = APIRouter(tags=["Cron Alpha"])
+
+    @router.post(
+        "/api/cron/paper-fills",
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
+    )
+    def cron_paper_fills() -> Dict[str, Any]:
+        """Idempotent external cron trigger for 09:10 WIB paper-fill processing."""
+        lock = admin_job_locks["paper-fills"]
+        if not lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Job 'paper-fills' sedang berjalan. Tunggu sampai selesai.",
+            )
+        try:
+            from alpha.paper_fill_job import process_pending_paper_fills
+
+            res = process_pending_paper_fills()
+            return {
+                "status": "ok",
+                "job": "paper-fills",
+                "serverTimeWib": now_wib_iso(),
+                "result": res,
+            }
+        except Exception as exc:
+            logger.exception("Cron paper-fills failed")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal menjalankan cron paper-fills: {sanitize_error_detail(exc)}",
+            )
+        finally:
+            lock.release()
+
+    @router.post(
+        "/api/cron/live-scan",
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
+    )
+    def cron_live_scan(
+        force: bool = Query(default=False),
+        limit: int = Query(default=0, ge=0, le=_MAX_CRON_TICKERS),
+        svc: IDXMarketDataService = Depends(get_service),
+        sb: StockbitProvider = Depends(get_stockbit),
+    ) -> Dict[str, Any]:
+        """Idempotent external cron trigger for 17:30 WIB daily live scan."""
+        lock = admin_job_locks["live-scan"]
+        if not lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Job 'live-scan' sedang berjalan. Tunggu sampai selesai.",
+            )
+        try:
+            from alpha.daily_live_scan import get_live_scan_status, run_daily_live_scan
+
+            if not force:
+                st = get_live_scan_status()
+                today_wib = now_wib_iso()[:10]
+                if st.get("last_scan_date") == today_wib and st.get("status") == "ok":
+                    return {
+                        "status": "skipped",
+                        "job": "live-scan",
+                        "reason": f"Live scan sudah selesai hari ini ({today_wib}).",
+                        "serverTimeWib": now_wib_iso(),
+                        "lastStatus": st,
+                    }
+
+            scan_lim = (
+                limit
+                if limit > 0
+                else safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1, maximum=_MAX_CRON_TICKERS)
+            )
+            tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:scan_lim]
+            res = run_daily_live_scan(
+                tickers_live,
+                svc,
+                engine_version="v1",
+                refresh_first=True,
+                stockbit_provider=sb,
+            )
+            return {
+                "status": "ok",
+                "job": "live-scan",
+                "scannedTickers": len(tickers_live),
+                "serverTimeWib": now_wib_iso(),
+                "result": res,
+            }
+        except Exception as exc:
+            logger.exception("Cron live-scan failed")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal menjalankan cron live-scan: {sanitize_error_detail(exc)}",
+            )
+        finally:
+            lock.release()
+
+    return router

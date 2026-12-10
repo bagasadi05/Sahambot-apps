@@ -325,12 +325,57 @@ class TestOhlcvBackup(unittest.TestCase):
                 self.assertEqual(resp.headers.get("X-OHLCV-Fallback-Source"), "yahoo_finance")
                 self.assertIsNotNone(resp.headers.get("X-OHLCV-Fallback-Age"))
 
-    def test_dockerfile_copies_ohlcv_backup_module(self) -> None:
+    def test_dockerfile_copies_all_backend_modules(self) -> None:
         dockerfile_path = os.path.join(os.path.dirname(__file__), "Dockerfile")
         with open(dockerfile_path, "r", encoding="utf-8") as fh:
             content = fh.read()
-        self.assertIn("ohlcv_backup.py", content)
-        self.assertIn("OHLCV_BACKUP_SQLITE_PATH", content)
+        for mod in (
+            "ohlcv_backup.py",
+            "schemas.py",
+            "stockbit_parsers.py",
+            "stockbit_session.py",
+            "OHLCV_BACKUP_SQLITE_PATH",
+        ):
+            self.assertIn(mod, content, f"Missing {mod} in backend/Dockerfile")
+
+    def test_external_cron_alpha_endpoints(self) -> None:
+        from providers import IDXMarketDataService
+
+        cache = TTLCache(default_ttl=60.0)
+        svc = IDXMarketDataService(cache=cache, yahoo=_FakeYahoo(cache))
+        with mock.patch.dict(
+            os.environ,
+            {"SAHAMBOT_API_KEY": "user-key", "SAHAMBOT_ADMIN_API_KEY": "admin-key"},
+            clear=False,
+        ):
+            app = create_app(service=svc)
+            with TestClient(app) as client:
+                # Requires admin key (403 with non-admin key)
+                r_unauth = client.post("/api/cron/paper-fills", headers={"X-API-Key": "user-key"})
+                self.assertEqual(r_unauth.status_code, 403)
+
+                with mock.patch(
+                    "alpha.paper_fill_job.process_pending_paper_fills",
+                    return_value={"processed": 2, "filled": 1},
+                ):
+                    r_pf = client.post("/api/cron/paper-fills", headers={"X-Admin-Key": "admin-key"})
+                    self.assertEqual(r_pf.status_code, 200)
+                    body_pf = r_pf.json()
+                    self.assertEqual(body_pf["status"], "ok")
+                    self.assertEqual(body_pf["job"], "paper-fills")
+                    self.assertEqual(body_pf["result"]["filled"], 1)
+
+                today_wib = "2099-01-01"
+                with (
+                    mock.patch("routers.cron_alpha.now_wib_iso", return_value=f"{today_wib}T17:30:00+07:00"),
+                    mock.patch(
+                        "alpha.daily_live_scan.get_live_scan_status",
+                        return_value={"last_scan_date": today_wib, "status": "ok"},
+                    ),
+                ):
+                    r_skip = client.post("/api/cron/live-scan", headers={"X-Admin-Key": "admin-key"})
+                    self.assertEqual(r_skip.status_code, 200)
+                    self.assertEqual(r_skip.json()["status"], "skipped")
 
 if __name__ == "__main__":
     unittest.main()

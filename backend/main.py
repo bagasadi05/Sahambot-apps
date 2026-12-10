@@ -58,7 +58,10 @@ from stockbit_provider import (
     redact_token,
 )
 from routers import (
+    create_ai_router,
+    create_cron_alpha_router,
     create_forensic_router,
+    create_tracker_router,
     AlphaBackfillRequest,
     AlphaRefreshRequest,
     CronPushResponse,
@@ -109,446 +112,45 @@ _VALID_INTERVALS = {"1d", "1wk", "1mo", "60m", "15m"}
 # Pydantic Schemas (1:1 camelCase match with SahamBotDtos.kt)
 # ---------------------------------------------------------------------------
 
-class HealthResponse(BaseModel):
-    status: Optional[str] = None
-    service: Optional[str] = None
-    version: Optional[str] = None
-    syariahCount: Optional[int] = None
-    serverTimeWib: Optional[str] = None
-
-
-class AuthenticatedHealthResponse(HealthResponse):
-    registeredDevices: int = 0
-    prewarm: Dict[str, Any] = Field(default_factory=dict)
-    fcmConfigured: bool = False
-    geminiConfigured: bool = False
-    geminiModel: Optional[str] = None
-    overlayFlags: Dict[str, bool] = Field(default_factory=dict)
-    ohlcvBackup: Dict[str, Any] = Field(default_factory=dict)
-
-
-class RegimeResponse(BaseModel):
-    status: Optional[str] = None
-    label: Optional[str] = None
-    exposureScale: Optional[float] = None
-    close: Optional[float] = None
-    sma50: Optional[float] = None
-    sma200: Optional[float] = None
-    gapPct: Optional[float] = None
-    vol20Pct: Optional[float] = None
-    asOf: Optional[str] = None
-    reason: Optional[str] = None
-
-
-class ScreenerItemDto(BaseModel):
-    ticker: str
-    name: Optional[str] = None
-    sector: Optional[str] = None
-    board: Optional[str] = None
-    isSyariah: bool = False
-    price: Optional[float] = None
-    changePercent: Optional[float] = None
-    asOf: Optional[str] = None
-    isIntradayBar: bool = False
-    verdict: Optional[str] = None
-    powerScore: Optional[int] = None
-    rawPower: Optional[int] = None
-    vetoCapped: bool = False
-    vetoReasons: List[str] = Field(default_factory=list)
-    entryPrice: Optional[float] = None
-    stopLoss: Optional[float] = None
-    takeProfit1: Optional[float] = None
-    rsIhsg20d: Optional[float] = None
-    netRiskReward: Optional[float] = None
-    candlePattern: Optional[str] = None
-
-
-class ScreenerResponse(BaseModel):
-    updatedAt: Optional[str] = None
-    regime: Optional[str] = None
-    items: List[ScreenerItemDto] = Field(default_factory=list)
-
-
-class PowerScoreDto(BaseModel):
-    pct: Optional[int] = None
-    rawPower: Optional[int] = None
-    rating: Optional[str] = None
-    vetoCapped: bool = False
-    vetoReasons: List[str] = Field(default_factory=list)
-
-
-class PillarScoresDto(BaseModel):
-    trendMtf: int
-    momentum: int
-    bandarmologi: int
-    fundamental: Optional[int] = None
-    riskReward: int
-    profileName: str = "SWING"
-    dominantSignal: Optional[str] = None
-
-
-class CekDto(BaseModel):
-    verdict: Optional[str] = None
-    points: Optional[int] = None
-    bullPoints: List[str] = Field(default_factory=list)
-    bearPoints: List[str] = Field(default_factory=list)
-    warnings: List[str] = Field(default_factory=list)
-
-
-class EntryFillOddsDto(BaseModel):
-    targetEntry: Optional[float] = None
-    distAtr: Optional[float] = None
-    probability: Optional[str] = None
-    expiryDays: Optional[int] = None
-
-
-class LevelsDto(BaseModel):
-    swingSupport: Optional[float] = None
-    swingResistance: Optional[float] = None
-    poc60d: Optional[float] = None
-    entryPullbackMa20: Optional[float] = None
-    sl1xAtr: Optional[float] = None
-    tp1: Optional[float] = None
-    tp2: Optional[float] = None
-    bepAfterTp1: Optional[float] = None
-    trailingStopChandelier: Optional[float] = None
-    netRiskRewardRatio: Optional[float] = None
-    arbLimitPct: Optional[float] = None
-    arbGapRisk: bool = False
-    entryFillOdds: Optional[EntryFillOddsDto] = None
-
-
-class BankRatiosDto(BaseModel):
-    nimPct: Optional[float] = None
-    npfGrossPct: Optional[float] = None
-    carPct: Optional[float] = None
-    casaPct: Optional[float] = None
-
-
-class QuarterlyMetricDto(BaseModel):
-    period: Optional[str] = None
-    revenueGrowthPct: Optional[float] = None
-    netIncomeGrowthPct: Optional[float] = None
-    npmPct: Optional[float] = None
-
-
-class FundamentalDto(BaseModel):
-    currency: Optional[str] = None
-    per: Optional[float] = None
-    forwardPer: Optional[float] = None
-    pbv: Optional[float] = None
-    roePct: Optional[float] = None
-    derRatio: Optional[float] = None
-    dividendYieldPct: Optional[float] = None
-    npmPct: Optional[float] = None
-    fcfYieldPct: Optional[float] = None
-    marketCapIdr: Optional[float] = None
-    scorePct: Optional[int] = None
-    forensicPenalty: Optional[int] = None
-    filingNote: Optional[str] = None
-    highlights: List[str] = Field(default_factory=list)
-    bankRatios: Optional[BankRatiosDto] = None
-    quarterly: List[QuarterlyMetricDto] = Field(default_factory=list)
-
-
-class MultiTimeframeDto(BaseModel):
-    weeklyTrend: Optional[str] = None
-    weeklyRsi14: Optional[float] = None
-    weeklyMacdHist: Optional[float] = None
-    dailyTrend: Optional[str] = None
-    alignment: Optional[str] = None
-    alignmentLabel: Optional[str] = None
-    divergence: Optional[str] = None
-    divergenceNote: Optional[str] = None
-
-
-class ProOscillatorsDto(BaseModel):
-    adx14: Optional[float] = None
-    plusDi14: Optional[float] = None
-    minusDi14: Optional[float] = None
-    trendStrength: Optional[str] = None
-    stochK: Optional[float] = None
-    stochD: Optional[float] = None
-    stochZone: Optional[str] = None
-    bbUpper: Optional[float] = None
-    bbMiddle: Optional[float] = None
-    bbLower: Optional[float] = None
-    bbWidthPct: Optional[float] = None
-    bbPositionPct: Optional[float] = None
-    obvTrend: Optional[str] = None
-    isBollingerSqueeze: bool = False
-    candlePattern: Optional[str] = None
-    candlePatternBias: Optional[str] = None
-
-
-class BandarmologiProxyDto(BaseModel):
-    phase: Optional[str] = None
-    vwap20: Optional[float] = None
-    vwap60: Optional[float] = None
-    priceVsVwapPct: Optional[float] = None
-    cmf20: Optional[float] = None
-    volumeSpikeRatio: Optional[float] = None
-    upDownVolRatio: Optional[float] = None
-    obvTrend: Optional[str] = None
-    summaryNote: Optional[str] = None
-
-
-class BacktestSummaryDto(BaseModel):
-    totalTrades: int = 0
-    wins: int = 0
-    losses: int = 0
-    winRatePct: Optional[float] = None
-    profitFactor: Optional[float] = None
-    avgReturnNetPct: Optional[float] = None
-    cumulativeReturnPct: Optional[float] = None
-    maxDrawdownPct: Optional[float] = None
-    expectancyPct: Optional[float] = None
-    sampleDays: int = 0
-    strategyNote: Optional[str] = None
-
-
-class CandleDto(BaseModel):
-    timestamp: str
-    open: Optional[float] = None
-    high: Optional[float] = None
-    low: Optional[float] = None
-    close: Optional[float] = None
-    volume: Optional[int] = None
-    sma20: Optional[float] = None
-    sma50: Optional[float] = None
-    sma200: Optional[float] = None
-    rsi14: Optional[float] = None
-    macd: Optional[float] = None
-    macdSignal: Optional[float] = None
-    macdHist: Optional[float] = None
-    bbUpper: Optional[float] = None
-    bbMiddle: Optional[float] = None
-    bbLower: Optional[float] = None
-    vwap20: Optional[float] = None
-    stochK: Optional[float] = None
-    stochD: Optional[float] = None
-    adx14: Optional[float] = None
-    plusDi14: Optional[float] = None
-    minusDi14: Optional[float] = None
-    obv: Optional[float] = None
-
-
-class StockDetailResponse(BaseModel):
-    ticker: str
-    name: Optional[str] = None
-    sector: Optional[str] = None
-    board: Optional[str] = None
-    isSyariah: bool = False
-    asOf: Optional[str] = None
-    isIntradayBar: bool = False
-    price: Optional[float] = None
-    changePercent: Optional[float] = None
-    powerScore: Optional[PowerScoreDto] = None
-    pillarScores: Optional[PillarScoresDto] = None
-    fiftyTwoWeekHigh: Optional[float] = None
-    fiftyTwoWeekLow: Optional[float] = None
-    distFrom52wHighPct: Optional[float] = None
-    cek: Optional[CekDto] = None
-    levels: Optional[LevelsDto] = None
-    fundamental: Optional[FundamentalDto] = None
-    multiTimeframe: Optional[MultiTimeframeDto] = None
-    oscillators: Optional[ProOscillatorsDto] = None
-    bandarmologi: Optional[BandarmologiProxyDto] = None
-    backtest: Optional[BacktestSummaryDto] = None
-    candles: List[CandleDto] = Field(default_factory=list)
-
-
-class RegimeBreakdownDto(BaseModel):
-    total: int = 0
-    filled: int = 0
-    tp1: int = 0
-    sl: int = 0
-
-
-class TrackerSignalRecordDto(BaseModel):
-    id: int
-    ticker: str
-    verdict: Optional[str] = None
-    powerScore: Optional[int] = None
-    currentPrice: Optional[float] = None
-    entryPrice: Optional[float] = None
-    stopLoss: Optional[float] = None
-    takeProfit1: Optional[float] = None
-    regime: Optional[str] = None
-    status: str = "PENDING"
-    signalTime: Optional[str] = None
-    priceTime: Optional[str] = None
-    rawPower: Optional[int] = None
-    vetoReasons: Optional[List[str]] = None
-    appRegime: Optional[str] = None
-    schemaVersion: Optional[str] = None
-
-
-class TrackerRecordsResponse(BaseModel):
-    records: List[TrackerSignalRecordDto] = Field(default_factory=list)
-
-
-class TrackerOverlaySummaryResponse(BaseModel):
-    schemaVersion: str = "1.0"
-    totalEvents: int = 0
-    uniqueTickerDayEvents: int = 0
-    shadowEnforcementMinN: int = 30
-    isReadyForEnforcement: bool = False
-    retentionDays: int = 180
-
-
-class TrackerReportResponse(BaseModel):
-    totalRecords: int = 0
-    pending: int = 0
-    open: int = 0
-    expiredUnfilled: int = 0
-    filledCount: int = 0
-    closedCount: int = 0
-    fillRatePct: Optional[float] = None
-    tp1HitCount: int = 0
-    slHitCount: int = 0
-    winRatePct: Optional[float] = None
-    slRatePct: Optional[float] = None
-    avgClosedReturnPct: Optional[float] = None
-    byRegime: Dict[str, RegimeBreakdownDto] = Field(default_factory=dict)
-
-
-_MAX_VETO_REASONS = 32
-_MAX_VETO_REASON_LEN = 160
-
-
-class TrackerRecordRequest(BaseModel):
-    ticker: str
-    verdict: Optional[str] = Field(default=None, max_length=64)
-    powerScore: Optional[int] = None
-    currentPrice: Optional[float] = None
-    entryPrice: Optional[float] = None
-    stopLoss: Optional[float] = None
-    takeProfit1: Optional[float] = None
-    regime: Optional[str] = Field(default=None, max_length=64)
-    signalTime: Optional[str] = Field(default=None, max_length=64)
-    priceTime: Optional[str] = Field(default=None, max_length=64)
-    rawPower: Optional[int] = None
-    vetoReasons: Optional[List[str]] = None
-    appRegime: Optional[str] = Field(default=None, max_length=64)
-    schemaVersion: Optional[str] = Field(default="1.1", max_length=16)
-    overlaySnapshot: Optional[str] = Field(default=None, max_length=2048)
-
-    @pydantic.validator("vetoReasons")
-    def _validate_veto_reasons(cls, v: Optional[List[str]]) -> Optional[List[str]]:
-        if v is None:
-            return None
-        if len(v) > _MAX_VETO_REASONS:
-            raise ValueError(f"vetoReasons maksimal {_MAX_VETO_REASONS} item")
-        for item in v:
-            if len(item) > _MAX_VETO_REASON_LEN:
-                raise ValueError(f"Setiap item vetoReasons maksimal {_MAX_VETO_REASON_LEN} karakter")
-        return v
-
-
-class TrackerActionResponse(BaseModel):
-    status: Optional[str] = None
-    message: Optional[str] = None
-    updatedCount: Optional[int] = None
-
-
-# Extended v1 Schemas (Corporate Actions & Multi-Year Fundamentals)
-
-class CorporateActionDividendDto(BaseModel):
-    type: str = "DIVIDEND"
-    exDate: str
-    amountIdr: Optional[float] = None
-    currency: str = "IDR"
-    description: Optional[str] = None
-
-
-class CorporateActionSplitDto(BaseModel):
-    type: str = "STOCK_SPLIT"
-    exDate: str
-    ratio: str
-    description: Optional[str] = None
-
-
-class CorporateActionsResponse(BaseModel):
-    ticker: str
-    provider: str
-    asOf: str
-    dividends: List[CorporateActionDividendDto] = Field(default_factory=list)
-    splits: List[CorporateActionSplitDto] = Field(default_factory=list)
-    rightsIssues: List[dict] = Field(default_factory=list)
-
-
-class MultiYearSummaryDto(BaseModel):
-    per: Optional[float] = None
-    forwardPer: Optional[float] = None
-    pbv: Optional[float] = None
-    roePct: Optional[float] = None
-    derRatio: Optional[float] = None
-    dividendYieldPct: Optional[float] = None
-    npmPct: Optional[float] = None
-    fcfYieldPct: Optional[float] = None
-    marketCapIdr: Optional[float] = None
-
-
-class MultiYearFinancialDto(BaseModel):
-    year: int
-    revenueIdr: Optional[float] = None
-    netIncomeIdr: Optional[float] = None
-    epsIdr: Optional[float] = None
-    roePct: Optional[float] = None
-    per: Optional[float] = None
-    pbv: Optional[float] = None
-    derRatio: Optional[float] = None
-    npmPct: Optional[float] = None
-    dividendYieldPct: Optional[float] = None
-    fcfIdr: Optional[float] = None
-
-
-class MultiYearFundamentalsResponse(BaseModel):
-    ticker: str
-    name: Optional[str] = None
-    sector: Optional[str] = None
-    currency: str = "IDR"
-    provider: str
-    asOf: str
-    summary: MultiYearSummaryDto
-    years: List[MultiYearFinancialDto] = Field(default_factory=list)
-
-
-# Gemini AI Proxy Schemas (1:1 camelCase match with SahamBotDtos.kt)
-
-class AiGenerateRequest(BaseModel):
-    systemPrompt: str = Field(..., max_length=20000)
-    userPrompt: str = Field(..., max_length=40000)
-    expectJson: bool = True
-    temperature: float = Field(default=0.25, ge=0.0, le=2.0)
-
-
-class AiGenerateResponse(BaseModel):
-    status: str = "ok"
-    text: str
-    model: str
-    geminiConfigured: bool = True
-
-
-class AiChatTurnDto(BaseModel):
-    role: str = Field(..., max_length=32)
-    text: str = Field(..., max_length=20000)
-
-
-class AiChatRequest(BaseModel):
-    systemPrompt: str = Field(..., max_length=20000)
-    history: List[AiChatTurnDto] = Field(default_factory=list, **_HISTORY_LIST_KW)
-    message: str = Field(..., max_length=20000)
-    temperature: float = Field(default=0.35, ge=0.0, le=2.0)
-
-
-class AiChatResponse(BaseModel):
-    status: str = "ok"
-    reply: str
-    model: str
-    geminiConfigured: bool = True
-
+from schemas import (  # noqa: F401
+    AiChatRequest,
+    AiChatResponse,
+    AiChatTurnDto,
+    AiGenerateRequest,
+    AiGenerateResponse,
+    AuthenticatedHealthResponse,
+    BacktestSummaryDto,
+    BandarmologiProxyDto,
+    BankRatiosDto,
+    CandleDto,
+    CekDto,
+    CorporateActionDividendDto,
+    CorporateActionSplitDto,
+    CorporateActionsResponse,
+    EntryFillOddsDto,
+    FundamentalDto,
+    HealthResponse,
+    LevelsDto,
+    MultiTimeframeDto,
+    MultiYearFinancialDto,
+    MultiYearFundamentalsResponse,
+    MultiYearSummaryDto,
+    PillarScoresDto,
+    PowerScoreDto,
+    ProOscillatorsDto,
+    QuarterlyMetricDto,
+    RegimeBreakdownDto,
+    RegimeResponse,
+    ScreenerItemDto,
+    ScreenerResponse,
+    StockDetailResponse,
+    TrackerActionResponse,
+    TrackerOverlaySummaryResponse,
+    TrackerRecordRequest,
+    TrackerRecordsResponse,
+    TrackerReportResponse,
+    TrackerSignalRecordDto,
+)
 
 # ---------------------------------------------------------------------------
 # FastAPI App Factory & Dependencies
@@ -1343,400 +945,20 @@ def create_app(
                 detail=f"Gagal mengambil detail saham {norm}: {_sanitize_error_detail(exc)}",
             )
 
-    _tracker_muse_lock = threading.Lock()
-    _migrated_tracker_conn_ids: set[int] = set()
 
-    def _ensure_tracker_muse_columns(tracker: object) -> None:
-        conn = getattr(tracker, "_conn", None)
-        lock = getattr(tracker, "_lock", None)
-        if conn is None or lock is None:
-            return
-        conn_id = id(conn)
-        if conn_id in _migrated_tracker_conn_ids:
-            return
-        with lock:
-            if conn_id in _migrated_tracker_conn_ids:
-                return
-            cols = {
-                row[1]
-                for row in conn.execute("PRAGMA table_info(signal_records)").fetchall()
-            }
-            if "signal_time" not in cols:
-                conn.execute("ALTER TABLE signal_records ADD COLUMN signal_time TEXT")
-            if "price_time" not in cols:
-                conn.execute("ALTER TABLE signal_records ADD COLUMN price_time TEXT")
-            if "current_price" not in cols:
-                conn.execute("ALTER TABLE signal_records ADD COLUMN current_price REAL")
-            if "raw_power" not in cols:
-                conn.execute("ALTER TABLE signal_records ADD COLUMN raw_power INTEGER")
-            if "veto_reasons" not in cols:
-                conn.execute("ALTER TABLE signal_records ADD COLUMN veto_reasons TEXT")
-            if "app_regime" not in cols:
-                conn.execute("ALTER TABLE signal_records ADD COLUMN app_regime TEXT")
-            if "schema_version" not in cols:
-                conn.execute("ALTER TABLE signal_records ADD COLUMN schema_version TEXT")
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_signal_records_ticker_id ON signal_records(ticker, id DESC)"
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS overlay_events (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    signal_record_id INTEGER,
-                    ticker TEXT NOT NULL,
-                    event_time TEXT NOT NULL,
-                    verdict TEXT,
-                    overlay_snapshot TEXT NOT NULL,
-                    created_at TEXT DEFAULT (datetime('now'))
-                )
-                """
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_overlay_events_created ON overlay_events(created_at)"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_overlay_events_ticker ON overlay_events(ticker, id DESC)"
-            )
-            conn.commit()
-            _migrated_tracker_conn_ids.add(conn_id)
-
-    def _parse_veto_reasons_json(raw: object) -> Optional[List[str]]:
-        if raw is None:
-            return None
-        if isinstance(raw, list):
-            return [str(x) for x in raw]
-        if isinstance(raw, str):
-            text = raw.strip()
-            if not text:
-                return None
-            try:
-                parsed = json.loads(text)
-                if isinstance(parsed, list):
-                    return [str(x) for x in parsed]
-            except Exception:
-                return None
-        return None
-
-    def _record_tracker_signal_with_meta(
-        tracker: object,
-        payload: dict,
-    ) -> tuple[int, bool]:
-        """Record signal using frozen SignalTrackerStore plus Muse metadata & idempotent dedup.
-
-        Returns (record_id, deduped). Never modifies providers.py.
-        """
-        ticker = normalize_ticker(payload["ticker"])
-        raw_verdict = payload.get("verdict")
-        verdict_norm = str(raw_verdict).strip().upper()[:64] if raw_verdict is not None else ""
-        raw_sig_time = payload.get("signalTime")
-        signal_time = (
-            str(raw_sig_time).strip()[:64]
-            if isinstance(raw_sig_time, str) and raw_sig_time.strip()
-            else now_wib_iso()
+    app.include_router(
+        create_tracker_router(
+            get_service=get_service,
+            verify_api_key=verify_api_key,
+            enforce_api_rate_limit=enforce_api_rate_limit,
+            enforce_overlay_rate_limit=enforce_overlay_rate_limit,
+            validate_ticker=_validate_ticker,
+            tracker_evaluate_lock=tracker_evaluate_lock,
+            prune_overlay_events=_prune_overlay_events,
+            sanitize_error_detail=_sanitize_error_detail,
+            overlay_events_retention_days=_OVERLAY_EVENTS_RETENTION_DAYS,
         )
-        raw_price_time = payload.get("priceTime")
-        price_time = (
-            str(raw_price_time).strip()[:64]
-            if isinstance(raw_price_time, str) and raw_price_time.strip()
-            else None
-        )
-        current_price = safe_float(payload.get("currentPrice"))
-        raw_power_val = payload.get("rawPower")
-        raw_power = int(raw_power_val) if raw_power_val is not None else None
-        raw_veto_reasons = payload.get("vetoReasons")
-        veto_reasons_json = (
-            json.dumps(
-                [str(x)[:_MAX_VETO_REASON_LEN] for x in raw_veto_reasons[:_MAX_VETO_REASONS]],
-                ensure_ascii=False,
-            )
-            if isinstance(raw_veto_reasons, list)
-            else None
-        )
-        raw_app_regime = payload.get("appRegime")
-        if not (isinstance(raw_app_regime, str) and raw_app_regime.strip()):
-            raw_app_regime = payload.get("regime")
-        app_regime = (
-            str(raw_app_regime).strip()[:64]
-            if isinstance(raw_app_regime, str) and raw_app_regime.strip()
-            else None
-        )
-        raw_schema_version = payload.get("schemaVersion")
-        schema_version = (
-            str(raw_schema_version).strip()[:16]
-            if isinstance(raw_schema_version, str) and raw_schema_version.strip()
-            else "1.1"
-        )
-
-        conn = getattr(tracker, "_conn", None)
-        lock = getattr(tracker, "_lock", None)
-        with _tracker_muse_lock:
-            _ensure_tracker_muse_columns(tracker)
-            if conn is not None and lock is not None and price_time is not None:
-                with lock:
-                    latest = conn.execute(
-                        """
-                        SELECT id, COALESCE(UPPER(TRIM(verdict)), ''), COALESCE(price_time, '')
-                        FROM signal_records
-                        WHERE ticker = ?
-                        ORDER BY id DESC
-                        LIMIT 1
-                        """,
-                        (ticker,),
-                    ).fetchone()
-                    if latest is not None and latest[1] == verdict_norm and latest[2] == price_time:
-                        return int(latest[0]), True
-
-            rec_id = tracker.record(payload)  # type: ignore[attr-defined]
-            if conn is not None and lock is not None:
-                with lock:
-                    conn.execute(
-                        """
-                        UPDATE signal_records
-                        SET signal_time = ?,
-                            price_time = ?,
-                            current_price = ?,
-                            raw_power = ?,
-                            veto_reasons = ?,
-                            app_regime = ?,
-                            schema_version = ?
-                        WHERE id = ?
-                        """,
-                        (
-                            signal_time,
-                            price_time,
-                            current_price,
-                            raw_power,
-                            veto_reasons_json,
-                            app_regime,
-                            schema_version,
-                            rec_id,
-                        ),
-                    )
-                    raw_overlay = payload.get("overlaySnapshot")
-                    if isinstance(raw_overlay, str) and raw_overlay.strip():
-                        conn.execute(
-                            """
-                            INSERT INTO overlay_events
-                            (signal_record_id, ticker, event_time, verdict, overlay_snapshot)
-                            VALUES (?, ?, ?, ?, ?)
-                            """,
-                            (
-                                int(rec_id),
-                                ticker,
-                                signal_time,
-                                verdict_norm or None,
-                                raw_overlay.strip()[:2048],
-                            ),
-                        )
-                        conn.execute(
-                            "DELETE FROM overlay_events WHERE created_at < datetime('now', ?)",
-                            (f"-{_OVERLAY_EVENTS_RETENTION_DAYS} days",),
-                        )
-                    conn.commit()
-            return int(rec_id), False
-
-    def _list_tracker_signal_records(
-        tracker: object,
-        *,
-        limit: int = 50,
-        since: Optional[str] = None,
-        status_filter: Optional[str] = None,
-    ) -> List[TrackerSignalRecordDto]:
-        conn = getattr(tracker, "_conn", None)
-        lock = getattr(tracker, "_lock", None)
-        if conn is None or lock is None:
-            return []
-
-        clauses: List[str] = []
-        params: List[object] = []
-        if since and since.strip():
-            clauses.append("COALESCE(signal_time, created_at) >= ?")
-            params.append(since.strip())
-        if status_filter and status_filter.strip():
-            clauses.append("UPPER(status) = ?")
-            params.append(status_filter.strip().upper())
-
-        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = f"""
-            SELECT
-                id,
-                ticker,
-                verdict,
-                power_score,
-                current_price,
-                entry_price,
-                stop_loss,
-                take_profit1,
-                regime,
-                status,
-                COALESCE(signal_time, created_at) AS signal_time,
-                price_time,
-                raw_power,
-                veto_reasons,
-                app_regime,
-                schema_version
-            FROM signal_records
-            {where_sql}
-            ORDER BY id DESC
-            LIMIT ?
-        """
-        params.append(limit)
-        with _tracker_muse_lock:
-            _ensure_tracker_muse_columns(tracker)
-            with lock:
-                rows = conn.execute(sql, tuple(params)).fetchall()
-
-        return [
-            TrackerSignalRecordDto(
-                id=int(r[0]),
-                ticker=str(r[1]),
-                verdict=r[2],
-                powerScore=int(r[3]) if r[3] is not None else None,
-                currentPrice=safe_float(r[4]),
-                entryPrice=safe_float(r[5]),
-                stopLoss=safe_float(r[6]),
-                takeProfit1=safe_float(r[7]),
-                regime=r[8],
-                status=str(r[9] or "PENDING"),
-                signalTime=r[10],
-                priceTime=r[11],
-                rawPower=int(r[12]) if r[12] is not None else None,
-                vetoReasons=_parse_veto_reasons_json(r[13]),
-                appRegime=r[14],
-                schemaVersion=r[15],
-            )
-            for r in rows
-        ]
-
-    @app.get(
-        "/api/tracker/report",
-        response_model=TrackerReportResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
-        tags=["Tracker"],
     )
-    def get_tracker_report(svc: IDXMarketDataService = Depends(get_service)) -> TrackerReportResponse:
-        return TrackerReportResponse(**svc.tracker.report())
-
-    @app.get(
-        "/api/tracker/records",
-        response_model=TrackerRecordsResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
-        tags=["Tracker"],
-    )
-    def get_tracker_records(
-        limit: int = Query(default=50, ge=1, le=500),
-        since: Optional[str] = Query(default=None, max_length=64),
-        status_filter: Optional[str] = Query(default=None, alias="status", max_length=32),
-        svc: IDXMarketDataService = Depends(get_service),
-    ) -> TrackerRecordsResponse:
-        records = _list_tracker_signal_records(
-            svc.tracker,
-            limit=limit,
-            since=since,
-            status_filter=status_filter,
-        )
-        return TrackerRecordsResponse(records=records)
-
-    def _get_tracker_overlay_summary(tracker: object) -> TrackerOverlaySummaryResponse:
-        conn = getattr(tracker, "_conn", None)
-        lock = getattr(tracker, "_lock", None)
-        if conn is None or lock is None:
-            return TrackerOverlaySummaryResponse(
-                schemaVersion="1.0",
-                totalEvents=0,
-                uniqueTickerDayEvents=0,
-                shadowEnforcementMinN=_SHADOW_ENFORCEMENT_MIN_N,
-                isReadyForEnforcement=False,
-                retentionDays=_OVERLAY_EVENTS_RETENTION_DAYS,
-            )
-
-        with _tracker_muse_lock:
-            _ensure_tracker_muse_columns(tracker)
-            with lock:
-                row = conn.execute(
-                    """
-                    SELECT
-                        COUNT(*),
-                        COUNT(
-                            DISTINCT UPPER(TRIM(ticker)) || '|' || substr(
-                                COALESCE(NULLIF(TRIM(event_time), ''), created_at),
-                                1,
-                                10
-                            )
-                        )
-                    FROM overlay_events
-                    """
-                ).fetchone()
-        total_events = int(row[0] or 0) if row is not None else 0
-        unique_ticker_day = int(row[1] or 0) if row is not None else 0
-        return TrackerOverlaySummaryResponse(
-            schemaVersion="1.0",
-            totalEvents=total_events,
-            uniqueTickerDayEvents=unique_ticker_day,
-            shadowEnforcementMinN=_SHADOW_ENFORCEMENT_MIN_N,
-            isReadyForEnforcement=total_events >= _SHADOW_ENFORCEMENT_MIN_N,
-            retentionDays=_OVERLAY_EVENTS_RETENTION_DAYS,
-        )
-
-    @app.get(
-        "/api/tracker/overlay-summary",
-        response_model=TrackerOverlaySummaryResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_overlay_rate_limit)],
-        tags=["Tracker"],
-    )
-    def get_tracker_overlay_summary(
-        svc: IDXMarketDataService = Depends(get_service),
-    ) -> TrackerOverlaySummaryResponse:
-        return _get_tracker_overlay_summary(svc.tracker)
-
-    @app.post(
-        "/api/tracker/record",
-        response_model=TrackerActionResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
-        tags=["Tracker"],
-    )
-    def record_tracker(
-        request: TrackerRecordRequest,
-        svc: IDXMarketDataService = Depends(get_service),
-    ) -> TrackerActionResponse:
-        _validate_ticker(request.ticker)
-        payload = request.model_dump() if hasattr(request, "model_dump") else request.dict()
-        rec_id, deduped = _record_tracker_signal_with_meta(svc.tracker, payload)
-        norm_ticker = normalize_ticker(request.ticker)
-        if deduped:
-            return TrackerActionResponse(
-                status="ok",
-                message=f"Sinyal {norm_ticker} sudah tercatat (#{rec_id}, duplikat dilewati).",
-                updatedCount=0,
-            )
-        return TrackerActionResponse(
-            status="ok",
-            message=f"Sinyal {norm_ticker} tersimpan (#{rec_id}).",
-            updatedCount=1,
-        )
-
-    @app.post(
-        "/api/tracker/evaluate",
-        response_model=TrackerActionResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
-        tags=["Tracker"],
-    )
-    def evaluate_tracker(svc: IDXMarketDataService = Depends(get_service)) -> TrackerActionResponse:
-        if not tracker_evaluate_lock.acquire(blocking=False):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Evaluasi tracker sedang berjalan. Coba lagi setelah selesai.",
-            )
-        try:
-            updated = svc.tracker.evaluate(svc.get_latest_price)
-        finally:
-            tracker_evaluate_lock.release()
-        return TrackerActionResponse(
-            status="ok",
-            message=f"Evaluasi selesai ({updated} sinyal diperbarui).",
-            updatedCount=updated,
-        )
-
     @app.get(
         "/api/v1/corporate-actions/{ticker}",
         response_model=CorporateActionsResponse,
@@ -1788,109 +1010,27 @@ def create_app(
         )
     )
 
-    @app.post(
-        "/api/ai/generate",
-        response_model=AiGenerateResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_ai_rate_limit)],
-        tags=["Gemini AI"],
-    )
-    def ai_generate(
-        request: AiGenerateRequest,
-        gemini: GeminiRestClient = Depends(get_gemini),
-    ) -> AiGenerateResponse:
-        if not gemini.is_configured():
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=UNCONFIGURED_GEMINI_MESSAGE,
-            )
-        if not (request.userPrompt or "").strip():
-            raise HTTPException(
-                status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
-                detail="userPrompt tidak boleh kosong",
-            )
-        try:
-            res = gemini.generate(
-                system_prompt=request.systemPrompt,
-                user_prompt=request.userPrompt,
-                expect_json=request.expectJson,
-                temperature=request.temperature,
-            )
-        except GeminiNotConfiguredError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=str(exc),
-            )
-        except GeminiApiError as exc:
-            logger.warning("Gemini generate failed: %s", _sanitize_error_detail(exc))
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gagal memanggil Gemini API: {_sanitize_error_detail(exc)}",
-            )
-        except Exception as exc:
-            logger.exception("Unexpected error during Gemini generate")
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gagal memanggil Gemini API: {_sanitize_error_detail(exc)}",
-            )
-        return AiGenerateResponse(
-            status="ok",
-            text=res["text"],
-            model=res["model"],
-            geminiConfigured=True,
-        )
 
-    @app.post(
-        "/api/ai/chat",
-        response_model=AiChatResponse,
-        dependencies=[Depends(verify_api_key), Depends(enforce_ai_rate_limit)],
-        tags=["Gemini AI"],
-    )
-    def ai_chat(
-        request: AiChatRequest,
-        gemini: GeminiRestClient = Depends(get_gemini),
-    ) -> AiChatResponse:
-        if not gemini.is_configured():
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=UNCONFIGURED_GEMINI_MESSAGE,
-            )
-        if not (request.message or "").strip():
-            raise HTTPException(
-                status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
-                detail="message tidak boleh kosong",
-            )
-        history_dicts = [{"role": t.role, "text": t.text} for t in request.history]
-        try:
-            res = gemini.chat(
-                system_prompt=request.systemPrompt,
-                history=history_dicts,
-                message=request.message,
-                temperature=request.temperature,
-            )
-        except GeminiNotConfiguredError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=str(exc),
-            )
-        except GeminiApiError as exc:
-            logger.warning("Gemini chat failed: %s", _sanitize_error_detail(exc))
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gagal memanggil Gemini API: {_sanitize_error_detail(exc)}",
-            )
-        except Exception as exc:
-            logger.exception("Unexpected error during Gemini chat")
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gagal memanggil Gemini API: {_sanitize_error_detail(exc)}",
-            )
-        return AiChatResponse(
-            status="ok",
-            reply=res["reply"],
-            model=res["model"],
-            geminiConfigured=True,
+    app.include_router(
+        create_ai_router(
+            get_gemini=get_gemini,
+            verify_api_key=verify_api_key,
+            enforce_ai_rate_limit=enforce_ai_rate_limit,
+            sanitize_error_detail=_sanitize_error_detail,
         )
+    )
 
+    app.include_router(
+        create_cron_alpha_router(
+            admin_job_locks=admin_job_locks,
+            get_service=get_service,
+            get_stockbit=get_stockbit,
+            verify_admin_key=verify_admin_key,
+            enforce_api_rate_limit=enforce_api_rate_limit,
+            safe_int_env=_safe_int_env,
+            sanitize_error_detail=_sanitize_error_detail,
+        )
+    )
     app.include_router(
         create_stockbit_router(
             get_stockbit=get_stockbit,
