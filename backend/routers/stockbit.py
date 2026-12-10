@@ -181,7 +181,7 @@ def _validate_broker_trend_ticker(ticker: str) -> str:
         cleaned = cleaned[:-3]
     if not _BROKER_TREND_TICKER_RE.match(cleaned):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
             detail=f"Ticker IDX tidak valid (harus 4-5 karakter alfanumerik): {ticker}",
         )
     return cleaned
@@ -560,7 +560,7 @@ def create_stockbit_router(
         dev_id = normalize_device_id(x_device_id)
         if server_mode and not dev_id:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
                 detail="Header X-Device-Id wajib diisi saat STOCKBIT_SERVER_SESSION_MODE=true",
             )
         explicit_refresh = (
@@ -641,14 +641,14 @@ def create_stockbit_router(
         raw_token = (request.accessToken or "").strip()
         if not raw_token:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
                 detail="accessToken tidak boleh kosong",
             )
         if is_server_session_mode():
             dev_id = normalize_device_id(x_device_id)
             if not dev_id:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
                     detail="Header X-Device-Id wajib diisi saat STOCKBIT_SERVER_SESSION_MODE=true",
                 )
             return StockbitStatusResponse(
@@ -682,7 +682,7 @@ def create_stockbit_router(
             dev_id = normalize_device_id(x_device_id)
             if not dev_id:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
                     detail="Header X-Device-Id wajib diisi saat STOCKBIT_SERVER_SESSION_MODE=true",
                 )
             return StockbitStatusResponse(**sb.clear_device_session(dev_id))
@@ -840,7 +840,7 @@ def create_stockbit_router(
             sessions=sessions,
         )
         ttl = _broker_trend_cache_ttl()
-        payload = result.dict() if hasattr(result, "dict") else result.model_dump()
+        payload = result.model_dump() if hasattr(result, "model_dump") else result.dict()
         trend_cache.set(cache_key, payload, ttl=ttl)
         return result
 

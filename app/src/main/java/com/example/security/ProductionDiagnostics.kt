@@ -1,5 +1,7 @@
 package com.example.security
 
+import com.example.domain.WibDateFormatters
+
 import android.content.Context
 import android.os.Build
 import android.util.Log
@@ -72,9 +74,7 @@ object ProductionDiagnostics {
     private var lastExperienceMode: String = "UNSET"
 
     private fun nowWib(): String {
-        val sdf = SimpleDateFormat("dd MMM HH:mm:ss 'WIB'", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("Asia/Jakarta")
-        return sdf.format(Date())
+        return WibDateFormatters.get("dd MMM HH:mm:ss 'WIB'").format(Date())
     }
 
     private fun crashlyticsOrNull(): FirebaseCrashlytics? =

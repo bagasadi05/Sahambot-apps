@@ -4,8 +4,10 @@ Wraps ``YahooFinanceProvider`` without modifying ``providers.py`` (preserving th
 ``LIVE_EVAL_V1.1`` freeze). Provides a 3-layer fallback chain when Yahoo Finance
 fails or rate-limits:
 
-1. **Primary (Live Yahoo Finance)**: Unchanged live OHLCV fetch. Every successful
-   fetch persists a snapshot into a WAL-mode SQLite store (``ohlcv_backup.db``).
+1. **Primary (Live Yahoo Finance)**: Unchanged live OHLCV fetch. Successful
+   fetches persist snapshots into a WAL-mode SQLite store (``ohlcv_backup.db``)
+   with write-coalescing and throttled pruning so hot TTL cache hits do not
+   trigger redundant disk writes.
 2. **Optional Free Backup APIs (Fallback-Only)**: Only invoked *after* Yahoo
    Finance fails — never before — with strict daily call budgets and 60-minute
    quota circuit breakers:
@@ -18,6 +20,7 @@ fails or rate-limits:
 
 from __future__ import annotations
 
+import contextvars
 import copy
 import json
 import logging
@@ -44,9 +47,43 @@ from providers import (
 logger = logging.getLogger("sahambot.ohlcv_backup")
 WIB = timezone(timedelta(hours=7))
 
+# Mutable per-request fallback metadata dict populated across FastAPI middleware
+# and sync threadpool endpoints (Starlette copies ContextVar references).
+_REQUEST_FALLBACK_CTX: contextvars.ContextVar[Optional[dict[str, Any]]] = contextvars.ContextVar(
+    "sahambot_ohlcv_fallback_ctx",
+    default=None,
+)
+
+
+def begin_request_fallback_tracking() -> tuple[contextvars.Token[Optional[dict[str, Any]]], dict[str, Any]]:
+    """Attach a fresh mutable fallback tracker dict to the current request context."""
+    tracker: dict[str, Any] = {}
+    token = _REQUEST_FALLBACK_CTX.set(tracker)
+    return token, tracker
+
+
+def end_request_fallback_tracking(token: contextvars.Token[Optional[dict[str, Any]]]) -> None:
+    """Restore previous fallback tracking context."""
+    _REQUEST_FALLBACK_CTX.reset(token)
+
+
+def _record_request_fallback(mode: str, source: str, symbol: str, age_seconds: Optional[float] = None) -> None:
+    tracker = _REQUEST_FALLBACK_CTX.get()
+    if tracker is None:
+        return
+    tracker["mode"] = mode
+    tracker["source"] = source
+    tracker["symbol"] = symbol
+    if age_seconds is not None:
+        tracker["ageSeconds"] = int(round(age_seconds))
+
 
 def _wib_date_str() -> str:
     return datetime.now(WIB).strftime("%Y-%m-%d")
+
+
+def _wib_iso_now() -> str:
+    return datetime.now(WIB).isoformat(timespec="seconds")
 
 
 class _DailyBudgetGate:
@@ -100,17 +137,29 @@ class _DailyBudgetGate:
 
 
 class OhlcvSnapshotStore:
-    """Thread-safe SQLite store for last-known-good OHLCV snapshots."""
+    """Thread-safe SQLite store for last-known-good OHLCV snapshots.
+
+    Uses in-memory write-coalescing (``min_save_interval_seconds``) and throttled
+    eviction (``prune_interval``) to avoid redundant disk writes on TTL cache hits.
+    """
 
     def __init__(
         self,
         db_path: str = "./data/ohlcv_backup.db",
         max_age_seconds: float = 7 * 86400.0,
         max_entries: int = 2048,
+        min_save_interval_seconds: float = 600.0,
+        prune_interval: int = 50,
     ) -> None:
         self.db_path = db_path
         self.max_age_seconds = max(60.0, float(max_age_seconds))
         self.max_entries = max(1, int(max_entries))
+        self.min_save_interval_seconds = max(0.0, float(min_save_interval_seconds))
+        self._prune_interval = max(1, int(prune_interval))
+        self._writes_since_prune = 0
+        self._write_count = 0
+        self._coalesced_skips = 0
+        self._last_saved: dict[str, tuple[float, str, int]] = {}
         self._lock = threading.RLock()
         self._closed = False
 
@@ -141,6 +190,18 @@ class OhlcvSnapshotStore:
                 "CREATE INDEX IF NOT EXISTS idx_ohlcv_snapshots_updated ON ohlcv_snapshots(updated_at)"
             )
             self._conn.commit()
+            row = self._conn.execute("SELECT COUNT(*) FROM ohlcv_snapshots").fetchone()
+            self._approx_entries = int(row[0]) if row else 0
+
+    @property
+    def write_count(self) -> int:
+        with self._lock:
+            return self._write_count
+
+    @property
+    def coalesced_skips(self) -> int:
+        with self._lock:
+            return self._coalesced_skips
 
     def save(
         self,
@@ -150,17 +211,36 @@ class OhlcvSnapshotStore:
         interval: str,
         source: str,
         bars: list[dict[str, Any]],
-    ) -> None:
+        force: bool = False,
+    ) -> bool:
+        """Persist snapshot bars; returns True if written to SQLite, False if skipped/coalesced."""
         if not bars or self._closed:
-            return
+            return False
+        now_mono = time.monotonic()
+        bar_count = len(bars)
+        with self._lock:
+            if self._closed:
+                return False
+            if not force and self.min_save_interval_seconds > 0:
+                prev = self._last_saved.get(snapshot_key)
+                if (
+                    prev is not None
+                    and prev[1] == source
+                    and prev[2] == bar_count
+                    and (now_mono - prev[0]) < self.min_save_interval_seconds
+                ):
+                    self._coalesced_skips += 1
+                    return False
+
         now = time.time()
         try:
             payload = json.dumps(bars, ensure_ascii=False, allow_nan=False)
         except ValueError:
             payload = json.dumps(_sanitize_json_value(bars), ensure_ascii=False, allow_nan=False)
+
         with self._lock:
             if self._closed:
-                return
+                return False
             self._conn.execute(
                 """
                 INSERT INTO ohlcv_snapshots (
@@ -176,24 +256,41 @@ class OhlcvSnapshotStore:
                     bar_count = excluded.bar_count,
                     updated_at = excluded.updated_at
                 """,
-                (snapshot_key, symbol, period, interval, source, payload, len(bars), now),
+                (snapshot_key, symbol, period, interval, source, payload, bar_count, now),
             )
-            row = self._conn.execute("SELECT COUNT(*) FROM ohlcv_snapshots").fetchone()
-            count = int(row[0]) if row else 0
-            if count > self.max_entries:
-                overflow = count - self.max_entries
-                self._conn.execute(
-                    """
-                    DELETE FROM ohlcv_snapshots
-                    WHERE snapshot_key IN (
-                        SELECT snapshot_key FROM ohlcv_snapshots
-                        ORDER BY updated_at ASC
-                        LIMIT ?
-                    )
-                    """,
-                    (overflow,),
+            self._write_count += 1
+            self._writes_since_prune += 1
+            self._approx_entries += 1
+            self._last_saved[snapshot_key] = (now_mono, source, bar_count)
+
+            should_prune = (
+                self._writes_since_prune >= self._prune_interval
+                or (
+                    self.max_entries < self._prune_interval
+                    and self._approx_entries > self.max_entries
                 )
+            )
+            if should_prune:
+                self._writes_since_prune = 0
+                row = self._conn.execute("SELECT COUNT(*) FROM ohlcv_snapshots").fetchone()
+                count = int(row[0]) if row else 0
+                if count > self.max_entries:
+                    overflow = count - self.max_entries
+                    self._conn.execute(
+                        """
+                        DELETE FROM ohlcv_snapshots
+                        WHERE snapshot_key IN (
+                            SELECT snapshot_key FROM ohlcv_snapshots
+                            ORDER BY updated_at ASC
+                            LIMIT ?
+                        )
+                        """,
+                        (overflow,),
+                    )
+                    count = self.max_entries
+                self._approx_entries = count
             self._conn.commit()
+            return True
 
     def load(
         self,
@@ -402,6 +499,9 @@ class ResilientYahooProvider:
         self._backup_api_hits = 0
         self._snapshot_fallback_hits = 0
         self._failures = 0
+        self._last_fallback_symbol: Optional[str] = None
+        self._last_fallback_origin: Optional[str] = None
+        self._last_fallback_at_wib: Optional[str] = None
 
     def __getattr__(self, item: str) -> Any:
         # Delegate _client, _ensure_crumb, fetch_fundamentals, fetch_corporate_actions, etc.
@@ -456,6 +556,10 @@ class ResilientYahooProvider:
                 if backup_bars:
                     with self._stats_lock:
                         self._backup_api_hits += 1
+                        self._last_fallback_symbol = symbol
+                        self._last_fallback_origin = backup_client.name
+                        self._last_fallback_at_wib = _wib_iso_now()
+                    _record_request_fallback("backup_api", backup_client.name, symbol)
                     self.cache.set(cache_key, backup_bars, ttl=max(ttl, 300.0))
                     if self._snapshot_store is not None:
                         try:
@@ -466,6 +570,7 @@ class ResilientYahooProvider:
                                 interval=interval,
                                 source=backup_client.name,
                                 bars=backup_bars,
+                                force=True,
                             )
                         except Exception as snap_exc:
                             logger.debug("Ignoring backup snapshot save error for %s: %s", symbol, snap_exc)
@@ -495,6 +600,10 @@ class ResilientYahooProvider:
                 snap_bars, snap_source, age_sec = snap
                 with self._stats_lock:
                     self._snapshot_fallback_hits += 1
+                    self._last_fallback_symbol = symbol
+                    self._last_fallback_origin = f"snapshot:{snap_source}"
+                    self._last_fallback_at_wib = _wib_iso_now()
+                _record_request_fallback("snapshot", snap_source, symbol, age_seconds=age_sec)
                 self.cache.set(cache_key, snap_bars, ttl=self._stale_cache_ttl)
                 logger.warning(
                     "Serving stale-while-error OHLCV snapshot for %s (origin=%s, age=%.0fs, bars=%d)",
@@ -520,6 +629,11 @@ class ResilientYahooProvider:
                 "snapshotFallbackHits": self._snapshot_fallback_hits,
                 "failures": self._failures,
                 "storedSnapshots": self._snapshot_store.count() if self._snapshot_store else 0,
+                "snapshotWrites": self._snapshot_store.write_count if self._snapshot_store else 0,
+                "coalescedSkips": self._snapshot_store.coalesced_skips if self._snapshot_store else 0,
+                "lastFallbackSymbol": self._last_fallback_symbol,
+                "lastFallbackOrigin": self._last_fallback_origin,
+                "lastFallbackAtWib": self._last_fallback_at_wib,
             }
         if self._eodhd_backup is not None:
             stats["eodhdBackup"] = self._eodhd_backup.status()

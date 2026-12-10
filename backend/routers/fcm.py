@@ -135,7 +135,7 @@ def create_fcm_router(
         token = (request.token or "").strip()
         if not token:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
                 detail="Token FCM tidak boleh kosong",
             )
         fcm.token_store.register(

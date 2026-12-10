@@ -41,8 +41,7 @@ object IdxMarketHours {
     )
 
     fun formatDateWib(millis: Long = System.currentTimeMillis()): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = wibTimeZone }
-        return sdf.format(millis)
+        return WibDateFormatters.get("yyyy-MM-dd", wibTimeZone).format(millis)
     }
 
     fun isHolidayWib(dateWib: String): Boolean = idxHolidays.contains(dateWib.trim())
@@ -61,10 +60,7 @@ object IdxMarketHours {
 
     fun parseDateWibMillis(dateWib: String): Long? {
         return runCatching {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-                timeZone = wibTimeZone
-                isLenient = false
-            }
+            val sdf = WibDateFormatters.get("yyyy-MM-dd", wibTimeZone, lenient = false)
             sdf.parse(dateWib.trim())?.time
         }.getOrNull()
     }

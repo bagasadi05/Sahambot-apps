@@ -257,9 +257,7 @@ object ExecutionJournalExporter {
         extractMonthPrefix(trade.buyDateWib)?.let { return it }
         if (trade.closedAt > 0L) {
             return runCatching {
-                SimpleDateFormat("yyyy-MM", Locale.US).apply {
-                    timeZone = WIB_TIMEZONE
-                }.format(Date(trade.closedAt))
+                WibDateFormatters.get("yyyy-MM", WIB_TIMEZONE).format(Date(trade.closedAt))
             }.getOrDefault("Unknown")
         }
         return "Unknown"

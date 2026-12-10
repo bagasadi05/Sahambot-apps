@@ -1,5 +1,7 @@
 package com.example.data.backup
 
+import com.example.domain.WibDateFormatters
+
 import android.content.Context
 import android.net.Uri
 import com.example.data.local.AppThemeMode
@@ -449,8 +451,6 @@ object LocalBackupManager {
     }
 
     private fun currentWibStamp(): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm 'WIB'", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("Asia/Jakarta")
-        return sdf.format(Date())
+        return WibDateFormatters.get("yyyy-MM-dd HH:mm 'WIB'").format(Date())
     }
 }

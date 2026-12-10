@@ -256,5 +256,81 @@ class TestOhlcvBackup(unittest.TestCase):
                     self.assertEqual(body["ohlcvBackup"]["storedSnapshots"], 0)
 
 
+    def test_write_coalescing_skips_redundant_disk_writes(self) -> None:
+        cache = TTLCache(default_ttl=60.0)
+        store = OhlcvSnapshotStore(db_path=":memory:", min_save_interval_seconds=600.0)
+        yahoo = _FakeYahoo(cache, bars=_sample_bars(9200.0))
+        provider = ResilientYahooProvider(yahoo=yahoo, snapshot_store=store)
+        try:
+            for _ in range(3):
+                provider.fetch_ohlcv("BBCA", period="1y", interval="1d")
+            self.assertEqual(store.write_count, 1)
+            self.assertEqual(store.coalesced_skips, 2)
+            stats = provider.backup_stats()
+            self.assertEqual(stats["snapshotWrites"], 1)
+            self.assertEqual(stats["coalescedSkips"], 2)
+        finally:
+            provider.close()
+
+    def test_throttled_pruning_enforces_max_entries(self) -> None:
+        store = OhlcvSnapshotStore(
+            db_path=":memory:",
+            max_entries=3,
+            min_save_interval_seconds=0.0,
+            prune_interval=2,
+        )
+        try:
+            for idx in range(6):
+                store.save(
+                    f"yf:ohlcv:T{idx}.JK:1y:1d",
+                    f"T{idx}.JK",
+                    "1y",
+                    "1d",
+                    "yahoo_finance",
+                    _sample_bars(1000.0 + idx),
+                )
+            self.assertLessEqual(store.count(), 3)
+        finally:
+            store.close()
+
+    def test_fallback_response_headers_emitted_on_snapshot_hit(self) -> None:
+        from providers import IDXMarketDataService
+
+        cache = TTLCache(default_ttl=60.0)
+        store = OhlcvSnapshotStore(db_path=":memory:")
+        # Pre-seed a 210-bar IHSG snapshot so get_regime() computes cleanly
+        bars = [
+            {
+                "timestamp": f"2026-01-{(i % 28) + 1:02d}",
+                "open": 7000.0 + i,
+                "high": 7050.0 + i,
+                "low": 6950.0 + i,
+                "close": 7020.0 + i,
+                "volume": 100_000_000,
+            }
+            for i in range(210)
+        ]
+        store.save("yf:ohlcv:^JKSE:1y:1d", "^JKSE", "1y", "1d", "yahoo_finance", bars, force=True)
+        resilient = ResilientYahooProvider(
+            yahoo=_FakeYahoo(cache, fail=True),
+            snapshot_store=store,
+        )
+        svc = IDXMarketDataService(cache=cache, yahoo=resilient)
+        with mock.patch.dict(os.environ, {"SAHAMBOT_API_KEY": "hdr-key"}, clear=False):
+            app = create_app(service=svc)
+            with TestClient(app) as client:
+                resp = client.get("/api/regime", headers={"X-API-Key": "hdr-key"})
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.headers.get("X-OHLCV-Fallback"), "snapshot")
+                self.assertEqual(resp.headers.get("X-OHLCV-Fallback-Source"), "yahoo_finance")
+                self.assertIsNotNone(resp.headers.get("X-OHLCV-Fallback-Age"))
+
+    def test_dockerfile_copies_ohlcv_backup_module(self) -> None:
+        dockerfile_path = os.path.join(os.path.dirname(__file__), "Dockerfile")
+        with open(dockerfile_path, "r", encoding="utf-8") as fh:
+            content = fh.read()
+        self.assertIn("ohlcv_backup.py", content)
+        self.assertIn("OHLCV_BACKUP_SQLITE_PATH", content)
+
 if __name__ == "__main__":
     unittest.main()

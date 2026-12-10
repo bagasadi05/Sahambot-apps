@@ -59,6 +59,9 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -100,6 +103,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.AiUiState
 import com.example.data.local.DataSourceMode
 import com.example.data.local.UserSettings
+import com.example.data.remote.DynamicServerClient
 import com.example.domain.AssistantStockDirective
 import com.example.domain.BandarOverlayEvaluator
 import com.example.domain.BandarOverlayResult
@@ -738,6 +742,7 @@ fun SahamBotApp(
                             WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
                         ),
                         topBar = {
+                            Column {
                             SahamBotTopBarSlot(
                                 currentTab = currentTab,
                                 showSettingsScreen = showSettingsScreen,
@@ -758,6 +763,8 @@ fun SahamBotApp(
                                 refreshMarketOverview = refreshMarketOverview,
                                 onSettingsClick = navigateToSettings
                             )
+                            OhlcvFallbackBannerSlot()
+                            }
                         },
                         bottomBar = {
                             if (!showSettingsScreen) {
@@ -1905,4 +1912,38 @@ private fun SettingsTabSlot(
         initialExpandServerStockbit = expandServerStockbitOnSettingsOpen,
         modifier = modifier
     )
+}
+
+@Composable
+private fun OhlcvFallbackBannerSlot() {
+    val notice by DynamicServerClient.ohlcvFallbackNotice.collectAsState()
+    val text = notice ?: return
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = { DynamicServerClient.clearOhlcvFallbackNotice() },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    text = "Tutup",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+    }
 }

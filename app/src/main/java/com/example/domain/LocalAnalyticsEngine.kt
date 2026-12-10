@@ -62,7 +62,7 @@ object LocalAnalyticsEngine {
         if (timestampsSec.isNullOrEmpty() || opens == null || highs == null || lows == null || closes == null) {
             return emptyList()
         }
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = jakartaTz }
+        val sdf = WibDateFormatters.get("yyyy-MM-dd", jakartaTz)
         val count = minOf(timestampsSec.size, opens.size, highs.size, lows.size, closes.size)
         val byDate = LinkedHashMap<String, RawBar>()
 
@@ -92,7 +92,7 @@ object LocalAnalyticsEngine {
 
     fun detectIsIntradayBar(lastBarDateIso: String?, nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (lastBarDateIso.isNullOrBlank()) return false
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = jakartaTz }
+        val sdf = WibDateFormatters.get("yyyy-MM-dd", jakartaTz)
         val todayWib = sdf.format(Date(nowMillis))
         if (lastBarDateIso != todayWib) return false
 

@@ -1,5 +1,7 @@
 package com.example.data.repository
 
+import com.example.domain.WibDateFormatters
+
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -327,9 +329,7 @@ class StockRepository(
     }
 
     private fun currentWibStamp(): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm 'WIB'", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("Asia/Jakarta")
-        return sdf.format(Date())
+        return WibDateFormatters.get("yyyy-MM-dd HH:mm 'WIB'").format(Date())
     }
 
     suspend fun saveDataSourceMode(mode: DataSourceMode) {

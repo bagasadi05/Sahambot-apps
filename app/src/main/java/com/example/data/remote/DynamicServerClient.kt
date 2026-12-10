@@ -9,6 +9,9 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.net.UnknownServiceException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import javax.net.ssl.SSLException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -25,7 +28,14 @@ class ApiDiagnosticException(
 ) : Exception(message, cause)
 
 object DynamicServerClient {
-    private const val COLD_START_RETRY_DELAY_MS = 2_000L
+    private const val COLD_START_RETRY_DELAY_MS = 2_500L
+
+    private val _ohlcvFallbackNotice = MutableStateFlow<String?>(null)
+    val ohlcvFallbackNotice: StateFlow<String?> = _ohlcvFallbackNotice.asStateFlow()
+
+    fun clearOhlcvFallbackNotice() {
+        _ohlcvFallbackNotice.value = null
+    }
 
     val moshi: Moshi by lazy {
         Moshi.Builder()
@@ -42,23 +52,89 @@ object DynamicServerClient {
             .build()
     }
 
-    private val coldStartRetryInterceptor = Interceptor { chain ->
+    internal fun buildColdStartRetryInterceptor(
+        retryDelayMs: Long = COLD_START_RETRY_DELAY_MS
+    ): Interceptor = Interceptor { chain ->
         val request = chain.request()
-        val firstResponse = chain.proceed(request)
-        if (request.method.equals("GET", ignoreCase = true) &&
-            (firstResponse.code == 502 || firstResponse.code == 503)
-        ) {
+        val isGet = request.method.equals("GET", ignoreCase = true)
+        val firstResponse = try {
+            chain.proceed(request)
+        } catch (ioe: IOException) {
+            if (isGet && (ioe is SocketTimeoutException || ioe is ConnectException)) {
+                if (retryDelayMs > 0L) {
+                    try {
+                        Thread.sleep(retryDelayMs)
+                    } catch (ie: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IOException("Permintaan dibatalkan saat menunggu server bangun.", ie)
+                    }
+                }
+                return@Interceptor chain.proceed(request)
+            }
+            throw ioe
+        }
+        if (isGet && (firstResponse.code == 502 || firstResponse.code == 503)) {
             firstResponse.close()
-            try {
-                Thread.sleep(COLD_START_RETRY_DELAY_MS)
-            } catch (ie: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw IOException("Permintaan dibatalkan saat menunggu server bangun.", ie)
+            if (retryDelayMs > 0L) {
+                try {
+                    Thread.sleep(retryDelayMs)
+                } catch (ie: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IOException("Permintaan dibatalkan saat menunggu server bangun.", ie)
+                }
             }
             return@Interceptor chain.proceed(request)
         }
         firstResponse
     }
+
+    private val coldStartRetryInterceptor = buildColdStartRetryInterceptor()
+
+    internal fun buildOhlcvFallbackInterceptor(): Interceptor = Interceptor { chain ->
+        val request = chain.request()
+        val response = chain.proceed(request)
+        if (response.isSuccessful) {
+            val mode = response.header("X-OHLCV-Fallback")?.trim().orEmpty()
+            val path = request.url.encodedPath
+            if (mode.isNotEmpty()) {
+                val source = response.header("X-OHLCV-Fallback-Source")?.trim().orEmpty()
+                val ageSec = response.header("X-OHLCV-Fallback-Age")?.trim()?.toLongOrNull()
+                _ohlcvFallbackNotice.value = formatFallbackNotice(mode, source, ageSec)
+            } else if (
+                path.startsWith("/api/regime") ||
+                path.startsWith("/api/screener") ||
+                path.startsWith("/api/stocks/")
+            ) {
+                _ohlcvFallbackNotice.value = null
+            }
+        }
+        response
+    }
+
+    internal fun formatFallbackNotice(mode: String, source: String, ageSeconds: Long?): String {
+        val ageLabel = when {
+            ageSeconds == null -> null
+            ageSeconds < 60L -> "< 1 mnt lalu"
+            ageSeconds < 3600L -> "${ageSeconds / 60L} mnt lalu"
+            ageSeconds < 86_400L -> "${ageSeconds / 3600L} jam lalu"
+            else -> "${ageSeconds / 86_400L} hari lalu"
+        }
+        return when (mode.lowercase()) {
+            "snapshot" -> if (ageLabel != null) {
+                "Mode cadangan: snapshot OHLCV ($ageLabel)"
+            } else {
+                "Mode cadangan: snapshot OHLCV terakhir"
+            }
+            "backup_api" -> if (source.isNotBlank()) {
+                "Mode cadangan: sumber $source"
+            } else {
+                "Mode cadangan: API OHLCV alternatif"
+            }
+            else -> "Mode cadangan OHLCV aktif"
+        }
+    }
+
+    private val ohlcvFallbackInterceptor = buildOhlcvFallbackInterceptor()
 
     @Volatile
     private var failoverBaseUrl: String? = null
@@ -205,6 +281,7 @@ object DynamicServerClient {
         }
         val okHttp = okHttpBuilder
             .addInterceptor(coldStartRetryInterceptor)
+            .addInterceptor(ohlcvFallbackInterceptor)
             .addInterceptor(logging)
             .build()
 

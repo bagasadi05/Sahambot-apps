@@ -1,5 +1,7 @@
 package com.example.data.remote
 
+import com.example.domain.WibDateFormatters
+
 import com.example.domain.ForensicQualityEvaluator
 import com.example.domain.RawBar
 import com.squareup.moshi.JsonClass
@@ -429,7 +431,7 @@ object YahooFinanceMapper {
         val adjCloses = result.indicators.adjclose?.firstOrNull()?.adjclose
 
         val pattern = if (includeTimeInTimestamp) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd"
-        val sdf = SimpleDateFormat(pattern, Locale.US).apply { timeZone = jakartaTz }
+        val sdf = WibDateFormatters.get(pattern, jakartaTz)
         val count = minOf(timestamps.size, opens.size, highs.size, lows.size, closes.size)
         val deduplicated = LinkedHashMap<String, OhlcvCandle>()
 
@@ -557,7 +559,7 @@ object YahooFinanceMapper {
 
     fun toCorporateActions(result: YahooChartResult): List<CorporateActionItem> {
         val events = result.events ?: return emptyList()
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = jakartaTz }
+        val sdf = WibDateFormatters.get("yyyy-MM-dd", jakartaTz)
         val list = mutableListOf<CorporateActionItem>()
 
         events.dividends?.values?.forEach { div ->
@@ -600,7 +602,7 @@ object YahooFinanceMapper {
     }
 
     fun toNewsArticles(items: List<YahooNewsItem>): List<StockNewsArticle> {
-        val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm 'WIB'", Locale.US).apply { timeZone = jakartaTz }
+        val sdf = WibDateFormatters.get("dd MMM yyyy, HH:mm 'WIB'", jakartaTz)
         return items.mapNotNull { item ->
             val title = item.title?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val link = item.link?.trim()?.takeIf {
@@ -693,7 +695,7 @@ object YahooFinanceMapper {
 
             val periodLabel = stmt.endDate?.fmt?.takeIf { it.isNotBlank() }
                 ?: stmt.endDate?.raw?.let { epoch ->
-                    SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = jakartaTz }
+                    WibDateFormatters.get("yyyy-MM-dd", jakartaTz)
                         .format(Date(epoch.toLong() * 1000L))
                 }
                 ?: "Q-${index + 1}"
@@ -908,7 +910,7 @@ object YahooFinanceMapper {
             else -> "UNAVAILABLE"
         }
 
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'+07:00'", Locale.US).apply { timeZone = jakartaTz }
+        val sdf = WibDateFormatters.get("yyyy-MM-dd'T'HH:mm:ss'+07:00'", jakartaTz)
         return ForensicFundamentalDto(
             schemaVersion = "1.0",
             ticker = cleanTicker,
@@ -1098,7 +1100,7 @@ object YahooFinanceMapper {
         if (rawValue == null) return null
         val epochSec = rawValue.raw?.takeIf { it.isFinite() && it > 0.0 }?.toLong()
         if (epochSec != null) {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = jakartaTz }
+            val sdf = WibDateFormatters.get("yyyy-MM-dd", jakartaTz)
             return sdf.format(Date(epochSec * 1000L))
         }
         val fmt = rawValue.fmt?.trim().orEmpty()
@@ -1109,7 +1111,7 @@ object YahooFinanceMapper {
     }
 
     private fun formatIsoWibNow(): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'+07:00'", Locale.US).apply { timeZone = jakartaTz }
+        val sdf = WibDateFormatters.get("yyyy-MM-dd'T'HH:mm:ss'+07:00'", jakartaTz)
         return sdf.format(Date())
     }
 }

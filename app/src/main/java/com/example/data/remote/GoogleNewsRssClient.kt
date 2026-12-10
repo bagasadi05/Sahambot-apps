@@ -1,5 +1,7 @@
 package com.example.data.remote
 
+import com.example.domain.WibDateFormatters
+
 import com.example.domain.RawNewsArticle
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
@@ -138,9 +140,7 @@ class GoogleNewsRssClient(
             )
             for ((p, tz) in patterns) {
                 val parsed = runCatching {
-                    SimpleDateFormat(p, Locale.US).apply {
-                        if (tz != null) timeZone = tz
-                    }.parse(raw.trim())?.time
+                    WibDateFormatters.get(p, tz ?: java.util.TimeZone.getDefault()).parse(raw.trim())?.time
                 }.getOrNull()
                 if (parsed != null) return parsed
             }

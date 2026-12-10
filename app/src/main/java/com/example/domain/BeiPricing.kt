@@ -319,9 +319,7 @@ object BeiPricing {
     }
 
     fun currentWibDateIso(): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("Asia/Jakarta")
-        return sdf.format(Date())
+        return WibDateFormatters.get("yyyy-MM-dd").format(Date())
     }
 
     fun isDayOrderExpired(orderDateIso: String, todayWibIso: String = currentWibDateIso()): Boolean {

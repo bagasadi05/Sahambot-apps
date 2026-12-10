@@ -93,9 +93,7 @@ object MuseSignalDispatcher {
      * Compatible with Android API 24+.
      */
     fun formatWibIso(epochMillis: Long = System.currentTimeMillis()): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("Asia/Jakarta")
-        }
+        val sdf = WibDateFormatters.get("yyyy-MM-dd'T'HH:mm:ss")
         return "${sdf.format(Date(epochMillis))}+07:00"
     }
 
@@ -104,9 +102,7 @@ object MuseSignalDispatcher {
      * Compatible with Android API 24+.
      */
     fun formatWibDisplay(epochMillis: Long): String {
-        val sdf = SimpleDateFormat("dd MMM HH:mm 'WIB'", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("Asia/Jakarta")
-        }
+        val sdf = WibDateFormatters.get("dd MMM HH:mm 'WIB'")
         return sdf.format(Date(epochMillis))
     }
 

@@ -29,7 +29,11 @@ from pydantic import BaseModel, Field
 
 from cache import create_cache
 from fcm import FcmPushClient
-from ohlcv_backup import create_resilient_yahoo_provider
+from ohlcv_backup import (
+    begin_request_fallback_tracking,
+    create_resilient_yahoo_provider,
+    end_request_fallback_tracking,
+)
 from gemini_ai import (
     GeminiApiError,
     GeminiNotConfiguredError,
@@ -554,7 +558,7 @@ def _validate_ticker(ticker: str) -> str:
     cleaned = ticker.strip()
     if not _TICKER_RE.match(cleaned):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
             detail=f"Ticker tidak valid: {ticker}",
         )
     return normalize_ticker(cleaned)
@@ -1053,6 +1057,21 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def _ohlcv_fallback_header_middleware(request: Request, call_next):
+        token, tracker = begin_request_fallback_tracking()
+        try:
+            response = await call_next(request)
+        finally:
+            end_request_fallback_tracking(token)
+        if tracker.get("mode"):
+            response.headers["X-OHLCV-Fallback"] = str(tracker["mode"])
+            if tracker.get("source"):
+                response.headers["X-OHLCV-Fallback-Source"] = str(tracker["source"])
+            if tracker.get("ageSeconds") is not None:
+                response.headers["X-OHLCV-Fallback-Age"] = str(tracker["ageSeconds"])
+        return response
 
     app.state.market_service = market_service
     app.state.fcm_client = push_client
@@ -1681,7 +1700,7 @@ def create_app(
         svc: IDXMarketDataService = Depends(get_service),
     ) -> TrackerActionResponse:
         _validate_ticker(request.ticker)
-        payload = request.dict() if hasattr(request, "dict") else request.model_dump()
+        payload = request.model_dump() if hasattr(request, "model_dump") else request.dict()
         rec_id, deduped = _record_tracker_signal_with_meta(svc.tracker, payload)
         norm_ticker = normalize_ticker(request.ticker)
         if deduped:
@@ -1786,7 +1805,7 @@ def create_app(
             )
         if not (request.userPrompt or "").strip():
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
                 detail="userPrompt tidak boleh kosong",
             )
         try:
@@ -1837,7 +1856,7 @@ def create_app(
             )
         if not (request.message or "").strip():
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
                 detail="message tidak boleh kosong",
             )
         history_dicts = [{"role": t.role, "text": t.text} for t in request.history]

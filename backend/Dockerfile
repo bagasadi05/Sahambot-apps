@@ -6,16 +6,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CACHE_BACKEND=sqlite \
     CACHE_SQLITE_PATH=/app/data/cache.db \
     TRACKER_SQLITE_PATH=/app/data/tracker.db \
-    ALPHA_DB_PATH=/app/data/alpha.db
+    ALPHA_DB_PATH=/app/data/alpha.db \
+    OHLCV_BACKUP_SQLITE_PATH=/app/data/ohlcv_backup.db
 
 WORKDIR /app
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY cache.py idx_universe.py providers.py main.py ./
+COPY cache.py idx_universe.py providers.py ohlcv_backup.py main.py ./
 COPY fcm.py ./
-COPY gemini_ai.py stockbit_provider.py ohlcv_backup.py ./
+COPY gemini_ai.py stockbit_provider.py ./
 COPY alpha/ ./alpha/
 COPY routers/ ./routers/
 RUN mkdir -p /app/data && adduser --disabled-password --gecos "" appuser && chown -R appuser:appuser /app

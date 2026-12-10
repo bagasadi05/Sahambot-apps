@@ -53,7 +53,7 @@ def _validate_single_ticker(ticker: str) -> str:
     cleaned = ticker.strip()
     if not _TICKER_RE.match(cleaned):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
             detail=f"Ticker tidak valid: {ticker}",
         )
     return normalize_ticker(cleaned)
@@ -63,7 +63,7 @@ def _validate_admin_tickers(raw_tickers: List[str], max_count: int = _MAX_ADMIN_
     """Validate and deduplicate admin request tickers, enforcing a hard cap."""
     if len(raw_tickers) > max_count:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
             detail=f"Maksimal {max_count} ticker per permintaan (diterima {len(raw_tickers)})",
         )
     validated: List[str] = []
@@ -131,7 +131,7 @@ def create_admin_router(
         period = (req.period or "").strip()
         if period not in _VALID_ADMIN_PERIODS:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
                 detail=f"Period tidak valid: {req.period!r}. Pilih salah satu: {sorted(_VALID_ADMIN_PERIODS)}",
             )
         tickers = _validate_admin_tickers(req.tickers) if req.tickers else _default_syariah_core_tickers(60)
@@ -211,7 +211,7 @@ def create_admin_router(
         period = (req.period or "").strip()
         if period not in _VALID_ADMIN_PERIODS:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
                 detail=f"Period tidak valid: {req.period!r}. Pilih salah satu: {sorted(_VALID_ADMIN_PERIODS)}",
             )
         scan_lim = safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1, maximum=_MAX_ADMIN_TICKERS)

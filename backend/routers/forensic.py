@@ -140,7 +140,7 @@ def validate_strict_idx_ticker(ticker: str) -> str:
         cleaned = cleaned[:-3]
     if not _STRICT_IDX_TICKER_RE.match(cleaned):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=getattr(status, "HTTP_422_UNPROCESSABLE_CONTENT", 422),
             detail=f"Ticker IDX tidak valid (harus 4-5 karakter alfanumerik): {ticker}",
         )
     return cleaned
@@ -720,7 +720,7 @@ def create_forensic_router(
             logger.warning("Forensic Yahoo quoteSummary fetch failed for %s: %s", norm, exc)
 
         result = build_forensic_response(norm, svc, yahoo_result=yahoo_result)
-        payload = result.dict() if hasattr(result, "dict") else result.model_dump()
+        payload = result.model_dump() if hasattr(result, "model_dump") else result.dict()
         # Cache COMPLETE/PARTIAL for 24h; avoid pinning transient UNAVAILABLE for 24h (short 5m TTL)
         ttl = FORENSIC_CACHE_TTL_SECONDS if result.dataStatus != "UNAVAILABLE" else 300.0
         svc.cache.set(cache_key, payload, ttl=ttl)
@@ -749,7 +749,7 @@ def create_forensic_router(
             logger.warning("Calendar Yahoo quoteSummary fetch failed for %s: %s", norm, exc)
 
         result = build_calendar_response(norm, svc, yahoo_result=yahoo_result)
-        payload = result.dict() if hasattr(result, "dict") else result.model_dump()
+        payload = result.model_dump() if hasattr(result, "model_dump") else result.dict()
         # Cache COMPLETE/PARTIAL for 12h; avoid pinning transient UNAVAILABLE for 12h (short 5m TTL)
         ttl = CALENDAR_CACHE_TTL_SECONDS if result.dataStatus != "UNAVAILABLE" else 300.0
         svc.cache.set(cache_key, payload, ttl=ttl)

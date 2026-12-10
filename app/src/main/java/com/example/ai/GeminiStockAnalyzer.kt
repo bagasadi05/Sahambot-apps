@@ -1,5 +1,7 @@
 package com.example.ai
 
+import com.example.domain.WibDateFormatters
+
 import android.util.Log
 import com.example.data.local.DataSourceMode
 import com.example.data.local.PortfolioPositionEntity
@@ -2517,8 +2519,6 @@ class GeminiStockAnalyzer {
     }
 
     private fun nowWibLabel(): String {
-        val sdf = SimpleDateFormat("HH:mm 'WIB'", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("Asia/Jakarta")
-        return sdf.format(Date())
+        return WibDateFormatters.get("HH:mm 'WIB'").format(Date())
     }
 }
