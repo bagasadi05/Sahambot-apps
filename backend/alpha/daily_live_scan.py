@@ -290,6 +290,21 @@ def run_daily_live_scan(
     except Exception as exc:
         stats["errors"].append(f"warehouse: {exc}")
 
+    # Fase 2 Additive ML Shadow Mode scoring (strictly parallel, zero-touch on frozen v1 signals)
+    if os.getenv("ML_SHADOW_ENABLED", "true").strip().lower() in {"1", "true", "yes"}:
+        try:
+            from alpha.ml_shadow import run_ml_shadow_scoring
+
+            sh_stats = run_ml_shadow_scoring(tickers, db_path=db_path)
+            stats["ml_shadow"] = {
+                "status": sh_stats.get("status"),
+                "scored": sh_stats.get("scored", 0),
+                "model_version": sh_stats.get("model_version"),
+                "outcomes_matured": sh_stats.get("outcomes_matured", 0),
+            }
+        except Exception as exc:
+            stats["errors"].append(f"ml_shadow: {exc}")
+
     finished_at = datetime.now(WIB_TZ).isoformat(timespec="seconds")
     with tx(db_path) as conn:
         conn.execute(

@@ -177,4 +177,39 @@ def create_cron_alpha_router(
         finally:
             lock.release()
 
+    @router.post(
+        "/api/cron/ml-shadow-run",
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
+    )
+    def cron_ml_shadow_run(
+        limit: int = Query(default=120, ge=1, le=_MAX_CRON_TICKERS),
+    ) -> Dict[str, Any]:
+        """Run Fase 2 zero-dependency LightGBM Shadow Mode scoring on cached alpha.db bars."""
+        lock = admin_job_locks.setdefault("ml-shadow", threading.Lock())
+        if not lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Job 'ml-shadow' sedang berjalan. Tunggu sampai selesai.",
+            )
+        try:
+            from alpha.ml_shadow import run_ml_shadow_scoring
+
+            tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:limit]
+            res = run_ml_shadow_scoring(tickers_live)
+            return {
+                "status": "ok",
+                "job": "ml-shadow-run",
+                "tickersChecked": len(tickers_live),
+                "serverTimeWib": now_wib_iso(),
+                "result": res,
+            }
+        except Exception as exc:
+            logger.exception("Cron ml-shadow-run failed")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal menjalankan ml-shadow-run: {sanitize_error_detail(exc)}",
+            )
+        finally:
+            lock.release()
+
     return router

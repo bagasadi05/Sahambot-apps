@@ -27,6 +27,7 @@ ADMIN_JOB_NAMES = (
     "paper-fills",
     "live-scan",
     "warehouse-sync",
+    "ml-shadow",
 )
 
 
