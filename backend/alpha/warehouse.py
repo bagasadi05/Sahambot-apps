@@ -213,44 +213,117 @@ def _persist_broker_flow_row(
         return cur.rowcount > 0
 
 
-def _extract_stockbit_broker_lists(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Optional[float]]:
-    """Extract normalized buyers/sellers & total value from a cached Stockbit enrichment payload."""
-    bs = payload.get("brokerSummary") or payload.get("broker_summary") or {}
-    if not isinstance(bs, dict):
-        return [], [], None
-    raw_buyers = bs.get("topBuyers") or bs.get("buyers") or []
-    raw_sellers = bs.get("topSellers") or bs.get("sellers") or []
+def _normalize_broker_kind(raw_kind: Any) -> str:
+    """Normalize Indonesian & English Stockbit/IPOT broker types to foreign/bumn/local/unknown."""
+    val = str(raw_kind or "").strip().lower()
+    if val in {"foreign", "asing", "f"}:
+        return "foreign"
+    if val in {"bumn", "pemerintah", "government", "gov"}:
+        return "bumn"
+    if val in {"local", "lokal", "domestic", "d"}:
+        return "local"
+    return "unknown"
+
+
+def _safe_abs_float(raw: Any) -> Optional[float]:
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if v != v:  # NaN guard
+        return None
+    return abs(v)
+
+
+def _extract_stockbit_broker_lists(
+    payload: dict[str, Any],
+    *,
+    fallback_total_value: Optional[float] = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Optional[float]]:
+    """Extract normalized buyers/sellers & total value from a cached Stockbit enrichment payload.
+
+    Supports both the live `StockbitProvider.get_enrichment` schema (`payload["bandar"]["brokersBuy"]` /
+    `brokersSell`) and legacy `brokerSummary.topBuyers`/`topSellers` shapes.
+    """
+    bandar = payload.get("bandar") if isinstance(payload.get("bandar"), dict) else {}
+    legacy_bs = payload.get("brokerSummary") or payload.get("broker_summary") or {}
+    if not isinstance(legacy_bs, dict):
+        legacy_bs = {}
+
+    raw_buyers = (
+        bandar.get("brokersBuy")
+        or bandar.get("topBuyers")
+        or legacy_bs.get("topBuyers")
+        or legacy_bs.get("buyers")
+        or legacy_bs.get("brokersBuy")
+        or []
+    )
+    raw_sellers = (
+        bandar.get("brokersSell")
+        or bandar.get("topSellers")
+        or legacy_bs.get("topSellers")
+        or legacy_bs.get("sellers")
+        or legacy_bs.get("brokersSell")
+        or []
+    )
+    if not isinstance(raw_buyers, list):
+        raw_buyers = []
+    if not isinstance(raw_sellers, list):
+        raw_sellers = []
+
     buyers: list[dict[str, Any]] = []
     sellers: list[dict[str, Any]] = []
     for item in raw_buyers[:10]:
         if isinstance(item, dict) and item.get("code"):
+            raw_val = item.get("value") if item.get("value") is not None else item.get("netVal")
+            val_num = _safe_abs_float(raw_val)
+            avg_raw = item.get("avgPrice") if item.get("avgPrice") is not None else item.get("avg_price")
             buyers.append(
                 {
-                    "code": str(item["code"]).upper(),
-                    "kind": str(item.get("type") or item.get("kind") or "unknown").lower(),
-                    "value": item.get("value") if item.get("value") is not None else item.get("netVal"),
-                    "avg_price": item.get("avgPrice") if item.get("avgPrice") is not None else item.get("avg_price"),
+                    "code": str(item["code"]).strip().upper(),
+                    "kind": _normalize_broker_kind(item.get("type") or item.get("kind")),
+                    "value": val_num if val_num is not None else 0.0,
+                    "avg_price": _safe_abs_float(avg_raw),
                 }
             )
     for item in raw_sellers[:10]:
         if isinstance(item, dict) and item.get("code"):
+            raw_val = item.get("value") if item.get("value") is not None else item.get("netVal")
+            val_num = _safe_abs_float(raw_val)
+            avg_raw = item.get("avgPrice") if item.get("avgPrice") is not None else item.get("avg_price")
             sellers.append(
                 {
-                    "code": str(item["code"]).upper(),
-                    "kind": str(item.get("type") or item.get("kind") or "unknown").lower(),
-                    "value": abs(float(item.get("value") if item.get("value") is not None else (item.get("netVal") or 0.0))),
-                    "avg_price": item.get("avgPrice") if item.get("avgPrice") is not None else item.get("avg_price"),
+                    "code": str(item["code"]).strip().upper(),
+                    "kind": _normalize_broker_kind(item.get("type") or item.get("kind")),
+                    "value": val_num if val_num is not None else 0.0,
+                    "avg_price": _safe_abs_float(avg_raw),
                 }
             )
-    total_val = bs.get("totalValue") or bs.get("total_value")
+
+    total_val = (
+        legacy_bs.get("totalValue")
+        or legacy_bs.get("total_value")
+        or bandar.get("totalValue")
+        or bandar.get("total_value")
+    )
     if total_val is None:
         ob = payload.get("orderbook") or {}
         if isinstance(ob, dict):
             total_val = ob.get("value") or ob.get("totalValue")
-    try:
-        tv_float = float(total_val) if total_val is not None else None
-    except (TypeError, ValueError):
-        tv_float = None
+    tv_float = _safe_abs_float(total_val)
+    if (tv_float is None or tv_float <= 0) and fallback_total_value is not None:
+        fb = _safe_abs_float(fallback_total_value)
+        if fb is not None and fb > 0:
+            tv_float = round(fb, 2)
+    if (tv_float is None or tv_float <= 0) and (buyers or sellers):
+        side_sum = max(
+            sum(float(b.get("value") or 0.0) for b in buyers),
+            sum(float(s.get("value") or 0.0) for s in sellers),
+        )
+        if side_sum > 0:
+            tv_float = round(side_sum, 2)
     return buyers, sellers, tv_float
 
 
@@ -273,6 +346,7 @@ def capture_daily_warehouse(
 
     bar_snapshots: list[tuple[str, str, float, float]] = []
     ticker_trade_dates: dict[str, str] = {}
+    ticker_bar_value: dict[str, float] = {}
     for raw_t in tickers:
         t = normalize_symbol(raw_t)
         bars = load_cached(t, db_path=db_path, min_bars=2)
@@ -280,9 +354,12 @@ def capture_daily_warehouse(
             prev_c = float(bars[-2]["close"])
             last_b = bars[-1]
             last_c = float(last_b["close"])
+            last_v = float(last_b.get("volume") or 0.0)
             td = str(last_b["timestamp"])[:10]
             bar_snapshots.append((t, td, prev_c, last_c))
             ticker_trade_dates[t] = td
+            if last_c > 0 and last_v > 0:
+                ticker_bar_value[t] = round(last_c * last_v, 2)
 
     latest_trade_date = max((td for _, td, _, _ in bar_snapshots), default=captured_date)
     arb_rule_meta = describe_active_arb_rule(latest_trade_date)
@@ -329,48 +406,72 @@ def capture_daily_warehouse(
         t = normalize_symbol(raw_t)
         snap_date = ticker_trade_dates.get(t) or latest_trade_date
 
-        # 1) Foreign & broker flow from cached Stockbit broker_snapshot (zero extra rate-limit load)
-        if stockbit_provider is not None:
-            try:
-                conn = get_conn(db_path)
-                snap = conn.execute(
-                    "SELECT signal_date, snapshot_json FROM broker_snapshot WHERE ticker=? AND signal_date=? ORDER BY id DESC LIMIT 1",
-                    (t, snap_date),
-                ).fetchone()
-                if snap and snap["snapshot_json"]:
-                    payload = json.loads(snap["snapshot_json"])
-                    ob = payload.get("orderbook") or {}
-                    f_buy = ob.get("foreignBuy")
-                    f_sell = ob.get("foreignSell")
-                    f_net = ob.get("netForeign") if ob.get("netForeign") is not None else ob.get("foreignNet")
-                    if f_buy is not None or f_sell is not None or f_net is not None:
-                        with tx(db_path) as cx:
-                            cur = cx.execute(
-                                """
-                                INSERT OR REPLACE INTO daily_foreign_flow
-                                (trade_date, ticker, foreign_buy, foreign_sell, foreign_net, source)
-                                VALUES (?,?,?,?,?,'stockbit')
-                                """,
-                                (str(snap["signal_date"]), t, f_buy, f_sell, f_net),
-                            )
-                            if cur.rowcount > 0:
-                                ff_saved += 1
-                                tickers_with_stockbit_ff.add(t)
-                    sb_buyers, sb_sellers, sb_tv = _extract_stockbit_broker_lists(payload)
-                    if sb_buyers or sb_sellers:
-                        metrics = compute_broker_flow_metrics(sb_buyers, sb_sellers, sb_tv, f_net)
-                        if _persist_broker_flow_row(
-                            db_path,
-                            str(snap["signal_date"]),
-                            t,
-                            sb_tv,
-                            f_net,
-                            metrics,
-                            "stockbit",
-                        ):
-                            bf_saved += 1
-            except Exception as exc:
-                log.warning("Warehouse Stockbit flow capture failed for %s: %s", t, exc)
+        # 1) Foreign & broker flow from already-captured Stockbit broker_snapshot (zero extra network load)
+        try:
+            conn = get_conn(db_path)
+            snap = conn.execute(
+                "SELECT signal_date, snapshot_json FROM broker_snapshot WHERE ticker=? AND signal_date=? ORDER BY id DESC LIMIT 1",
+                (t, snap_date),
+            ).fetchone()
+            if snap and snap["snapshot_json"]:
+                payload = json.loads(snap["snapshot_json"])
+                ob = payload.get("orderbook") if isinstance(payload.get("orderbook"), dict) else {}
+                bandar = payload.get("bandar") if isinstance(payload.get("bandar"), dict) else {}
+                f_buy = ob.get("foreignBuy")
+                f_sell = ob.get("foreignSell")
+                f_net = (
+                    ob.get("netForeign")
+                    if ob.get("netForeign") is not None
+                    else ob.get("foreignNet")
+                )
+                if f_net is None and bandar.get("netForeignValue") is not None:
+                    f_net = bandar.get("netForeignValue")
+                if f_buy is not None or f_sell is not None or f_net is not None:
+                    with tx(db_path) as cx:
+                        cur = cx.execute(
+                            """
+                            INSERT OR REPLACE INTO daily_foreign_flow
+                            (trade_date, ticker, foreign_buy, foreign_sell, foreign_net, source)
+                            VALUES (?,?,?,?,?,'stockbit')
+                            """,
+                            (str(snap["signal_date"]), t, f_buy, f_sell, f_net),
+                        )
+                        if cur.rowcount > 0:
+                            ff_saved += 1
+                            tickers_with_stockbit_ff.add(t)
+                sb_buyers, sb_sellers, sb_tv = _extract_stockbit_broker_lists(
+                    payload,
+                    fallback_total_value=ticker_bar_value.get(t),
+                )
+                if sb_buyers or sb_sellers:
+                    metrics = compute_broker_flow_metrics(sb_buyers, sb_sellers, sb_tv, f_net)
+                    bandar_meta = {
+                        k: bandar.get(k)
+                        for k in (
+                            "brokerAccDist",
+                            "top1AccDist",
+                            "top3AccDist",
+                            "top5AccDist",
+                            "totalBuyer",
+                            "totalSeller",
+                            "average",
+                            "sessionDate",
+                        )
+                        if bandar.get(k) is not None
+                    }
+                    if _persist_broker_flow_row(
+                        db_path,
+                        str(snap["signal_date"]),
+                        t,
+                        sb_tv,
+                        f_net,
+                        metrics,
+                        "stockbit",
+                        raw_payload=bandar_meta or None,
+                    ):
+                        bf_saved += 1
+        except Exception as exc:
+            log.warning("Warehouse Stockbit flow capture failed for %s: %s", t, exc)
 
         # 2) Weekly/explicit corporate catalyst archive (dividends, splits, RUPS metadata)
         if capture_catalysts and market_service is not None:

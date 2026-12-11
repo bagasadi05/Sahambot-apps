@@ -1171,6 +1171,7 @@ class StockbitProvider:
         *,
         access_token: Optional[str] = None,
         device_id: Optional[str] = None,
+        include_keystats: bool = True,
     ) -> dict[str, Any]:
         symbol = normalize_stockbit_symbol(ticker)
         server_mode = is_server_session_mode()
@@ -1255,22 +1256,23 @@ class StockbitProvider:
                     )
                     orderbook, err_ob = self.fetch_orderbook(symbol, header_token=active_token, device_id=dev_id)
 
-        post_ob_status = self.get_status(header_token=active_token, device_id=dev_id, allow_refresh=False)
-        if post_ob_status["circuitState"] == CIRCUIT_CLOSED:
-            keystats, err_ks = self.fetch_keystats(symbol, header_token=active_token, device_id=dev_id)
-            if keystats is None:
-                new_refreshed, did_refresh = self._try_reactive_refresh(
-                    err_ks, effective_refresh, did_refresh, can_refresh=can_refresh
-                )
-                if new_refreshed is not None:
-                    refreshed_tokens, active_token = self._apply_reactive_refresh(
-                        new_refreshed,
-                        effective_refresh=effective_refresh,
-                        caller_explicit_refresh=caller_explicit_refresh,
-                        server_mode=server_mode,
-                        dev_id=dev_id,
+        if include_keystats:
+            post_ob_status = self.get_status(header_token=active_token, device_id=dev_id, allow_refresh=False)
+            if post_ob_status["circuitState"] == CIRCUIT_CLOSED:
+                keystats, err_ks = self.fetch_keystats(symbol, header_token=active_token, device_id=dev_id)
+                if keystats is None:
+                    new_refreshed, did_refresh = self._try_reactive_refresh(
+                        err_ks, effective_refresh, did_refresh, can_refresh=can_refresh
                     )
-                    keystats, err_ks = self.fetch_keystats(symbol, header_token=active_token, device_id=dev_id)
+                    if new_refreshed is not None:
+                        refreshed_tokens, active_token = self._apply_reactive_refresh(
+                            new_refreshed,
+                            effective_refresh=effective_refresh,
+                            caller_explicit_refresh=caller_explicit_refresh,
+                            server_mode=server_mode,
+                            dev_id=dev_id,
+                        )
+                        keystats, err_ks = self.fetch_keystats(symbol, header_token=active_token, device_id=dev_id)
 
         final_status = self.get_status(header_token=active_token, device_id=dev_id, allow_refresh=False)
         available = any(item is not None for item in (bandar, orderbook, keystats))

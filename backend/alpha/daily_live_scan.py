@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import math
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -14,9 +16,42 @@ from alpha.backfiller import backfill_outcomes, get_signal_id, insert_signal_row
 from alpha.db import get_conn, init_db, tx
 from alpha.engine_adapter import SahamBotEngine, SignalContext
 from alpha.market_data import IHSG_TICKER, get_ohlcv, normalize_symbol, refresh_universe
+from alpha.stockbit_cron_session import (
+    get_cron_stockbit_session_status,
+    load_cron_stockbit_tokens,
+    save_cron_stockbit_tokens,
+)
 
 log = logging.getLogger("alpha.live")
 WIB_TZ = timezone(timedelta(hours=7))
+
+_TERMINAL_STOCKBIT_STATES = frozenset(
+    {"TOKEN_MISSING", "TOKEN_EXPIRED", "CLOUDFLARE_CHALLENGE", "RATE_LIMITED", "PAYMENT_REQUIRED"}
+)
+
+
+def _call_stockbit_enrichment(
+    stockbit_provider: Any,
+    ticker: str,
+    *,
+    access_token: Optional[str],
+    refresh_token: Optional[str],
+    device_id: Optional[str],
+) -> Any:
+    """Invoke StockbitProvider.get_enrichment cleanly, skipping keystats when supported."""
+    fn = stockbit_provider.get_enrichment
+    kwargs: dict[str, Any] = {}
+    if access_token or refresh_token or device_id:
+        kwargs["header_token"] = access_token
+        kwargs["refresh_token"] = refresh_token
+        kwargs["device_id"] = device_id
+    try:
+        params = inspect.signature(fn).parameters
+        if "include_keystats" in params:
+            kwargs["include_keystats"] = False
+    except (TypeError, ValueError):
+        pass
+    return fn(ticker, **kwargs) if kwargs else fn(ticker)
 
 _ALERT_DEDUP_LOCK = threading.Lock()
 _SENT_ALERTS_BY_DAY: set[tuple[str, str]] = set()
@@ -127,14 +162,15 @@ def run_daily_live_scan(
         "inserted": 0,
         "with_fundamentals": 0,
         "broker_snapshots_saved": 0,
+        "stockbit_skipped_existing": 0,
+        "stockbit_token_refreshed": False,
+        "stockbit_stop_reason": None,
         "paper_trades_opened": 0,
         "skipped_stale_paper": 0,
         "refresh_ok": refresh_stats["ok"] if refresh_stats else None,
         "errors": [],
     }
-    sb_access_tok = os.getenv("STOCKBIT_ACCESS_TOKEN", "").strip() or None
-    sb_refresh_tok = os.getenv("STOCKBIT_REFRESH_TOKEN", "").strip() or None
-    sb_device_id = os.getenv("STOCKBIT_DEVICE_ID", "").strip() or None
+    sb_candidates: list[tuple[int, float, int, str, str]] = []
     total_tickers = len(tickers)
     for idx, raw_t in enumerate(tickers, start=1):
         ticker = normalize_symbol(raw_t)
@@ -181,35 +217,9 @@ def run_daily_live_scan(
                 stats["inserted"] += 1
             sig_id = get_signal_id(as_of, ticker, source="LIVE", engine_version=engine_version, db_path=db_path)
             if sig_id is not None:
-                # Persist raw perishable Stockbit broker snapshot if provider has active token
                 if stockbit_provider is not None:
-                    try:
-                        if sb_access_tok or sb_refresh_tok or sb_device_id:
-                            sb_raw = stockbit_provider.get_enrichment(
-                                ticker,
-                                header_token=sb_access_tok,
-                                refresh_token=sb_refresh_tok,
-                                device_id=sb_device_id,
-                            )
-                        else:
-                            sb_raw = stockbit_provider.get_enrichment(ticker)
-                        if isinstance(sb_raw, dict):
-                            refreshed = sb_raw.get("refreshedTokens")
-                            if isinstance(refreshed, dict):
-                                if refreshed.get("accessToken"):
-                                    sb_access_tok = str(refreshed["accessToken"])
-                                if refreshed.get("refreshToken"):
-                                    sb_refresh_tok = str(refreshed["refreshToken"])
-                        if isinstance(sb_raw, dict) and sb_raw.get("available"):
-                            with tx(db_path) as cx:
-                                cur_sb = cx.execute(
-                                    "INSERT OR IGNORE INTO broker_snapshot (signal_id, ticker, signal_date, snapshot_json) VALUES (?,?,?,?)",
-                                    (sig_id, ticker, as_of, json.dumps(sb_raw, ensure_ascii=False)),
-                                )
-                                if cur_sb.rowcount > 0:
-                                    stats["broker_snapshots_saved"] += 1
-                    except Exception as exc:
-                        log.warning("Stockbit enrichment failed for %s: %s", ticker, exc)
+                    prio = 0 if res.decision in {"BUY", "ACCUMULATE"} else 1
+                    sb_candidates.append((prio, avt20, sig_id, ticker, as_of))
                 # Auto-enroll non-stale BUY/ACCUMULATE LIVE signals into paper_portfolio (exit_partial forward-test)
                 if res.decision in {"BUY", "ACCUMULATE"}:
                     if is_stale_ticker:
@@ -240,6 +250,77 @@ def run_daily_live_scan(
                     "ts": datetime.now(WIB_TZ).isoformat(timespec="seconds"),
                 }
             )
+
+    # Capture perishable Stockbit broker/orderbook snapshots AFTER signals are safely committed,
+    # prioritizing BUY/ACCUMULATE signals then highest 20d liquidity within a Fly.io-safe time budget.
+    if stockbit_provider is not None and sb_candidates:
+        sb_access_tok, sb_refresh_tok, sb_seed_key = load_cron_stockbit_tokens(db_path=db_path)
+        sb_device_id = os.getenv("STOCKBIT_DEVICE_ID", "").strip() or None
+        try:
+            sb_budget_sec = max(5.0, float(os.getenv("LIVE_SCAN_STOCKBIT_BUDGET_SEC", "140")))
+        except ValueError:
+            sb_budget_sec = 140.0
+        sb_started = time.monotonic()
+        sb_candidates.sort(key=lambda item: (item[0], -item[1], item[3]))
+        conn_sb = get_conn(db_path)
+        for _prio, _avt20, sig_id, ticker, as_of in sb_candidates:
+            if (time.monotonic() - sb_started) >= sb_budget_sec:
+                stats["stockbit_stop_reason"] = "BUDGET_REACHED"
+                break
+            exists = conn_sb.execute(
+                "SELECT 1 FROM broker_snapshot WHERE ticker=? AND signal_date=? LIMIT 1",
+                (ticker, as_of),
+            ).fetchone()
+            if exists is not None:
+                stats["stockbit_skipped_existing"] += 1
+                continue
+            try:
+                sb_raw = _call_stockbit_enrichment(
+                    stockbit_provider,
+                    ticker,
+                    access_token=sb_access_tok,
+                    refresh_token=sb_refresh_tok,
+                    device_id=sb_device_id,
+                )
+                if isinstance(sb_raw, dict):
+                    refreshed = sb_raw.get("refreshedTokens")
+                    if isinstance(refreshed, dict):
+                        new_acc = refreshed.get("accessToken")
+                        new_ref = refreshed.get("refreshToken")
+                        if new_acc:
+                            sb_access_tok = str(new_acc)
+                        if new_ref:
+                            sb_refresh_tok = str(new_ref)
+                        if new_acc or new_ref:
+                            stats["stockbit_token_refreshed"] = True
+                            save_cron_stockbit_tokens(
+                                sb_seed_key,
+                                access_token=sb_access_tok,
+                                refresh_token=sb_refresh_tok,
+                                expires_at=refreshed.get("expiresAt"),
+                                db_path=db_path,
+                            )
+                    if sb_raw.get("available"):
+                        # Never persist raw refreshedTokens into alpha.db broker_snapshot
+                        sb_persist = {k: v for k, v in sb_raw.items() if k != "refreshedTokens"}
+                        with tx(db_path) as cx:
+                            cur_sb = cx.execute(
+                                "INSERT OR IGNORE INTO broker_snapshot (signal_id, ticker, signal_date, snapshot_json) VALUES (?,?,?,?)",
+                                (sig_id, ticker, as_of, json.dumps(sb_persist, ensure_ascii=False)),
+                            )
+                            if cur_sb.rowcount > 0:
+                                stats["broker_snapshots_saved"] += 1
+                    else:
+                        reason = str(sb_raw.get("reason") or "").strip()
+                        c_state = str((sb_raw.get("status") or {}).get("circuitState") or "").strip()
+                        if c_state in _TERMINAL_STOCKBIT_STATES:
+                            stats["stockbit_stop_reason"] = c_state
+                            break
+                        if reason in _TERMINAL_STOCKBIT_STATES or "402" in reason:
+                            stats["stockbit_stop_reason"] = reason
+                            break
+            except Exception as exc:
+                log.warning("Stockbit enrichment failed for %s: %s", ticker, exc)
 
     # Also update mature outcomes for older LIVE/BACKFILL signals
     try:
@@ -427,6 +508,7 @@ def get_live_scan_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
         "lastRunInserted": last_stats.get("inserted", 0),
         "lastRunWithFundamentals": last_stats.get("with_fundamentals", 0),
         "lastRunErrorCount": error_count,
+        "stockbitCronSession": get_cron_stockbit_session_status(db_path=db_path),
         "checkedAtWib": now_wib.isoformat(timespec="seconds"),
     }
 
