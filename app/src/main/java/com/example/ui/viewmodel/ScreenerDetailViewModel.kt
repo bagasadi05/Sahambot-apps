@@ -378,6 +378,8 @@ class ScreenerDetailViewModel(
             var lastOverlayBandar = prefs.overlayBandarEnabled
             var lastOverlayForensic = prefs.overlayForensicEnabled
             var lastOverlayCalendar = prefs.overlayCalendarEnabled
+            var lastStockbitAccessToken = prefs.stockbitAccessToken
+            var lastStockbitRefreshToken = prefs.stockbitRefreshToken
             repository.settingsFlow
                 .collect { settings ->
                     latestSettings = settings
@@ -396,6 +398,8 @@ class ScreenerDetailViewModel(
                     val overlayBandarChanged = lastOverlayBandar != settings.overlayBandarEnabled
                     val overlayForensicChanged = lastOverlayForensic != settings.overlayForensicEnabled
                     val overlayCalendarChanged = lastOverlayCalendar != settings.overlayCalendarEnabled
+                    val stockbitTokenChanged = lastStockbitAccessToken != settings.stockbitAccessToken ||
+                        lastStockbitRefreshToken != settings.stockbitRefreshToken
                     lastProfile = profile
                     lastSyariahPref = syariahPref
                     lastBaseUrl = trimmedBaseUrl
@@ -403,6 +407,28 @@ class ScreenerDetailViewModel(
                     lastOverlayBandar = settings.overlayBandarEnabled
                     lastOverlayForensic = settings.overlayForensicEnabled
                     lastOverlayCalendar = settings.overlayCalendarEnabled
+                    lastStockbitAccessToken = settings.stockbitAccessToken
+                    lastStockbitRefreshToken = settings.stockbitRefreshToken
+
+                    if (stockbitTokenChanged) {
+                        val activeTicker = _detailState.value.selectedTicker
+                        stockbitJob?.cancel()
+                        brokerTrendJob?.cancel()
+                        _detailState.update {
+                            it.copy(
+                                stockbitEnrichment = null,
+                                isLoadingStockbit = false,
+                                brokerTrend = null,
+                                isLoadingBrokerTrend = false
+                            )
+                        }
+                        if (!activeTicker.isNullOrBlank() && mode == DataSourceMode.SAHAM_BOT_SERVER) {
+                            refreshStockbitEnrichment(activeTicker)
+                            if (settings.overlayBandarEnabled) {
+                                refreshBrokerTrend(activeTicker, forceRefresh = true)
+                            }
+                        }
+                    }
 
                     if (overlayBandarChanged) {
                         val activeTicker = _detailState.value.selectedTicker

@@ -1240,14 +1240,40 @@ class PortfolioSettingsViewModel(
         }
     }
 
-    fun updateStockbitAccessToken(token: String) {
+    fun saveStockbitTokens(accessToken: String, refreshToken: String, verifyAfterSave: Boolean = true) {
         viewModelScope.launch {
-            repository.updateStockbitAccessToken(token)
+            val cleanedAccess = com.example.data.local.StockbitJwtHelper.stripBearerPrefix(accessToken)
+            val cleanedRefresh = com.example.data.local.StockbitJwtHelper.stripBearerPrefix(refreshToken)
+            repository.updateStockbitTokens(cleanedAccess, cleanedRefresh)
             _stockbitStatus.value = null
             _settingsState.update {
                 it.copy(
+                    stockbitAccessToken = cleanedAccess,
+                    stockbitRefreshToken = cleanedRefresh,
                     stockbitStatus = null,
-                    savedBanner = if (token.isBlank()) {
+                    savedBanner = if (cleanedAccess.isBlank() && cleanedRefresh.isBlank()) {
+                        "Token Stockbit dihapus dari penyimpanan terenkripsi."
+                    } else {
+                        "Token Stockbit baru tersimpan terenkripsi — memverifikasi ke server..."
+                    }
+                )
+            }
+            if (verifyAfterSave && (cleanedAccess.isNotBlank() || cleanedRefresh.isNotBlank())) {
+                checkStockbitStatus()
+            }
+        }
+    }
+
+    fun updateStockbitAccessToken(token: String) {
+        viewModelScope.launch {
+            val cleaned = com.example.data.local.StockbitJwtHelper.stripBearerPrefix(token)
+            repository.updateStockbitAccessToken(cleaned)
+            _stockbitStatus.value = null
+            _settingsState.update {
+                it.copy(
+                    stockbitAccessToken = cleaned,
+                    stockbitStatus = null,
+                    savedBanner = if (cleaned.isBlank()) {
                         "Token Stockbit dihapus dari penyimpanan terenkripsi."
                     } else {
                         "Token Stockbit tersimpan terenkripsi di perangkat."

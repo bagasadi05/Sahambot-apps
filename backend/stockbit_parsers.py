@@ -20,12 +20,15 @@ _NON_NUMERIC_TOKENS = {"", "-", "--", "n/a", "na", "null", "none", "nan", "inf",
 
 
 def normalize_stockbit_token(raw_token: Optional[str]) -> str:
-    """Trim whitespace and strip an optional 'Bearer ' prefix."""
+    """Normalize pasted Stockbit token (strip quotes, Authorization/Bearer prefixes, and whitespace)."""
     if not raw_token:
         return ""
-    cleaned = str(raw_token).strip()
+    cleaned = str(raw_token).strip().strip('"\' `')
+    if cleaned.lower().startswith("authorization:"):
+        cleaned = cleaned[len("authorization:") :].strip().strip('"\' `')
     if cleaned.lower().startswith("bearer "):
-        cleaned = cleaned[7:].strip()
+        cleaned = cleaned[7:].strip().strip('"\' `')
+    cleaned = re.sub(r"\s+", "", cleaned)
     return cleaned
 
 

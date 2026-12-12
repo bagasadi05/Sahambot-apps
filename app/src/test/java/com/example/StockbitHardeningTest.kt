@@ -514,4 +514,15 @@ class StockbitHardeningTest {
         assertTrue("HTTP 503 hint should mention Render cold-start: $msg503", msg503.contains("cold-start Render", ignoreCase = true))
         assertTrue("Timeout hint should mention Render cold-start: $msgTimeout", msgTimeout.contains("cold-start Render", ignoreCase = true))
     }
+
+    @Test
+    fun stockbitJwtHelper_stripBearerPrefix_handlesQuotesAuthorizationAndNewlines() {
+        val raw = "  \"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.\neyJzdWIiOiIxMjM0NSJ9.\r\n  c2lnbmF0dXJl\"  "
+        assertEquals(
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJl",
+            StockbitJwtHelper.stripBearerPrefix(raw)
+        )
+        assertEquals("abc.def.ghi", StockbitJwtHelper.stripBearerPrefix("'Bearer abc.def.ghi'"))
+        assertEquals("", StockbitJwtHelper.stripBearerPrefix("   "))
+    }
 }

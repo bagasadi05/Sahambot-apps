@@ -357,7 +357,7 @@ fun MlShadowProbabilisticCard(
     if (!isServerMode && prediction == null && catalystAudit == null) return
     if (!isLoading && prediction == null && catalystAudit == null && !isRunningCatalystAudit) return
 
-    var expandCatalyst by rememberSaveable(ticker) { mutableStateOf(true) }
+    var expandCatalyst by rememberSaveable(ticker) { mutableStateOf(false) }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = SlateSurface),

@@ -42,6 +42,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddAlert
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Calculate
@@ -2101,46 +2105,129 @@ private fun SummaryAndAiSubTab(
             }
         }
 
-        item(key = "detail_ai_decision", contentType = "ai_decision") {
-            AiStockDecisionCard(
-                ticker = detail.ticker,
-                decisionState = uiState.aiDecisionState,
-                chatMessages = uiState.aiChatMessages,
-                isChatStreaming = uiState.isAiChatStreaming,
-                chatError = uiState.aiChatError,
-                canRetryChat = !uiState.lastFailedChatQuestion.isNullOrBlank(),
-                onRetryChat = onRetryAiChat,
-                selectedProfile = userSettings.tradingProfile,
-                onSelectProfile = onSelectTradingProfile,
-                onAnalyzeClick = onAnalyzeWithAi,
-                onSendChatQuestion = onSendAiChat,
-                onOpenLotCalculator = onOpenLotCalculator
+        // Core Actionable Plan FIRST: Entry / SL / TP1 & Lot Estimation right below Hero & Status
+        item(key = "detail_eligibility_levels", contentType = "eligibility_levels") {
+            val ticketSizing = computeOrderTicketSizing(
+                detail = detail,
+                userSettings = userSettings,
+                sevenLayerReport = sevenLayerReport
+            )
+            EligibilityAndLevelsCard(
+                detail = detail,
+                isBeginnerMode = isBeginnerMode,
+                stockbitBandarLabel = uiState.stockbitEnrichment
+                    ?.takeIf { it.available }
+                    ?.bandar
+                    ?.brokerAccDist,
+                estimatedLots = ticketSizing.estLots,
+                onCopyOrderTicket = {
+                    val ticket = buildStockbitOrderTicketText(
+                        detail = detail,
+                        userSettings = userSettings,
+                        sevenLayerReport = sevenLayerReport
+                    )
+                    clipboard.setText(AnnotatedString(ticket))
+                    onCopiedStockbitTicket("Tiket order ${detail.ticker} siap Stockbit disalin!")
+                }
             )
         }
 
-        // Fase 2/4 Additive ML Shadow v2.1 Probabilistic Card + Gemini Bull-vs-Bear Catalyst Auditor
-        item(key = "detail_ml_shadow", contentType = "ml_shadow") {
-            com.example.ui.components.MlShadowProbabilisticCard(
-                ticker = detail.ticker,
-                shadowResponse = uiState.mlShadowTicker,
-                isLoading = uiState.isLoadingMlShadow,
-                isRunningCatalystAudit = uiState.isRunningCatalystAudit,
-                catalystAuditError = uiState.catalystAuditError,
-                isServerMode = userSettings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER,
-                onRunCatalystAudit = onRunCatalystAudit
-            )
+        // Progressive Disclosure: Gemini AI Decision & Chat (compact 1-line header, tap to expand)
+        item(key = "detail_ai_decision", contentType = "ai_decision") {
+            val aiBadge = when (val st = uiState.aiDecisionState) {
+                is AiUiState.Loading -> "Menganalisis..."
+                is AiUiState.Success -> st.data.verdict.label
+                is AiUiState.Error -> "Perlu Ulang"
+                else -> "Ketuk Analisis"
+            }
+            com.example.ui.components.CollapsibleSectionCard(
+                title = "Analisis & Tanya AI",
+                subtitle = "Verdict AI, skenario entry & chat interaktif",
+                icon = Icons.Rounded.AutoAwesome,
+                badgeText = aiBadge,
+                badgeColor = ElectricCyan,
+                iconTint = ElectricCyan,
+                initiallyExpanded = uiState.aiDecisionState is AiUiState.Success || uiState.aiDecisionState is AiUiState.Loading,
+                saveKey = "detail_ai_${detail.ticker}",
+                headerTestTag = "detail_ai_collapsible_header"
+            ) {
+                AiStockDecisionCard(
+                    ticker = detail.ticker,
+                    decisionState = uiState.aiDecisionState,
+                    chatMessages = uiState.aiChatMessages,
+                    isChatStreaming = uiState.isAiChatStreaming,
+                    chatError = uiState.aiChatError,
+                    canRetryChat = !uiState.lastFailedChatQuestion.isNullOrBlank(),
+                    onRetryChat = onRetryAiChat,
+                    selectedProfile = userSettings.tradingProfile,
+                    onSelectProfile = onSelectTradingProfile,
+                    onAnalyzeClick = onAnalyzeWithAi,
+                    onSendChatQuestion = onSendAiChat,
+                    onOpenLotCalculator = onOpenLotCalculator
+                )
+            }
+        }
+
+        // Progressive Disclosure: Fase 2/4 ML Shadow v2.1 + Bull-vs-Bear Catalyst Auditor
+        val shadowPred = uiState.mlShadowTicker?.prediction
+        val shadowAudit = uiState.mlShadowTicker?.catalystAudit
+        val showShadowSection = userSettings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER &&
+            (uiState.isLoadingMlShadow || shadowPred != null || shadowAudit != null || uiState.isRunningCatalystAudit)
+        if (showShadowSection) {
+            item(key = "detail_ml_shadow", contentType = "ml_shadow") {
+                val shadowBadge = when {
+                    shadowPred != null -> String.format(Locale.US, "P %.0f%% · R %.0f%%", shadowPred.beatIhsgProbPct, shadowPred.csRankPct)
+                    uiState.isLoadingMlShadow -> "Memuat..."
+                    else -> "SHADOW"
+                }
+                val shadowSub = shadowAudit?.verdict?.let { "Katalis AI: $it" }
+                    ?: "Skor probabilistik 20H & debat Bull vs Bear"
+                com.example.ui.components.CollapsibleSectionCard(
+                    title = "ML Shadow v2.1 & Katalis",
+                    subtitle = shadowSub,
+                    icon = Icons.Rounded.AutoAwesome,
+                    badgeText = shadowBadge,
+                    badgeColor = VioletPoc,
+                    iconTint = VioletPoc,
+                    initiallyExpanded = false,
+                    saveKey = "detail_ml_shadow_${detail.ticker}",
+                    headerTestTag = "detail_ml_shadow_collapsible_header"
+                ) {
+                    com.example.ui.components.MlShadowProbabilisticCard(
+                        ticker = detail.ticker,
+                        shadowResponse = uiState.mlShadowTicker,
+                        isLoading = uiState.isLoadingMlShadow,
+                        isRunningCatalystAudit = uiState.isRunningCatalystAudit,
+                        catalystAuditError = uiState.catalystAuditError,
+                        isServerMode = userSettings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER,
+                        onRunCatalystAudit = onRunCatalystAudit
+                    )
+                }
+            }
         }
 
         if (!isBeginnerMode && detail.pillarScores != null) {
             item(key = "detail_five_pillars", contentType = "five_pillars") {
-                FivePillarScoreCard(
-                    pillars = detail.pillarScores,
-                    oscillators = detail.oscillators,
-                    levels = detail.levels,
-                    distFrom52wHighPct = detail.distFrom52wHighPct,
-                    newsPinScore = sevenLayerReport?.newsSummary?.newsPinScore
-                        ?: sevenLayerReport?.powerScore3Pin?.newsPin
-                )
+                com.example.ui.components.CollapsibleSectionCard(
+                    title = "Skor 5 Pilar Teknikal",
+                    subtitle = "Tren, momentum, volume, volatilitas & struktur",
+                    icon = Icons.Rounded.Insights,
+                    badgeText = detail.powerScore?.pct?.let { "$it/100" },
+                    badgeColor = EmeraldBullish,
+                    iconTint = EmeraldBullish,
+                    initiallyExpanded = false,
+                    saveKey = "detail_five_pillars_${detail.ticker}",
+                    headerTestTag = "detail_five_pillars_collapsible_header"
+                ) {
+                    FivePillarScoreCard(
+                        pillars = detail.pillarScores,
+                        oscillators = detail.oscillators,
+                        levels = detail.levels,
+                        distFrom52wHighPct = detail.distFrom52wHighPct,
+                        newsPinScore = sevenLayerReport?.newsSummary?.newsPinScore
+                            ?: sevenLayerReport?.powerScore3Pin?.newsPin
+                    )
+                }
             }
         }
 
@@ -2179,11 +2266,23 @@ private fun SummaryAndAiSubTab(
         }
         if (effectiveForensicReport != null) {
             item(key = "detail_forensic_quality", contentType = "forensic_quality") {
-                ForensicQualityCard(
-                    report = effectiveForensicReport,
-                    bandarOverlay = effectiveBandarOverlay,
-                    isLoadingForensic = uiState.isLoadingForensic
-                )
+                com.example.ui.components.CollapsibleSectionCard(
+                    title = "Kualitas Forensik & Fundamental",
+                    subtitle = "Skor kesehatan keuangan & kualitas laba",
+                    icon = Icons.Rounded.VerifiedUser,
+                    badgeText = if (effectiveForensicReport.grade == com.example.domain.ForensicGrade.UNAVAILABLE) "N/A" else "Grade ${effectiveForensicReport.grade.name}",
+                    badgeColor = ElectricCyan,
+                    iconTint = ElectricCyan,
+                    initiallyExpanded = false,
+                    saveKey = "detail_forensic_${detail.ticker}",
+                    headerTestTag = "detail_forensic_collapsible_header"
+                ) {
+                    ForensicQualityCard(
+                        report = effectiveForensicReport,
+                        bandarOverlay = effectiveBandarOverlay,
+                        isLoadingForensic = uiState.isLoadingForensic
+                    )
+                }
             }
         }
 
@@ -2202,37 +2301,23 @@ private fun SummaryAndAiSubTab(
         }
         if (effectiveEventCalendarRisk != null) {
             item(key = "detail_event_calendar", contentType = "event_calendar") {
-                EventCalendarWibCard(
-                    risk = effectiveEventCalendarRisk,
-                    isLoading = uiState.isLoadingCalendar
-                )
-            }
-        }
-
-        item(key = "detail_eligibility_levels", contentType = "eligibility_levels") {
-            val ticketSizing = computeOrderTicketSizing(
-                detail = detail,
-                userSettings = userSettings,
-                sevenLayerReport = sevenLayerReport
-            )
-            EligibilityAndLevelsCard(
-                detail = detail,
-                isBeginnerMode = isBeginnerMode,
-                stockbitBandarLabel = uiState.stockbitEnrichment
-                    ?.takeIf { it.available }
-                    ?.bandar
-                    ?.brokerAccDist,
-                estimatedLots = ticketSizing.estLots,
-                onCopyOrderTicket = {
-                    val ticket = buildStockbitOrderTicketText(
-                        detail = detail,
-                        userSettings = userSettings,
-                        sevenLayerReport = sevenLayerReport
+                com.example.ui.components.CollapsibleSectionCard(
+                    title = "Kalender Aksi Korporasi (WIB)",
+                    subtitle = "Dividen, RUPS & jadwal katalis emiten",
+                    icon = Icons.Rounded.Schedule,
+                    badgeText = when { effectiveEventCalendarRisk.hasHighRiskEvent -> "RISIKO TINGGI"; effectiveEventCalendarRisk.hasCautionEvent -> "WASPADA"; else -> "AMAN" },
+                    badgeColor = WarmAmber,
+                    iconTint = WarmAmber,
+                    initiallyExpanded = false,
+                    saveKey = "detail_calendar_${detail.ticker}",
+                    headerTestTag = "detail_calendar_collapsible_header"
+                ) {
+                    EventCalendarWibCard(
+                        risk = effectiveEventCalendarRisk,
+                        isLoading = uiState.isLoadingCalendar
                     )
-                    clipboard.setText(AnnotatedString(ticket))
-                    onCopiedStockbitTicket("Tiket order ${detail.ticker} siap Stockbit disalin!")
                 }
-            )
+            }
         }
 
         item(key = "detail_muse_send", contentType = "muse_send") {

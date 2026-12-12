@@ -52,6 +52,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddAlert
 import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -1000,25 +1002,6 @@ private fun PortfolioTabContent(
             }
         }
 
-        // Compact Gemini AI Portfolio Audit Card
-        item(key = "portfolio_ai_audit", contentType = "ai_audit") {
-            AiPortfolioAuditCard(
-                auditState = aiAuditState,
-                hasPositions = summary.matchedPositions.isNotEmpty() || summary.activeOpenOrders.isNotEmpty(),
-                selectedProfile = selectedTradingProfile,
-                onSelectProfile = onSelectTradingProfile,
-                onAnalyzePortfolio = onAnalyzePortfolio,
-                onOpenTicker = onOpenTicker
-            )
-        }
-
-        item(key = "behavior_coach_card", contentType = "behavior_coach") {
-            BehaviorCoachCard(
-                matchedPositions = summary.matchedPositions,
-                realizedTrades = summary.realizedTrades
-            )
-        }
-
         if (summary.matchedPositions.isEmpty() &&
             summary.activeOpenOrders.isEmpty() &&
             summary.expiredDayOrders.isEmpty() &&
@@ -1029,6 +1012,7 @@ private fun PortfolioTabContent(
             }
         }
 
+        // Active Positions FIRST right below Portfolio Hero Summary
         if (summary.matchedPositions.isNotEmpty()) {
             item(key = "section_matched_positions", contentType = "section_header") {
                 PortfolioSectionHeader(
@@ -1054,6 +1038,49 @@ private fun PortfolioTabContent(
                     onCloseSell = { onCloseSell(pos) },
                     onDelete = { onRequestDelete(pos) },
                     modifier = Modifier.animateItem()
+                )
+            }
+        }
+
+        // Progressive Disclosure: Gemini AI Portfolio Audit & Behavior Coach (compact 1-line headers)
+        item(key = "portfolio_ai_audit", contentType = "ai_audit") {
+            com.example.ui.components.CollapsibleSectionCard(
+                title = "Audit AI Portofolio",
+                subtitle = "Evaluasi risiko konsentrasi & saran rebalancing",
+                icon = Icons.Rounded.AutoAwesome,
+                badgeText = if (aiAuditState is AiUiState.Success) "Siap" else "Ketuk Audit",
+                badgeColor = ElectricCyan,
+                iconTint = ElectricCyan,
+                initiallyExpanded = aiAuditState is AiUiState.Success || aiAuditState is AiUiState.Loading,
+                saveKey = "portfolio_ai_audit_card",
+                headerTestTag = "portfolio_ai_audit_collapsible_header"
+            ) {
+                AiPortfolioAuditCard(
+                    auditState = aiAuditState,
+                    hasPositions = summary.matchedPositions.isNotEmpty() || summary.activeOpenOrders.isNotEmpty(),
+                    selectedProfile = selectedTradingProfile,
+                    onSelectProfile = onSelectTradingProfile,
+                    onAnalyzePortfolio = onAnalyzePortfolio,
+                    onOpenTicker = onOpenTicker
+                )
+            }
+        }
+
+        item(key = "behavior_coach_card", contentType = "behavior_coach") {
+            com.example.ui.components.CollapsibleSectionCard(
+                title = "Coach Disiplin Trading",
+                subtitle = "Analisis konsistensi stop-loss & psikologi eksekusi",
+                icon = Icons.Rounded.Insights,
+                badgeText = "${summary.realizedTrades.size} Trade",
+                badgeColor = WarmAmber,
+                iconTint = WarmAmber,
+                initiallyExpanded = false,
+                saveKey = "portfolio_behavior_coach_card",
+                headerTestTag = "portfolio_behavior_coach_collapsible_header"
+            ) {
+                BehaviorCoachCard(
+                    matchedPositions = summary.matchedPositions,
+                    realizedTrades = summary.realizedTrades
                 )
             }
         }

@@ -374,14 +374,8 @@ object DynamicServerClient {
     }
 
     private fun sanitizeStockbitToken(raw: String?): String? {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isEmpty()) return null
-        val stripped = if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
-            trimmed.substring(7).trim()
-        } else {
-            trimmed
-        }
-        return stripped.takeIf { it.isNotEmpty() }
+        val cleaned = com.example.data.local.StockbitJwtHelper.stripBearerPrefix(raw.orEmpty())
+        return cleaned.takeIf { it.isNotEmpty() }
     }
 
     fun toDiagnosticMessage(error: Throwable): ApiDiagnosticException {

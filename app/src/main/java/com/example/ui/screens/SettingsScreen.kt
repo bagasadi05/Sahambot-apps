@@ -1171,28 +1171,46 @@ fun SettingsScreen(
                         Button(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val accessChanged = stockbitTokenInput != uiState.stockbitAccessToken
-                                val refreshChanged = stockbitRefreshInput != uiState.stockbitRefreshToken
+                                val cleanAccess = StockbitJwtHelper.stripBearerPrefix(stockbitTokenInput)
+                                val cleanRefresh = StockbitJwtHelper.stripBearerPrefix(stockbitRefreshInput)
+                                stockbitTokenInput = cleanAccess
+                                stockbitRefreshInput = cleanRefresh
+                                localStockbitStatus = null
+                                val accessChanged = cleanAccess != uiState.stockbitAccessToken
+                                val refreshChanged = cleanRefresh != uiState.stockbitRefreshToken
                                 if (onSaveStockbitToken != null || onSaveStockbitRefreshToken != null) {
-                                    if (accessChanged || !refreshChanged) {
-                                        onSaveStockbitToken?.invoke(stockbitTokenInput)
-                                    }
-                                    if (refreshChanged) {
-                                        onSaveStockbitRefreshToken?.invoke(stockbitRefreshInput)
+                                    coroutineScope.launch {
+                                        if (appRepo != null) {
+                                            appRepo.updateStockbitTokens(cleanAccess, cleanRefresh)
+                                        } else {
+                                            if (accessChanged || !refreshChanged) {
+                                                onSaveStockbitToken?.invoke(cleanAccess)
+                                            }
+                                            if (refreshChanged) {
+                                                onSaveStockbitRefreshToken?.invoke(cleanRefresh)
+                                            }
+                                        }
+                                        localStockbitBanner = if (cleanAccess.isBlank() && cleanRefresh.isBlank()) {
+                                            "Token Stockbit dihapus."
+                                        } else {
+                                            "Token Stockbit baru tersimpan terenkripsi."
+                                        }
+                                        if (cleanAccess.isNotBlank() || cleanRefresh.isNotBlank()) {
+                                            onCheckStockbitStatus?.invoke()
+                                        }
                                     }
                                 } else if (appRepo != null) {
                                     coroutineScope.launch {
-                                        if (accessChanged || !refreshChanged) {
-                                            appRepo.updateStockbitAccessToken(stockbitTokenInput)
-                                        }
-                                        if (refreshChanged) {
-                                            appRepo.updateStockbitRefreshToken(stockbitRefreshInput)
-                                        }
-                                        localStockbitStatus = null
-                                        localStockbitBanner = if (stockbitTokenInput.isBlank() && stockbitRefreshInput.isBlank()) {
+                                        appRepo.updateStockbitTokens(cleanAccess, cleanRefresh)
+                                        localStockbitBanner = if (cleanAccess.isBlank() && cleanRefresh.isBlank()) {
                                             "Token Stockbit dihapus."
                                         } else {
-                                            "Token Stockbit tersimpan terenkripsi di perangkat."
+                                            "Token Stockbit baru tersimpan terenkripsi."
+                                        }
+                                        if (cleanAccess.isNotBlank() || cleanRefresh.isNotBlank()) {
+                                            localIsCheckingStockbit = true
+                                            localStockbitStatus = runCatching { appRepo.checkStockbitStatus() }.getOrNull()
+                                            localIsCheckingStockbit = false
                                         }
                                     }
                                 }
@@ -1250,10 +1268,24 @@ fun SettingsScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                if (onCheckStockbitStatus != null) {
-                                    onCheckStockbitStatus()
-                                } else if (appRepo != null) {
-                                    coroutineScope.launch {
+                                val cleanAccess = StockbitJwtHelper.stripBearerPrefix(stockbitTokenInput)
+                                val cleanRefresh = StockbitJwtHelper.stripBearerPrefix(stockbitRefreshInput)
+                                val hasPendingEdit = cleanAccess != uiState.stockbitAccessToken ||
+                                    cleanRefresh != uiState.stockbitRefreshToken
+                                coroutineScope.launch {
+                                    if (hasPendingEdit) {
+                                        stockbitTokenInput = cleanAccess
+                                        stockbitRefreshInput = cleanRefresh
+                                        if (appRepo != null) {
+                                            appRepo.updateStockbitTokens(cleanAccess, cleanRefresh)
+                                        } else {
+                                            if (cleanAccess != uiState.stockbitAccessToken) onSaveStockbitToken?.invoke(cleanAccess)
+                                            if (cleanRefresh != uiState.stockbitRefreshToken) onSaveStockbitRefreshToken?.invoke(cleanRefresh)
+                                        }
+                                    }
+                                    if (onCheckStockbitStatus != null) {
+                                        onCheckStockbitStatus()
+                                    } else if (appRepo != null) {
                                         localIsCheckingStockbit = true
                                         localStockbitBanner = null
                                         localStockbitStatus = runCatching {
@@ -1285,14 +1317,28 @@ fun SettingsScreen(
                             }
                         }
 
-                        if (uiState.stockbitRefreshToken.isNotBlank()) {
+                        if (uiState.stockbitRefreshToken.isNotBlank() || stockbitRefreshInput.isNotBlank()) {
                             OutlinedButton(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (onRefreshStockbitSession != null) {
-                                        onRefreshStockbitSession()
-                                    } else if (appRepo != null) {
-                                        coroutineScope.launch {
+                                    val cleanAccess = StockbitJwtHelper.stripBearerPrefix(stockbitTokenInput)
+                                    val cleanRefresh = StockbitJwtHelper.stripBearerPrefix(stockbitRefreshInput)
+                                    val hasPendingEdit = cleanAccess != uiState.stockbitAccessToken ||
+                                        cleanRefresh != uiState.stockbitRefreshToken
+                                    coroutineScope.launch {
+                                        if (hasPendingEdit) {
+                                            stockbitTokenInput = cleanAccess
+                                            stockbitRefreshInput = cleanRefresh
+                                            if (appRepo != null) {
+                                                appRepo.updateStockbitTokens(cleanAccess, cleanRefresh)
+                                            } else {
+                                                if (cleanAccess != uiState.stockbitAccessToken) onSaveStockbitToken?.invoke(cleanAccess)
+                                                if (cleanRefresh != uiState.stockbitRefreshToken) onSaveStockbitRefreshToken?.invoke(cleanRefresh)
+                                            }
+                                        }
+                                        if (onRefreshStockbitSession != null) {
+                                            onRefreshStockbitSession()
+                                        } else if (appRepo != null) {
                                             localIsCheckingStockbit = true
                                             localStockbitBanner = null
                                             val refreshed = runCatching {

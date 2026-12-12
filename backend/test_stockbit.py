@@ -1868,5 +1868,17 @@ class BrokerTrendV231Test(unittest.TestCase):
         self.assertEqual(label_counts["DISTRIBUSI_BERAT"], 5)
 
 
+    def test_normalize_stockbit_token_strips_quotes_auth_and_newlines(self):
+        from stockbit_parsers import normalize_stockbit_token
+
+        raw = '  "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.\neyJzdWIiOiIxMjM0NSJ9.\n  c2lnbmF0dXJl"  '
+        self.assertEqual(
+            normalize_stockbit_token(raw),
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJl",
+        )
+        self.assertEqual(normalize_stockbit_token("'Bearer abc.def.ghi'"), "abc.def.ghi")
+        self.assertEqual(normalize_stockbit_token("   "), "")
+
+
 if __name__ == "__main__":
     unittest.main()

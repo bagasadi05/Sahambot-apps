@@ -371,18 +371,31 @@ class StockRepository(
     suspend fun updateStockbitAccessToken(token: String) {
         stockbitTokenMutex.withLock {
             settingsDataStore.updateStockbitAccessToken(token)
+            brokerTrendCache.clear()
         }
     }
 
     suspend fun updateStockbitRefreshToken(token: String) {
         stockbitTokenMutex.withLock {
             settingsDataStore.updateStockbitRefreshToken(token)
+            brokerTrendCache.clear()
+        }
+    }
+
+    suspend fun updateStockbitTokens(accessToken: String, refreshToken: String) {
+        stockbitTokenMutex.withLock {
+            settingsDataStore.updateStockbitTokens(
+                accessToken = accessToken,
+                refreshToken = refreshToken
+            )
+            brokerTrendCache.clear()
         }
     }
 
     suspend fun clearStockbitTokens() {
         stockbitTokenMutex.withLock {
             settingsDataStore.updateStockbitTokens(accessToken = "", refreshToken = "")
+            brokerTrendCache.clear()
         }
     }
 

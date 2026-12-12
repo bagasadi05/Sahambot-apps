@@ -108,6 +108,7 @@ import com.example.domain.RelativeTwelveFactorRank
 import com.example.domain.TacticalCandidate
 import com.example.domain.TacticalEvaluationSummary
 import com.example.ui.components.AiScreenerBriefingCard
+import com.example.ai.AiUiState
 import com.example.ui.components.CompactRegimePillCard
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
@@ -526,26 +527,93 @@ fun ScreenerScreen(
                 }
             }
 
-            // Compact Gemini AI Briefing Strip (expands on demand)
-            item(key = "screener_ai_briefing", contentType = "ai_briefing") {
-                AiScreenerBriefingCard(
-                    briefingState = uiState.aiBriefingState,
-                    canAnalyze = uiState.sortedItems.isNotEmpty() && uiState.scanProgress == null,
-                    selectedProfile = selectedTradingProfile,
-                    onSelectProfile = onSelectTradingProfile,
-                    onAnalyzeScreener = onAnalyzeScreenerWithAi,
-                    onOpenTicker = onOpenTicker
-                )
-            }
+            // Compact 1-Row Quick Tools Strip (AI Briefing + ML Shadow Top-Alpha) — keeps stock list above the fold
+            item(key = "screener_quick_ai_ml_bar", contentType = "quick_ai_ml_bar") {
+                var showAiBriefing by rememberSaveable { mutableStateOf(false) }
+                var showMlShadow by rememberSaveable { mutableStateOf(false) }
+                val mlCount = uiState.mlShadowRankings?.rankings?.size ?: 0
+                val hasMlShadow = uiState.isLoadingMlShadowRankings || mlCount > 0
 
-            // Fase 2/4 ML Shadow v2.1 Top-Alpha Strip (visible when connected to SahamBot server)
-            if (uiState.isLoadingMlShadowRankings || !uiState.mlShadowRankings?.rankings.isNullOrEmpty()) {
-                item(key = "screener_ml_shadow_strip", contentType = "ml_shadow_strip") {
-                    com.example.ui.components.MlShadowTopAlphaStrip(
-                        rankingsResponse = uiState.mlShadowRankings,
-                        isLoading = uiState.isLoadingMlShadowRankings,
-                        onOpenTicker = onOpenTicker
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = showAiBriefing || uiState.aiBriefingState is AiUiState.Success,
+                            onClick = { showAiBriefing = !showAiBriefing },
+                            shape = CircleShape,
+                            label = {
+                                Text(
+                                    text = if (showAiBriefing) "Tutup Briefing AI" else "Briefing AI",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CyanMuted,
+                                selectedLabelColor = ElectricCyan,
+                                containerColor = SlateSurface,
+                                labelColor = TextPrimary
+                            ),
+                            border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("screener_toggle_ai_briefing")
+                        )
+                        if (hasMlShadow) {
+                            FilterChip(
+                                selected = showMlShadow,
+                                onClick = { showMlShadow = !showMlShadow },
+                                shape = CircleShape,
+                                label = {
+                                    Text(
+                                        text = if (mlCount > 0) "ML Top-Alpha ($mlCount)" else "ML Shadow...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ElevatedNavy,
+                                    selectedLabelColor = ElectricCyan,
+                                    containerColor = SlateSurface,
+                                    labelColor = TextPrimary
+                                ),
+                                border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("screener_toggle_ml_shadow")
+                            )
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(visible = showAiBriefing) {
+                        AiScreenerBriefingCard(
+                            briefingState = uiState.aiBriefingState,
+                            canAnalyze = uiState.sortedItems.isNotEmpty() && uiState.scanProgress == null,
+                            selectedProfile = selectedTradingProfile,
+                            onSelectProfile = onSelectTradingProfile,
+                            onAnalyzeScreener = onAnalyzeScreenerWithAi,
+                            onOpenTicker = onOpenTicker
+                        )
+                    }
+
+                    if (hasMlShadow) {
+                        androidx.compose.animation.AnimatedVisibility(visible = showMlShadow) {
+                            com.example.ui.components.MlShadowTopAlphaStrip(
+                                rankingsResponse = uiState.mlShadowRankings,
+                                isLoading = uiState.isLoadingMlShadowRankings,
+                                onOpenTicker = onOpenTicker
+                            )
+                        }
+                    }
                 }
             }
 

@@ -724,13 +724,17 @@ class SettingsDataStore(private val context: Context) {
 object StockbitJwtHelper {
     private val expFieldRegex = Regex(""""exp"\s*:\s*(\d+(?:\.\d+)?)""")
 
+    private val whitespaceRegex = Regex("\\s+")
+
     fun stripBearerPrefix(token: String): String {
-        val trimmed = token.trim()
-        return if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
-            trimmed.substring(7).trim()
-        } else {
-            trimmed
+        var cleaned = token.trim().trim('"', '\'', '`')
+        if (cleaned.startsWith("Authorization:", ignoreCase = true)) {
+            cleaned = cleaned.substring("Authorization:".length).trim().trim('"', '\'', '`')
         }
+        if (cleaned.startsWith("Bearer ", ignoreCase = true)) {
+            cleaned = cleaned.substring(7).trim().trim('"', '\'', '`')
+        }
+        return cleaned.replace(whitespaceRegex, "")
     }
 
     fun decodeExpiryEpochSec(token: String): Long? {

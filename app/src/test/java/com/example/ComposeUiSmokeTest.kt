@@ -21,6 +21,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -627,7 +629,10 @@ class ComposeUiSmokeTest {
             .performScrollToNode(hasTestTag("muse_send_card"))
         composeRule.onNodeWithTag("muse_send_card").assertIsDisplayed()
 
-        // 1. Ready state: enabled button triggers callback
+        // 1. Ready state: enabled button triggers callback (scroll past BottomCenter sticky bar)
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performTouchInput { swipeUp(startY = centerY, endY = top) }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("kirim_ke_muse_button")
             .assertIsDisplayed()
             .assertIsEnabled()
@@ -1636,6 +1641,10 @@ class ComposeUiSmokeTest {
         }
 
         composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("detail_forensic_collapsible_header"))
+        composeRule.onNodeWithTag("detail_forensic_collapsible_header").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_summary_list")
             .performScrollToNode(hasTestTag("detail_forensic_quality_card"))
         composeRule.onNodeWithTag("detail_forensic_quality_card").assertIsDisplayed()
         composeRule.onNodeWithText("Kualitas & Forensik Fundamental").assertIsDisplayed()
@@ -1846,6 +1855,10 @@ class ComposeUiSmokeTest {
         }
 
         composeRule.onNodeWithTag("market_overview_list")
+            .performScrollToNode(hasTestTag("market_sector_regime_collapsible_header"))
+        composeRule.onNodeWithTag("market_sector_regime_collapsible_header").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("market_overview_list")
             .performScrollToNode(hasTestTag("market_sector_regime_card"))
         composeRule.onNodeWithTag("market_sector_regime_card").assertIsDisplayed()
         composeRule.onNodeWithText("Peta Regime Sektor IDX").assertIsDisplayed()
@@ -1994,6 +2007,10 @@ class ComposeUiSmokeTest {
             }
         }
 
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("detail_calendar_collapsible_header"))
+        composeRule.onNodeWithTag("detail_calendar_collapsible_header").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_summary_list")
             .performScrollToNode(hasTestTag("detail_event_calendar_card"))
         composeRule.onNodeWithTag("detail_event_calendar_card").assertIsDisplayed()

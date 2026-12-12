@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Newspaper
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.AlertDialog
@@ -593,13 +595,25 @@ fun MarketOverviewScreen(
             }
         }
 
-        // 2b. Makro Intermarket Global (USD/IDR, US10Y, Emas, Brent, S&P500)
+        // 2b. Makro Intermarket Global (Collapsible secondary detail)
         item(key = "intermarket_macro_card", contentType = "intermarket_macro") {
-            IntermarketMacroCard(
-                summary = intermarketMacro,
-                isLoading = isLoadingIntermarket,
-                onRefresh = onRefreshIntermarket
-            )
+            com.example.ui.components.CollapsibleSectionCard(
+                title = "Makro Intermarket Global",
+                subtitle = "USD/IDR, US10Y, Emas, Brent & S&P 500",
+                icon = Icons.Rounded.Public,
+                badgeText = if (isLoadingIntermarket) "Memuat..." else intermarketMacro?.let { "${it.assets.size} Aset" },
+                badgeColor = ElectricCyan,
+                iconTint = ElectricCyan,
+                initiallyExpanded = false,
+                saveKey = "market_intermarket_macro",
+                headerTestTag = "market_intermarket_collapsible_header"
+            ) {
+                IntermarketMacroCard(
+                    summary = intermarketMacro,
+                    isLoading = isLoadingIntermarket,
+                    onRefresh = onRefreshIntermarket
+                )
+            }
         }
 
         // 3. Compact Market Breadth Segmented Bar
@@ -699,12 +713,24 @@ fun MarketOverviewScreen(
             }
         }
 
-        // 3b. Peta Regime Sektor IDX (Pure-Market v23.2)
+        // 3b. Peta Regime Sektor IDX (Collapsible so it does not visually duplicate Sector Heatmap)
         if (showSectorRegime) {
             item(key = "market_sector_regime_card", contentType = "sector_regime") {
-                PureMarketSectorRegimeCard(
-                    sectorRegimeList = sectorRegimeList
-                )
+                com.example.ui.components.CollapsibleSectionCard(
+                    title = "Regime Sektor IDX (RS 20H)",
+                    subtitle = "Kekuatan relatif lintas sektor terhadap IHSG",
+                    icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                    badgeText = "${sectorRegimeList.size} Sektor",
+                    badgeColor = EmeraldBullish,
+                    iconTint = EmeraldBullish,
+                    initiallyExpanded = false,
+                    saveKey = "market_sector_regime",
+                    headerTestTag = "market_sector_regime_collapsible_header"
+                ) {
+                    PureMarketSectorRegimeCard(
+                        sectorRegimeList = sectorRegimeList
+                    )
+                }
             }
         }
 
