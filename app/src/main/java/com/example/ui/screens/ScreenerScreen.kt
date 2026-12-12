@@ -535,6 +535,17 @@ fun ScreenerScreen(
                 )
             }
 
+            // Fase 2/4 ML Shadow v2.1 Top-Alpha Strip (visible when connected to SahamBot server)
+            if (uiState.isLoadingMlShadowRankings || !uiState.mlShadowRankings?.rankings.isNullOrEmpty()) {
+                item(key = "screener_ml_shadow_strip", contentType = "ml_shadow_strip") {
+                    com.example.ui.components.MlShadowTopAlphaStrip(
+                        rankingsResponse = uiState.mlShadowRankings,
+                        isLoading = uiState.isLoadingMlShadowRankings,
+                        onOpenTicker = onOpenTicker
+                    )
+                }
+            }
+
             // Progressive Scan Indicator (Standalone mode)
             uiState.scanProgress?.let { prog ->
                 item(key = "screener_scan_progress", contentType = "scan_progress") {

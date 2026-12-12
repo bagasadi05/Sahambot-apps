@@ -1593,6 +1593,7 @@ private fun AnalysisTabSlot(
             onSaveOrderToPortfolio = saveOrderHandler,
             onSavePositionWithStatus = savePositionWithStatusHandler,
             onAnalyzeWithAi = screenerDetailViewModel::analyzeCurrentStockWithAi,
+            onRunCatalystAudit = screenerDetailViewModel::runCatalystAuditForCurrent,
             onSendAiChat = screenerDetailViewModel::sendAiChatQuestion,
             onSelectTradingProfile = screenerDetailViewModel::setTradingProfile,
             onOpenSettings = navigateToSettings,

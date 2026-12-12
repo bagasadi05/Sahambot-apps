@@ -220,6 +220,7 @@ fun StockDetailScreen(
     onRecordToTracker: () -> Unit,
     onSaveOrderToPortfolio: (lots: Int, entry: Double, sl: Double, tp1: Double, validity: String) -> Unit,
     onAnalyzeWithAi: (forceRefresh: Boolean) -> Unit,
+    onRunCatalystAudit: (forceRefresh: Boolean) -> Unit = {},
     onSendAiChat: (String) -> Unit,
     onSelectTradingProfile: (TradingProfile) -> Unit,
     onOpenSettings: () -> Unit,
@@ -599,6 +600,7 @@ fun StockDetailScreen(
                             onRecordToTracker = onRecordToTracker,
                             onSendToMuse = onSendToMuse,
                             onAnalyzeWithAi = onAnalyzeWithAi,
+                            onRunCatalystAudit = onRunCatalystAudit,
                             onSendAiChat = onSendAiChat,
                             onRetryAiChat = onRetryAiChat,
                             onCopiedStockbitTicket = onCopiedStockbitTicket,
@@ -1926,6 +1928,7 @@ private fun SummaryAndAiSubTab(
     onRecordToTracker: () -> Unit,
     onSendToMuse: () -> Unit = {},
     onAnalyzeWithAi: (forceRefresh: Boolean) -> Unit,
+    onRunCatalystAudit: (forceRefresh: Boolean) -> Unit = {},
     onSendAiChat: (String) -> Unit,
     onRetryAiChat: () -> Unit = {},
     onCopiedStockbitTicket: (String) -> Unit = {},
@@ -2111,6 +2114,19 @@ private fun SummaryAndAiSubTab(
                 onAnalyzeClick = onAnalyzeWithAi,
                 onSendChatQuestion = onSendAiChat,
                 onOpenLotCalculator = onOpenLotCalculator
+            )
+        }
+
+        // Fase 2/4 Additive ML Shadow v2.1 Probabilistic Card + Gemini Bull-vs-Bear Catalyst Auditor
+        item(key = "detail_ml_shadow", contentType = "ml_shadow") {
+            com.example.ui.components.MlShadowProbabilisticCard(
+                ticker = detail.ticker,
+                shadowResponse = uiState.mlShadowTicker,
+                isLoading = uiState.isLoadingMlShadow,
+                isRunningCatalystAudit = uiState.isRunningCatalystAudit,
+                catalystAuditError = uiState.catalystAuditError,
+                isServerMode = userSettings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER,
+                onRunCatalystAudit = onRunCatalystAudit
             )
         }
 

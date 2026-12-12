@@ -825,3 +825,105 @@ data class StockCalendarEventsDto(
     val corporateActions: List<StockCorporateActionDto> = emptyList(),
     val fetchedAt: String? = null
 )
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlShadowDriverDto(
+    val feature: String = "",
+    val label: String = "",
+    val direction: String = "POSITIVE",
+    val impact: Double = 0.0,
+    val value: Double? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlCatalystAuditDto(
+    val ticker: String = "",
+    val auditDate: String? = null,
+    val modelVersion: String? = null,
+    val verdict: String = "MIXED",
+    val confidencePct: Double = 50.0,
+    val sentimentBias: String = "NEUTRAL",
+    val bullPoints: List<String> = emptyList(),
+    val bearPoints: List<String> = emptyList(),
+    val riskFlags: List<String> = emptyList(),
+    val catalystSummary: String = "",
+    val auditSource: String = "gemini",
+    val geminiModel: String? = null,
+    val createdAt: String? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlShadowPredictionDto(
+    val signalDate: String? = null,
+    val modelVersion: String? = null,
+    val modelSha256: String? = null,
+    val csRankPct: Double = 0.0,
+    val beatIhsgProbPct: Double = 50.0,
+    val conformalBandPct: List<Double?> = emptyList(),
+    val shadowTier: String = "NEUTRAL",
+    val exposureMultiplier: Double = 1.0,
+    val regimeIhsg: String? = null,
+    val entryRef: Double? = null,
+    val closeSl10Ref: Double? = null,
+    val topDrivers: List<MlShadowDriverDto> = emptyList(),
+    val v1Decision: String? = null,
+    val v1ScoreFinal: Double? = null,
+    val outcomeStatus: String? = null,
+    val outcome20d: Double? = null,
+    val excess20d: Double? = null,
+    val closeSl10Ret20d: Double? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlShadowTickerResponseDto(
+    val status: String = "NOT_FOUND",
+    val shadowOnly: Boolean = true,
+    val ticker: String = "",
+    val prediction: MlShadowPredictionDto? = null,
+    val catalystAudit: MlCatalystAuditDto? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlShadowRankingItemDto(
+    val ticker: String = "",
+    val signalDate: String? = null,
+    val modelVersion: String? = null,
+    val csRankPct: Double = 0.0,
+    val beatIhsgProbPct: Double = 50.0,
+    val conformalBandPct: List<Double?> = emptyList(),
+    val shadowTier: String = "NEUTRAL",
+    val exposureMultiplier: Double = 1.0,
+    val regimeIhsg: String? = null,
+    val entryRef: Double? = null,
+    val closeSl10Ref: Double? = null,
+    val topDrivers: List<MlShadowDriverDto> = emptyList(),
+    val v1Decision: String? = null,
+    val v1ScoreFinal: Double? = null,
+    val outcomeStatus: String? = null,
+    val catalystVerdict: String? = null,
+    val catalystBias: String? = null,
+    val catalystSource: String? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlShadowRankingsResponseDto(
+    val status: String = "EMPTY",
+    val shadowOnly: Boolean = true,
+    val signalDate: String? = null,
+    val count: Int = 0,
+    val rankings: List<MlShadowRankingItemDto> = emptyList()
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlCatalystTickerResponseDto(
+    val status: String = "NOT_FOUND",
+    val ticker: String = "",
+    val audit: MlCatalystAuditDto? = null
+)

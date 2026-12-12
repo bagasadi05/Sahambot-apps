@@ -48,6 +48,9 @@ import com.example.workers.PriceAlertWorkScheduler
 import com.example.data.remote.DynamicServerClient
 import com.example.data.remote.ForensicFundamentalDto
 import com.example.data.remote.HealthResponse
+import com.example.data.remote.MlCatalystAuditDto
+import com.example.data.remote.MlShadowRankingsResponseDto
+import com.example.data.remote.MlShadowTickerResponseDto
 import com.example.data.remote.RealTimeTickerQuote
 import com.example.data.remote.RegimeResponse
 import com.example.data.remote.ScreenerItemDto
@@ -192,6 +195,8 @@ class StockRepository(
     private val forensicCache = ConcurrentHashMap<String, Pair<Long, ForensicFundamentalDto>>()
     private val brokerTrendCache = ConcurrentHashMap<String, Pair<Long, StockbitBrokerTrendDto>>()
     private val calendarEventsCache = ConcurrentHashMap<String, Pair<Long, StockCalendarEventsDto>>()
+    private val mlShadowTickerCache = ConcurrentHashMap<String, Pair<Long, MlShadowTickerResponseDto>>()
+    @Volatile private var mlShadowRankingsCache: Pair<Long, MlShadowRankingsResponseDto>? = null
 
     private val cloudSyncCoordinator by lazy {
         CloudSyncCoordinator(
@@ -541,6 +546,114 @@ class StockRepository(
                 dataStatus = "UNAVAILABLE",
                 summaryNote = "Tren broker Stockbit belum tersedia saat ini."
             )
+        }
+    }
+
+    /**
+     * Fetches latest Fase 2 ML Shadow v2.1 Top-N rankings (plus cached Fase 4 catalyst verdict badges)
+     * from GET /api/ml-shadow/rankings with 15-minute in-memory TTL cache.
+     */
+    suspend fun fetchMlShadowRankings(
+        limit: Int = 10,
+        forceRefresh: Boolean = false
+    ): MlShadowRankingsResponseDto? = withContext(Dispatchers.IO) {
+        val safeLimit = limit.coerceIn(1, 50)
+        val now = System.currentTimeMillis()
+        val cached = mlShadowRankingsCache
+        if (!forceRefresh && cached != null && (now - cached.first) < 15L * 60L * 1000L && cached.second.rankings.size >= safeLimit) {
+            return@withContext cached.second
+        }
+        val settings = settingsDataStore.settingsFlow.first()
+        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
+            return@withContext null
+        }
+        if (!isNetworkAvailable()) {
+            return@withContext cached?.second
+        }
+        try {
+            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
+            val fresh = api.getMlShadowRankings(date = "latest", limit = safeLimit)
+            mlShadowRankingsCache = now to fresh
+            fresh
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            cached?.second
+        }
+    }
+
+    /**
+     * Fetches latest Fase 2 ML Shadow v2.1 probabilistic prediction & cached Fase 4 Bull-vs-Bear catalyst audit
+     * for a single ticker via GET /api/ml-shadow/ticker/{ticker}.
+     */
+    suspend fun fetchMlShadowTicker(
+        ticker: String,
+        forceRefresh: Boolean = false
+    ): MlShadowTickerResponseDto? = withContext(Dispatchers.IO) {
+        val cleanTicker = ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
+        if (cleanTicker.isEmpty()) return@withContext null
+        val now = System.currentTimeMillis()
+        val cached = mlShadowTickerCache[cleanTicker]
+        if (!forceRefresh && cached != null && (now - cached.first) < 15L * 60L * 1000L) {
+            return@withContext cached.second
+        }
+        val settings = settingsDataStore.settingsFlow.first()
+        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
+            return@withContext null
+        }
+        if (!isNetworkAvailable()) {
+            return@withContext cached?.second
+        }
+        try {
+            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
+            val fresh = api.getMlShadowTicker(cleanTicker)
+            mlShadowTickerCache[cleanTicker] = now to fresh
+            fresh
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            cached?.second
+        }
+    }
+
+    /**
+     * Triggers on-demand Fase 4 Gemini Bull-vs-Bear Catalyst Audit via POST /api/ml-shadow/catalyst/{ticker}/audit
+     * and updates the in-memory ML Shadow ticker cache on success.
+     */
+    suspend fun runMlCatalystAudit(
+        ticker: String,
+        forceRefresh: Boolean = false
+    ): Result<MlCatalystAuditDto> = withContext(Dispatchers.IO) {
+        val cleanTicker = ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
+        if (cleanTicker.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Ticker tidak valid."))
+        }
+        val settings = settingsDataStore.settingsFlow.first()
+        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
+            return@withContext Result.failure(
+                IllegalStateException("Audit Katalis AI memerlukan koneksi Server SahamBot.")
+            )
+        }
+        if (!isNetworkAvailable()) {
+            return@withContext Result.failure(
+                IllegalStateException("Perangkat sedang offline — tidak dapat menjalankan Audit Katalis AI.")
+            )
+        }
+        try {
+            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
+            val resp = api.runMlCatalystAudit(ticker = cleanTicker, force = forceRefresh)
+            val audit = resp.audit
+                ?: return@withContext Result.failure(IllegalStateException("Server tidak mengembalikan hasil audit katalis."))
+            val now = System.currentTimeMillis()
+            val prev = mlShadowTickerCache[cleanTicker]?.second
+            if (prev != null) {
+                mlShadowTickerCache[cleanTicker] = now to prev.copy(catalystAudit = audit)
+            }
+            Result.success(audit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(IllegalStateException(e.message ?: "Gagal menjalankan Audit Katalis AI."))
         }
     }
 
@@ -2436,6 +2549,8 @@ class StockRepository(
         forensicCache.clear()
         brokerTrendCache.clear()
         calendarEventsCache.clear()
+        mlShadowTickerCache.clear()
+        mlShadowRankingsCache = null
         YahooFinanceMapper.clearCalendarEventsCache()
         YahooFinanceClient.clearRuntimeCaches()
         cacheDao.clearScreenerCache()

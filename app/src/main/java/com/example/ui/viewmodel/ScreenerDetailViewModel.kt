@@ -18,6 +18,8 @@ import com.example.data.remote.RegimeResponse
 import com.example.data.remote.ScreenerItemDto
 import com.example.data.remote.ScreenerResponse
 import com.example.data.remote.ForensicFundamentalDto
+import com.example.data.remote.MlShadowRankingsResponseDto
+import com.example.data.remote.MlShadowTickerResponseDto
 import com.example.data.remote.StockCalendarEventsDto
 import com.example.data.remote.StockDetailResponse
 import com.example.data.remote.StockbitBrokerTrendDto
@@ -128,7 +130,9 @@ data class ScreenerUiState(
     val sectorRegimeByName: Map<String, SectorRegimeSummary> = emptyMap(),
     val isRefreshing: Boolean = false,
     val isServerWarming: Boolean = false,
-    val aiBriefingState: AiUiState<AiScreenerBriefing> = AiUiState.Idle
+    val aiBriefingState: AiUiState<AiScreenerBriefing> = AiUiState.Idle,
+    val mlShadowRankings: MlShadowRankingsResponseDto? = null,
+    val isLoadingMlShadowRankings: Boolean = false
 ) {
     val isStaleWhileRevalidate: Boolean
         get() = isRefreshing && screenerState is UiLoadState.Ready && screenerState.data.items.isNotEmpty()
@@ -175,7 +179,11 @@ data class DetailUiState(
     val forensicFundamental: ForensicFundamentalDto? = null,
     val isLoadingForensic: Boolean = false,
     val calendarEvents: StockCalendarEventsDto? = null,
-    val isLoadingCalendar: Boolean = false
+    val isLoadingCalendar: Boolean = false,
+    val mlShadowTicker: MlShadowTickerResponseDto? = null,
+    val isLoadingMlShadow: Boolean = false,
+    val isRunningCatalystAudit: Boolean = false,
+    val catalystAuditError: String? = null
 ) {
     val isStaleWhileRevalidate: Boolean
         get() = isRefreshing && detailState is UiLoadState.Ready
@@ -236,11 +244,14 @@ class ScreenerDetailViewModel(
     private var screenerJob: Job? = null
     private var searchDebounceJob: Job? = null
     private var regimeJob: Job? = null
+    private var mlShadowRankingsJob: Job? = null
     private var detailJob: Job? = null
     private var stockbitJob: Job? = null
     private var brokerTrendJob: Job? = null
     private var forensicJob: Job? = null
     private var calendarJob: Job? = null
+    private var mlShadowTickerJob: Job? = null
+    private var catalystAuditJob: Job? = null
     private var aiStockJob: Job? = null
     private var aiChatJob: Job? = null
     private var aiScreenerJob: Job? = null
@@ -482,6 +493,27 @@ class ScreenerDetailViewModel(
     fun refreshAllMarketData(forceRefresh: Boolean = true) {
         refreshRegime(forceRefresh)
         refreshScreener(forceRefresh)
+        refreshMlShadowRankings(forceRefresh)
+    }
+
+    fun refreshMlShadowRankings(forceRefresh: Boolean = false) {
+        mlShadowRankingsJob?.cancel()
+        mlShadowRankingsJob = viewModelScope.launch {
+            _screenerState.update { it.copy(isLoadingMlShadowRankings = true) }
+            try {
+                val resp = repository.fetchMlShadowRankings(limit = 10, forceRefresh = forceRefresh)
+                _screenerState.update {
+                    it.copy(
+                        mlShadowRankings = resp,
+                        isLoadingMlShadowRankings = false
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _screenerState.update { it.copy(isLoadingMlShadowRankings = false) }
+            }
+        }
     }
 
     fun refreshRegime(forceRefresh: Boolean = false) {
@@ -761,6 +793,8 @@ class ScreenerDetailViewModel(
         brokerTrendJob?.cancel()
         forensicJob?.cancel()
         calendarJob?.cancel()
+        mlShadowTickerJob?.cancel()
+        catalystAuditJob?.cancel()
         val cachedAi = aiSessionCache[clean]
         _detailState.update {
             it.copy(
@@ -783,7 +817,11 @@ class ScreenerDetailViewModel(
                 forensicFundamental = null,
                 isLoadingForensic = false,
                 calendarEvents = null,
-                isLoadingCalendar = false
+                isLoadingCalendar = false,
+                mlShadowTicker = null,
+                isLoadingMlShadow = false,
+                isRunningCatalystAudit = false,
+                catalystAuditError = null
             )
         }
         loadStockDetail(clean, _detailState.value.timeframe, forceRefresh = false)
@@ -930,6 +968,78 @@ class ScreenerDetailViewModel(
         }
     }
 
+    fun refreshMlShadowTicker(ticker: String, forceRefresh: Boolean = false) {
+        val clean = ticker.uppercase().trim().removeSuffix(".JK")
+        if (clean.isEmpty()) return
+        mlShadowTickerJob?.cancel()
+        mlShadowTickerJob = viewModelScope.launch {
+            _detailState.update { it.copy(isLoadingMlShadow = true, catalystAuditError = null) }
+            try {
+                val resp = repository.fetchMlShadowTicker(clean, forceRefresh = forceRefresh)
+                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                    _detailState.update {
+                        it.copy(
+                            mlShadowTicker = resp,
+                            isLoadingMlShadow = false
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                    _detailState.update { it.copy(isLoadingMlShadow = false) }
+                }
+            }
+        }
+    }
+
+    fun runCatalystAuditForCurrent(forceRefresh: Boolean = false) {
+        val currentTicker = _detailState.value.selectedTicker
+            ?: (_detailState.value.detailState as? UiLoadState.Ready)?.data?.ticker
+            ?: return
+        val clean = currentTicker.uppercase().trim().removeSuffix(".JK")
+        if (clean.isEmpty()) return
+        catalystAuditJob?.cancel()
+        catalystAuditJob = viewModelScope.launch {
+            _detailState.update {
+                it.copy(
+                    isRunningCatalystAudit = true,
+                    catalystAuditError = null
+                )
+            }
+            val result = repository.runMlCatalystAudit(clean, forceRefresh = forceRefresh)
+            if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                result.fold(
+                    onSuccess = { audit ->
+                        _detailState.update { state ->
+                            val existing = state.mlShadowTicker ?: MlShadowTickerResponseDto(
+                                status = "OK",
+                                shadowOnly = true,
+                                ticker = clean,
+                                prediction = null,
+                                catalystAudit = null
+                            )
+                            state.copy(
+                                mlShadowTicker = existing.copy(catalystAudit = audit),
+                                isRunningCatalystAudit = false,
+                                catalystAuditError = null
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        _detailState.update {
+                            it.copy(
+                                isRunningCatalystAudit = false,
+                                catalystAuditError = err.message ?: "Gagal menjalankan Audit Katalis AI."
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+
     private fun loadStockDetail(
         ticker: String,
         timeframe: ChartTimeframe,
@@ -959,6 +1069,12 @@ class ScreenerDetailViewModel(
             ?.equals(ticker, ignoreCase = true) == true
         if (latestSettings.overlayCalendarEnabled && (forceRefresh || !alreadyLoadedCalendar)) {
             refreshCalendarEvents(ticker, forceRefresh = forceRefresh)
+        }
+        val alreadyLoadedMlShadow = _detailState.value.mlShadowTicker
+            ?.ticker
+            ?.equals(ticker, ignoreCase = true) == true
+        if (forceRefresh || !alreadyLoadedMlShadow) {
+            refreshMlShadowTicker(ticker, forceRefresh = forceRefresh)
         }
         detailJob?.cancel()
         detailJob = viewModelScope.launch {

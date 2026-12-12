@@ -40,6 +40,19 @@ object GoogleAuthManager {
         awaitClose { auth.removeAuthStateListener(listener) }
     }
 
+    private fun resolveDefaultWebClientId(context: Context): String? {
+        return try {
+            val resId = context.resources.getIdentifier(
+                "default_web_client_id",
+                "string",
+                context.packageName
+            )
+            if (resId == 0) null else context.getString(resId)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /**
      * Silent startup auto sign-in using a single GetGoogleIdOption request.
      */
@@ -55,13 +68,8 @@ object GoogleAuthManager {
             onAuthSuccess(existing)
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
-            onUnauthenticated()
-            return
-        }
-        if (clientId.isBlank()) {
+        val clientId = resolveDefaultWebClientId(context)
+        if (clientId.isNullOrBlank()) {
             onUnauthenticated()
             return
         }
@@ -111,9 +119,8 @@ object GoogleAuthManager {
         onAuthError: (String) -> Unit,
         onAuthCancelled: () -> Unit = {}
     ) {
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
+        val clientId = resolveDefaultWebClientId(context)
+        if (clientId == null) {
             onAuthError("Konfigurasi Google Sign-In belum tersedia (default_web_client_id tidak ditemukan).")
             return
         }

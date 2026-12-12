@@ -87,4 +87,21 @@ interface SahamBotApi {
     suspend fun getStockCalendarEvents(
         @Path("ticker") ticker: String
     ): StockCalendarEventsDto
+
+    @GET("api/ml-shadow/rankings")
+    suspend fun getMlShadowRankings(
+        @Query("date") date: String = "latest",
+        @Query("limit") limit: Int = 20
+    ): MlShadowRankingsResponseDto
+
+    @GET("api/ml-shadow/ticker/{ticker}")
+    suspend fun getMlShadowTicker(
+        @Path("ticker") ticker: String
+    ): MlShadowTickerResponseDto
+
+    @POST("api/ml-shadow/catalyst/{ticker}/audit")
+    suspend fun runMlCatalystAudit(
+        @Path("ticker") ticker: String,
+        @Query("force") force: Boolean = false
+    ): MlCatalystTickerResponseDto
 }
