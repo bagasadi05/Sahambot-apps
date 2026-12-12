@@ -378,7 +378,7 @@ class PersonalAssistantEngineTest {
         assertEquals(AssistantAction.JUAL_AMBIL_PROFIT, dir.action)
         assertEquals(5, dir.sellLotsSuggested)
         assertEquals(3190.0, dir.trailingStopIdr!!, 0.001)
-        assertTrue(dir.trailingStopIdr!! < 3350.0)
+        assertTrue(dir.trailingStopIdr < 3350.0)
 
         // Single-lot position sells all 1 lot
         val singleLotDir = PersonalAssistantEngine.evaluateStockDirective(detail, pos.copy(lots = 1))
@@ -400,8 +400,8 @@ class PersonalAssistantEngineTest {
         val dir = PersonalAssistantEngine.evaluateStockDirective(detail, pos)
         assertEquals(AssistantAction.TAHAN_NAIKKAN_SL, dir.action)
         assertEquals(3070.0, dir.trailingStopIdr!!, 0.001)
-        assertTrue(dir.trailingStopIdr!! > pos.stopLoss)
-        assertTrue(dir.trailingStopIdr!! < 3150.0)
+        assertTrue(dir.trailingStopIdr > pos.stopLoss)
+        assertTrue(dir.trailingStopIdr < 3150.0)
     }
 
     @Test
@@ -874,7 +874,7 @@ class PersonalAssistantEngineTest {
         )
         assertEquals(baseline.action, enforced.action)
         assertTrue(enforced.recommendedLots!! < baseline.recommendedLots!!)
-        assertTrue(enforced.recommendedLots!! >= 1)
+        assertTrue(enforced.recommendedLots >= 1)
         assertTrue(enforced.shadowModeAdvisoryNote!!.contains("Enforcement aktif"))
     }
 }

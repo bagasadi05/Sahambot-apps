@@ -28,12 +28,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -75,6 +78,8 @@ import com.example.data.local.DataSourceMode
 import com.example.data.remote.AlphaLiveProgressDto
 import com.example.data.remote.AlphaWarehouseStatusDto
 import com.example.data.remote.DynamicServerClient
+import com.example.data.remote.MlShadowReportDto
+import com.example.data.remote.StockbitCronSessionStatusDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -887,6 +892,13 @@ private fun ExpandableGlossaryCard(
 }
 
 
+private data class AlphaDashboardBundle(
+    val liveProgress: AlphaLiveProgressDto? = null,
+    val warehouse: AlphaWarehouseStatusDto? = null,
+    val mlReport: MlShadowReportDto? = null,
+    val statusNote: String? = null
+)
+
 @Composable
 private fun AlphaEngineLiveEvaluationCard(
     refreshTick: Int,
@@ -895,6 +907,7 @@ private fun AlphaEngineLiveEvaluationCard(
     val context = LocalContext.current
     var liveProgress by remember { mutableStateOf<AlphaLiveProgressDto?>(null) }
     var warehouse by remember { mutableStateOf<AlphaWarehouseStatusDto?>(null) }
+    var mlReport by remember { mutableStateOf<MlShadowReportDto?>(null) }
     var isFetching by remember { mutableStateOf(false) }
     var statusNote by remember { mutableStateOf<String?>(null) }
 
@@ -902,7 +915,7 @@ private fun AlphaEngineLiveEvaluationCard(
         val app = context.applicationContext as? SahamBotApplication ?: return@LaunchedEffect
         isFetching = true
         try {
-            val (prog, wh, note) = withContext(Dispatchers.IO) {
+            val bundle = withContext(Dispatchers.IO) {
                 val settings = try {
                     app.settingsDataStore.settingsFlow.first()
                 } catch (ce: CancellationException) {
@@ -911,14 +924,18 @@ private fun AlphaEngineLiveEvaluationCard(
                     null
                 }
                 if (settings == null || settings.dataSourceMode != DataSourceMode.SAHAM_BOT_SERVER || settings.baseUrl.isBlank()) {
-                    Triple(null, null, "Mode Standalone aktif — hubungkan server SahamBot untuk memantau ujian LIVE.")
+                    AlphaDashboardBundle(
+                        statusNote = "Mode Standalone aktif — hubungkan server SahamBot untuk memantau ujian LIVE, Warehouse v2 & ML Shadow v2.1."
+                    )
                 } else {
                     val api = try {
                         DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Throwable) {
-                        return@withContext Triple(null, null, "URL server belum valid: ${e.message ?: "periksa pengaturan server"}")
+                        return@withContext AlphaDashboardBundle(
+                            statusNote = "URL server belum valid: ${e.message ?: "periksa pengaturan server"}"
+                        )
                     }
                     coroutineScope {
                         val progDeferred = async {
@@ -939,11 +956,22 @@ private fun AlphaEngineLiveEvaluationCard(
                                 Result.failure<AlphaWarehouseStatusDto>(e)
                             }
                         }
+                        val mlDeferred = async {
+                            try {
+                                Result.success(api.getMlShadowReport())
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Throwable) {
+                                Result.failure<MlShadowReportDto>(e)
+                            }
+                        }
                         val progRes = progDeferred.await()
                         val whRes = whDeferred.await()
+                        val mlRes = mlDeferred.await()
                         val p = progRes.getOrNull()
                         val w = whRes.getOrNull()
-                        val msg = if (p == null) {
+                        val m = mlRes.getOrNull()
+                        val msg = if (p == null && w == null && m == null) {
                             val err = progRes.exceptionOrNull()
                             val detail = err?.localizedMessage?.takeIf { it.isNotBlank() }
                                 ?: err?.javaClass?.simpleName
@@ -955,21 +983,442 @@ private fun AlphaEngineLiveEvaluationCard(
                         } else {
                             null
                         }
-                        Triple(p, w, msg)
+                        AlphaDashboardBundle(
+                            liveProgress = p,
+                            warehouse = w,
+                            mlReport = m,
+                            statusNote = msg
+                        )
                     }
                 }
             }
-            liveProgress = prog
-            warehouse = wh
-            statusNote = note
+            liveProgress = bundle.liveProgress
+            warehouse = bundle.warehouse
+            mlReport = bundle.mlReport
+            statusNote = bundle.statusNote
         } finally {
             isFetching = false
         }
     }
 
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 1) Server Stockbit Cron Session Health Banner (H-2 renewal alert < 36h)
+        warehouse?.stockbitCronSession?.let { sbSession ->
+            StockbitCronHealthBanner(session = sbSession)
+        }
+
+        // 2) Frozen Engine v1 + Warehouse v2 Telemetry Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SlateSurface),
+            border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.30f)),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Sejarah Sistem & Ujian LIVE",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            val badgeText = liveProgress?.contractVersion ?: "LIVE_EVAL_V1.1"
+                            Surface(
+                                color = AmberSurface.copy(alpha = 0.75f),
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = WarmAmber,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Engine v1 dibekukan • Evaluasi jujur tanpa optimasi ulang",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                    IconButton(onClick = onRefreshClick, enabled = !isFetching) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Muat ulang ujian LIVE",
+                            tint = ElectricCyan
+                        )
+                    }
+                }
+
+                if (isFetching) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(CircleShape),
+                        color = ElectricCyan,
+                        trackColor = ElevatedNavy
+                    )
+                }
+
+                val prog = liveProgress
+                if (prog != null) {
+                    val t1 = prog.target1PillarCalibration
+                    val t2 = prog.target2DecisionEdge
+
+                    if (t1 != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Target 1: Kalibrasi Pilar",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${t1.effectiveMature}/${t1.goalEffectiveN} matang (raw ${t1.rawCollected})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ElectricCyan
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { (t1.pctComplete / 100.0).toFloat().coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape),
+                                color = ElectricCyan,
+                                trackColor = ElevatedNavy
+                            )
+                            t1.estReadyDateWib?.let { eta ->
+                                Text(
+                                    text = "Estimasi siap evaluasi: $eta WIB",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
+                                )
+                            }
+                        }
+                    }
+
+                    if (t2 != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Target 2: Edge BUY/ACCUM",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${t2.effectiveMature}/${t2.goalEffectiveN} • Paper aktif: ${prog.paperPortfolioActive}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldBullish
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { (t2.pctComplete / 100.0).toFloat().coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape),
+                                color = EmeraldBullish,
+                                trackColor = ElevatedNavy
+                            )
+                        }
+                    }
+                } else if (!statusNote.isNullOrBlank()) {
+                    Surface(
+                        color = ElevatedNavy.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = statusNote.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                // Full Warehouse v2 Metrics Grid
+                val wh = warehouse
+                if (wh != null) {
+                    Surface(
+                        color = ElevatedNavy.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Data Warehouse v2",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                wh.activeArbRule?.let { arb ->
+                                    Surface(
+                                        color = CoralSurface.copy(alpha = 0.65f),
+                                        shape = CircleShape
+                                    ) {
+                                        Text(
+                                            text = "ARB ${arb.arbPct.toInt()}% Aktif",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = CoralBearish,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                WarehouseMetricCell(
+                                    label = "Snapshot Broker",
+                                    value = wh.brokerSnapshots.toString(),
+                                    valueColor = TextPrimary,
+                                    alignment = Alignment.Start
+                                )
+                                WarehouseMetricCell(
+                                    label = "Broker Flow",
+                                    value = wh.brokerFlowRows.toString(),
+                                    valueColor = ElectricCyan,
+                                    alignment = Alignment.CenterHorizontally
+                                )
+                                WarehouseMetricCell(
+                                    label = "Foreign Flow",
+                                    value = wh.foreignFlowRows.toString(),
+                                    valueColor = EmeraldBullish,
+                                    alignment = Alignment.End
+                                )
+                            }
+                            HorizontalDivider(color = HairlineBorder.copy(alpha = 0.45f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                WarehouseMetricCell(
+                                    label = "Data Makro",
+                                    value = wh.macroRows.toString(),
+                                    valueColor = TextPrimary,
+                                    alignment = Alignment.Start
+                                )
+                                WarehouseMetricCell(
+                                    label = "Berita Sentimen",
+                                    value = wh.newsSentimentRows.toString(),
+                                    valueColor = VioletPoc,
+                                    alignment = Alignment.CenterHorizontally
+                                )
+                                WarehouseMetricCell(
+                                    label = "Deteksi FCA",
+                                    value = "${wh.fcaFlaggedCount} emiten",
+                                    valueColor = if (wh.fcaFlaggedCount > 0) WarmAmber else TextSecondary,
+                                    alignment = Alignment.End
+                                )
+                            }
+                            val footParts = buildList {
+                                wh.latestExtremes?.let { ext ->
+                                    add("Ekstrem ${ext.tradeDate ?: "-"}: ARA ${ext.araCount} · ARB ${ext.arbCount}")
+                                } ?: run {
+                                    add("Hari Ekstrem: ${wh.dailyExtremesDays}")
+                                }
+                                add("Arsip Katalis: ${wh.corporateCatalystsArchived}")
+                                if (wh.fcaTickers.isNotEmpty()) {
+                                    add("FCA: ${wh.fcaTickers.take(5).joinToString(", ")}")
+                                }
+                            }
+                            Text(
+                                text = footParts.joinToString(" • "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Baseline jujur: Strategi Exit Parsial 50% memangkas median rugi (-4,62% → -0,93%). Simulasi Monte Carlo: risiko 0,5% (~12,4% DD) • 1,0% (~23,0% DD). Tunggu vonis LIVE sebelum modal besar.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
+            }
+        }
+
+        // 3) ML Shadow v2.1 Live Evaluation & Promotion Gate Card
+        mlReport?.let { report ->
+            MlShadowLiveEvaluationCard(report = report)
+        }
+    }
+}
+
+@Composable
+private fun WarehouseMetricCell(
+    label: String,
+    value: String,
+    valueColor: Color,
+    alignment: Alignment.Horizontal
+) {
+    Column(horizontalAlignment = alignment) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = valueColor
+        )
+    }
+}
+
+@Composable
+private fun StockbitCronHealthBanner(session: StockbitCronSessionStatusDto) {
+    val (bg, border, accent, icon, title, subtitle) = when {
+        !session.configured -> {
+            Tuple6(
+                ElevatedNavy.copy(alpha = 0.65f),
+                HairlineBorder,
+                TextSecondary,
+                Icons.Rounded.Shield,
+                "Stockbit Server Belum Terpasang",
+                "Capture broker otomatis berjalan dengan fallback IPOT. Pasang STOCKBIT_REFRESH_TOKEN di Fly Secrets untuk full bandarmologi."
+            )
+        }
+        !session.refreshValid -> {
+            Tuple6(
+                CoralSurface.copy(alpha = 0.72f),
+                CoralBearish.copy(alpha = 0.55f),
+                CoralBearish,
+                Icons.Rounded.WarningAmber,
+                "Token Refresh Stockbit Server Kedaluwarsa",
+                "Sesi Stockbit cron perlu diperbarui di Fly Secrets (STOCKBIT_ACCESS_TOKEN & STOCKBIT_REFRESH_TOKEN) agar capture broker harian lanjut."
+            )
+        }
+        session.needsRenewalSoon -> {
+            val remHours = session.refreshRemainingHours?.let { String.format(Locale.US, "%.1f", it) } ?: "<36"
+            val expShort = session.refreshExpiresAt?.take(16)?.replace("T", " ") ?: "-"
+            Tuple6(
+                AmberSurface.copy(alpha = 0.75f),
+                WarmAmber.copy(alpha = 0.55f),
+                WarmAmber,
+                Icons.Rounded.WarningAmber,
+                "Peringatan H-2: Token Stockbit Server Sisa ${remHours}j",
+                "Perbarui STOCKBIT_REFRESH_TOKEN di Fly Secrets sebelum $expShort UTC agar capture broker tidak terputus."
+            )
+        }
+        else -> {
+            val remHours = session.refreshRemainingHours
+            val remLabel = if (remHours != null && remHours >= 24.0) {
+                val days = (remHours / 24.0).toInt()
+                val hrs = (remHours % 24.0).toInt()
+                "${days}h ${hrs}j"
+            } else if (remHours != null) {
+                String.format(Locale.US, "%.0fj", remHours)
+            } else {
+                "aktif"
+            }
+            val persistNote = if (session.persisted) "Auto-refresh aktif (volume)" else "Env secret aktif"
+            Tuple6(
+                EmeraldSurface.copy(alpha = 0.45f),
+                EmeraldBullish.copy(alpha = 0.40f),
+                EmeraldBullish,
+                Icons.Rounded.CheckCircle,
+                "Stockbit Cron Server Sehat • Sisa $remLabel",
+                "$persistNote • Refresh berlaku s/d ${session.refreshExpiresAt?.take(10) ?: "-"}"
+            )
+        }
+    }
+
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+        }
+    }
+}
+
+private data class Tuple6<A, B, C, D, E, F>(
+    val a: A,
+    val b: B,
+    val c: C,
+    val d: D,
+    val e: E,
+    val f: F
+)
+
+@Composable
+private fun MlShadowLiveEvaluationCard(report: MlShadowReportDto) {
+    val live = report.liveEvaluation
+    val meta = report.trainingMetadata
+    val matureTop = live?.matureTopAlphaTrades ?: 0
+    val minGate = (live?.minRequiredForGate ?: 30).coerceAtLeast(1)
+    val gateReady = live?.gateReady == true
+    val gateProgress = (matureTop.toFloat() / minGate.toFloat()).coerceIn(0f, 1f)
+
     Card(
         colors = CardDefaults.cardColors(containerColor = SlateSurface),
-        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.30f)),
+        border = BorderStroke(1.dp, VioletPoc.copy(alpha = 0.38f)),
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -977,139 +1426,127 @@ private fun AlphaEngineLiveEvaluationCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Sejarah Sistem & Ujian LIVE",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        val badgeText = liveProgress?.contractVersion ?: "LIVE_EVAL_V1.1"
-                        Surface(
-                            color = AmberSurface.copy(alpha = 0.75f),
-                            shape = CircleShape
-                        ) {
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = WarmAmber,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Psychology,
+                        contentDescription = null,
+                        tint = VioletPoc,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Text(
-                        text = "Engine v1 dibekukan • Evaluasi jujur tanpa optimasi ulang",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
+                        text = "ML Shadow v2.1 · Evaluasi Live",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
                     )
                 }
-                IconButton(onClick = onRefreshClick, enabled = !isFetching) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Muat ulang ujian LIVE",
-                        tint = ElectricCyan
+                Surface(
+                    color = if (gateReady) EmeraldSurface.copy(alpha = 0.75f) else ElevatedNavy,
+                    shape = CircleShape
+                ) {
+                    Text(
+                        text = if (gateReady) "SIAP AUDIT" else "SHADOW ONLY",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (gateReady) EmeraldBullish else VioletPoc,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
             }
 
-            if (isFetching) {
+            val modelLine = buildString {
+                append(report.modelVersion ?: "shadow_mono_lgb_v2.1")
+                report.latestSignalDate?.let { append(" • Sesi $it") }
+                append(" • ${report.totalPredictionsLogged} prediksi (${report.distinctTradingDays} hari)")
+            }
+            Text(
+                text = modelLine,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
+
+            // Promotion Gate N >= 30 Progress
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Gate Promosi Top-Alpha (N ≥ $minGate)",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "$matureTop/$minGate matang (total ${live?.matureRows ?: 0})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (gateReady) EmeraldBullish else VioletPoc
+                    )
+                }
                 LinearProgressIndicator(
+                    progress = { gateProgress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp)
+                        .height(6.dp)
                         .clip(CircleShape),
-                    color = ElectricCyan,
+                    color = if (gateReady) EmeraldBullish else VioletPoc,
                     trackColor = ElevatedNavy
                 )
             }
 
-            val prog = liveProgress
-            if (prog != null) {
-                val t1 = prog.target1PillarCalibration
-                val t2 = prog.target2DecisionEdge
-
-                if (t1 != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Target 1: Kalibrasi Pilar",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "${t1.effectiveMature}/${t1.goalEffectiveN} matang (raw ${t1.rawCollected})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ElectricCyan
-                            )
-                        }
-                        LinearProgressIndicator(
-                            progress = { (t1.pctComplete / 100.0).toFloat().coerceIn(0f, 1f) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape),
-                            color = ElectricCyan,
-                            trackColor = ElevatedNavy
-                        )
-                        t1.estReadyDateWib?.let { eta ->
-                            Text(
-                                text = "Estimasi siap evaluasi: $eta WIB",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextMuted
-                            )
-                        }
-                    }
+            // OOS 5Y Validation Summary
+            val oosIc = meta?.oosRankIc?.meanIc
+            val oosIcir = meta?.oosRankIc?.icir
+            val oosEce = meta?.calibrationOosTopHalf?.ece
+            Surface(
+                color = ElevatedNavy.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    WarehouseMetricCell(
+                        label = "5Y OOS RankIC",
+                        value = oosIc?.let { String.format(Locale.US, "%+.3f", it) } ?: "—",
+                        valueColor = EmeraldBullish,
+                        alignment = Alignment.Start
+                    )
+                    WarehouseMetricCell(
+                        label = "OOS ICIR",
+                        value = oosIcir?.let { String.format(Locale.US, "%.2f", it) } ?: "—",
+                        valueColor = ElectricCyan,
+                        alignment = Alignment.CenterHorizontally
+                    )
+                    WarehouseMetricCell(
+                        label = "Kalibrasi ECE",
+                        value = oosEce?.let { String.format(Locale.US, "%.4f", it) } ?: "—",
+                        valueColor = VioletPoc,
+                        alignment = Alignment.End
+                    )
                 }
+            }
 
-                if (t2 != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Target 2: Edge BUY/ACCUM",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "${t2.effectiveMature}/${t2.goalEffectiveN} • Paper aktif: ${prog.paperPortfolioActive}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = EmeraldBullish
-                            )
-                        }
-                        LinearProgressIndicator(
-                            progress = { (t2.pctComplete / 100.0).toFloat().coerceIn(0f, 1f) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape),
-                            color = EmeraldBullish,
-                            trackColor = ElevatedNavy
-                        )
-                    }
-                }
-
+            // Live Matured Trade Metrics (shown once 20-day forward returns mature)
+            if (matureTop > 0 && live != null) {
                 Surface(
-                    color = ElevatedNavy.copy(alpha = 0.65f),
+                    color = EmeraldSurface.copy(alpha = 0.30f),
                     shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, EmeraldBullish.copy(alpha = 0.28f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1118,55 +1555,33 @@ private fun AlphaEngineLiveEvaluationCard(
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(horizontalAlignment = Alignment.Start) {
-                            Text("Snapshot Broker", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                            Text(
-                                text = warehouse?.brokerSnapshots?.toString() ?: "—",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Arsip Katalis", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                            Text(
-                                text = warehouse?.corporateCatalystsArchived?.toString() ?: "—",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = ElectricCyan
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("Hari Ekstrem", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                            Text(
-                                text = warehouse?.dailyExtremesDays?.let { "$it hari" } ?: "—",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = WarmAmber
-                            )
-                        }
+                        WarehouseMetricCell(
+                            label = "Live WinRate",
+                            value = live.topAlphaWinRatePct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—",
+                            valueColor = EmeraldBullish,
+                            alignment = Alignment.Start
+                        )
+                        WarehouseMetricCell(
+                            label = "Live PF",
+                            value = live.topAlphaProfitFactor?.let { String.format(Locale.US, "%.2f", it) } ?: "—",
+                            valueColor = ElectricCyan,
+                            alignment = Alignment.CenterHorizontally
+                        )
+                        WarehouseMetricCell(
+                            label = "Live Brier",
+                            value = live.topAlphaBrierScore?.let { String.format(Locale.US, "%.4f", it) } ?: "—",
+                            valueColor = TextPrimary,
+                            alignment = Alignment.End
+                        )
                     }
                 }
-            } else if (!statusNote.isNullOrBlank()) {
-                Surface(
-                    color = ElevatedNavy.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = statusNote.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
+            } else {
+                Text(
+                    text = "Evaluasi live horizon 20 hari perdagangan sedang berjalan. Engine v1 tetap tidak disentuh hingga gate promosi N ≥ $minGate terpenuhi.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
             }
-
-            Text(
-                text = "Baseline jujur: Strategi Exit Parsial 50% memangkas median rugi (-4,62% → -0,93%). Simulasi Monte Carlo: risiko 0,5% (~12,4% DD) • 1,0% (~23,0% DD). Tunggu vonis LIVE sebelum modal besar.",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextMuted
-            )
         }
     }
 }

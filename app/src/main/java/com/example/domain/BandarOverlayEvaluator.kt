@@ -73,7 +73,7 @@ object BandarOverlayEvaluator {
         }
         val isProfitTakingRisk = avgGapPct != null && avgGapPct > AVG_PRICE_PROFIT_TAKING_GAP_PCT
         val avgPriceNote = if (isProfitTakingRisk) {
-            "Harga sudah jauh di atas rata-rata akumulasi broker (+${formatDecimal1(avgGapPct!!)}%) — rawan profit taking."
+            "Harga sudah jauh di atas rata-rata akumulasi broker (+${formatDecimal1(avgGapPct)}%) — rawan profit taking."
         } else {
             null
         }

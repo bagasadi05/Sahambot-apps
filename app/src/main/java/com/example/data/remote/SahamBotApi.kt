@@ -88,6 +88,9 @@ interface SahamBotApi {
         @Path("ticker") ticker: String
     ): StockCalendarEventsDto
 
+    @GET("api/ml-shadow/report")
+    suspend fun getMlShadowReport(): MlShadowReportDto
+
     @GET("api/ml-shadow/rankings")
     suspend fun getMlShadowRankings(
         @Query("date") date: String = "latest",

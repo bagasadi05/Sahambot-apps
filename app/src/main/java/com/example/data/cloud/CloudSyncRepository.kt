@@ -598,7 +598,7 @@ object CloudDeletionTombstones {
         val type = Types.newParameterizedType(
             Map::class.java,
             String::class.java,
-            java.lang.Long::class.java
+            Long::class.javaObjectType
         )
         moshi.adapter<Map<String, Long>>(type)
     }

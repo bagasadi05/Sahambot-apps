@@ -977,7 +977,7 @@ object InstitutionalQuantEngine {
                         type = eventType,
                         index = i,
                         timestamp = bars[i].timestamp,
-                        brokenLevel = sh!!.price,
+                        brokenLevel = sh.price,
                         closePrice = BeiPricing.roundToBeiFraction(c)
                     )
                 )
@@ -995,7 +995,7 @@ object InstitutionalQuantEngine {
                         type = eventType,
                         index = i,
                         timestamp = bars[i].timestamp,
-                        brokenLevel = sl!!.price,
+                        brokenLevel = sl.price,
                         closePrice = BeiPricing.roundToBeiFraction(c)
                     )
                 )

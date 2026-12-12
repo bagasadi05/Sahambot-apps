@@ -166,6 +166,7 @@ class SettingsDataStore(private val context: Context) {
         val OVERLAY_CALENDAR_ENABLED = booleanPreferencesKey("overlay_calendar_enabled")
         val OVERLAY_PORTFOLIO_RISK_ENABLED = booleanPreferencesKey("overlay_portfolio_risk_enabled")
         val OVERLAY_SHADOW_MODE = booleanPreferencesKey("overlay_shadow_mode")
+        val ML_SHADOW_RANKINGS_CACHE_JSON = stringPreferencesKey("ml_shadow_rankings_cache_json")
     }
 
     private val decryptedSecretCache = ConcurrentHashMap<String, Pair<String, String>>()
@@ -414,6 +415,25 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
+    suspend fun getMlShadowRankingsCacheJson(): String {
+        val prefs = context.dataStore.data
+            .catch { exception ->
+                if (exception is IOException) emit(emptyPreferences()) else throw exception
+            }
+            .first()
+        return prefs[Keys.ML_SHADOW_RANKINGS_CACHE_JSON] ?: ""
+    }
+
+    suspend fun saveMlShadowRankingsCacheJson(json: String) {
+        context.dataStore.edit { prefs ->
+            if (json.isBlank()) {
+                prefs.remove(Keys.ML_SHADOW_RANKINGS_CACHE_JSON)
+            } else {
+                prefs[Keys.ML_SHADOW_RANKINGS_CACHE_JSON] = json
+            }
+        }
+    }
+
     /**
      * Re-encrypts any legacy plaintext API keys or Stockbit tokens still on disk
      * into Android Keystore AES-256-GCM (enc_v1:) format. Safe no-op if already encrypted
@@ -457,6 +477,7 @@ class SettingsDataStore(private val context: Context) {
             val prevUrl = prefs[Keys.BASE_URL]?.trim().orEmpty()
             if (normalizeServerUrl(prevUrl) != normalizeServerUrl(cleanUrl)) {
                 prefs.remove(Keys.MUSE_SENT_LEDGER_JSON)
+                prefs.remove(Keys.ML_SHADOW_RANKINGS_CACHE_JSON)
             }
             prefs[Keys.BASE_URL] = cleanUrl
             if (encryptedKey != null) {
@@ -582,6 +603,7 @@ class SettingsDataStore(private val context: Context) {
             val prevUrl = prefs[Keys.BASE_URL]?.trim().orEmpty()
             if (normalizeServerUrl(prevUrl) != normalizeServerUrl(restoredBaseUrl)) {
                 prefs.remove(Keys.MUSE_SENT_LEDGER_JSON)
+                prefs.remove(Keys.ML_SHADOW_RANKINGS_CACHE_JSON)
             }
             prefs[Keys.DATA_SOURCE_MODE] = dataSourceMode.name
             prefs[Keys.EXPERIENCE_MODE] = experienceMode.name

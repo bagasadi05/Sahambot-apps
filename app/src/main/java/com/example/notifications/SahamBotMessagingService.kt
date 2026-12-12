@@ -36,6 +36,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class SahamBotMessagingService : FirebaseMessagingService() {
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         if (token.isBlank()) return
@@ -97,7 +98,7 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                 ?: data["targetTab"]?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
             val resolvedTargetTab = explicitTargetTab ?: when (messageType) {
                 "morning_brief" -> PriceAlertNotifier.TARGET_TAB_MARKET
-                "closing_brief", "report" -> PriceAlertNotifier.TARGET_TAB_RESEARCH
+                "closing_brief", "report", "stockbit_token_alert" -> PriceAlertNotifier.TARGET_TAB_RESEARCH
                 "portfolio", "sl_tp_breach" -> PriceAlertNotifier.TARGET_TAB_PORTFOLIO
                 else -> null
             }
@@ -233,6 +234,7 @@ class SahamBotMessagingService : FirebaseMessagingService() {
                 val token = try {
                     withTimeout(10_000L) {
                         suspendCancellableCoroutine<String> { cont ->
+                            @Suppress("DEPRECATION")
                             val task = FirebaseMessaging.getInstance().token
                             task.addOnCompleteListener { completed ->
                                 if (!cont.isActive) return@addOnCompleteListener

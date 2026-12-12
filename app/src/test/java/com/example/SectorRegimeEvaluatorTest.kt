@@ -150,7 +150,7 @@ class SectorRegimeEvaluatorTest {
         assertEquals(10.0, rs.sectorMedianRs60dPct!!, 0.01)
         assertEquals(rs.rs20dVsIhsgPct!! - 2.0, rs.rs20dVsSectorPct!!, 0.01)
         assertEquals(rs.rs60dVsIhsgPct!! - 10.0, rs.rs60dVsSectorPct!!, 0.01)
-        assertTrue(rs.rs60dVsIhsgPct!! > 20.0)
+        assertTrue(rs.rs60dVsIhsgPct > 20.0)
     }
 
     @Test

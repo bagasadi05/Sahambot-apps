@@ -196,7 +196,7 @@ object PreTradePortfolioGuard {
                     )
                 )
             }
-            if (isCorrelationWarning && maxCorr != null && maxCorrTicker != null) {
+            if (isCorrelationWarning && maxCorrTicker != null) {
                 add(
                     PreTradeGuardWarning(
                         code = CODE_PAIRWISE_CORRELATION,

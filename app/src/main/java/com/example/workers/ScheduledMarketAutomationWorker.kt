@@ -171,9 +171,9 @@ class ScheduledMarketAutomationWorker(
 
         val sweep = runNineTypeAlertSweep(app, preloadedRegime = regime)
 
-        val ihsgStr = regime?.close?.let { String.format(Locale.US, "%.0f", it) } ?: "-"
+        val ihsgStr = regime.close?.let { String.format(Locale.US, "%.0f", it) } ?: "-"
         val alertNote = if (sweep.notifiedCount > 0) " • ${sweep.notifiedCount} alert baru" else ""
-        val summaryText = "IHSG $ihsgStr (${regime?.label ?: "-"}) • ${sweep.activePositionCount} posisi aktif dipantau$alertNote. Cek tab Portofolio & Scorecard Live."
+        val summaryText = "IHSG $ihsgStr (${regime.label ?: "-"}) • ${sweep.activePositionCount} posisi aktif dipantau$alertNote. Cek tab Portofolio & Scorecard Live."
 
         PriceAlertNotifier.notifyScheduledReport(
             context = applicationContext,

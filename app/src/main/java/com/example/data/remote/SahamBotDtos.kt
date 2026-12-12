@@ -741,12 +741,56 @@ data class AlphaLiveProgressDto(
 
 @Immutable
 @JsonClass(generateAdapter = true)
+data class AlphaMarketExtremesDto(
+    @Json(name = "trade_date") val tradeDate: String? = null,
+    @Json(name = "universe_checked") val universeChecked: Int = 0,
+    @Json(name = "ara_count") val araCount: Int = 0,
+    @Json(name = "arb_count") val arbCount: Int = 0
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class AlphaArbRuleDto(
+    @Json(name = "arb_pct") val arbPct: Double = 15.0,
+    val rule: String? = null,
+    @Json(name = "effective_window") val effectiveWindow: String? = null,
+    @Json(name = "rp1_floor_max_price") val rp1FloorMaxPrice: Int? = null,
+    @Json(name = "trade_date") val tradeDate: String? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class StockbitCronSessionStatusDto(
+    val configured: Boolean = false,
+    val hasRefreshToken: Boolean = false,
+    val persisted: Boolean = false,
+    val accessExpiresAt: String? = null,
+    val accessValid: Boolean = false,
+    val refreshExpiresAt: String? = null,
+    val refreshValid: Boolean = false,
+    val refreshRemainingHours: Double? = null,
+    val needsRenewalSoon: Boolean = false
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
 data class AlphaWarehouseStatusDto(
     val status: String = "OK",
     @Json(name = "broker_snapshots") val brokerSnapshots: Int = 0,
     @Json(name = "daily_extremes_days") val dailyExtremesDays: Int = 0,
     @Json(name = "foreign_flow_rows") val foreignFlowRows: Int = 0,
+    @Json(name = "broker_flow_rows") val brokerFlowRows: Int = 0,
+    @Json(name = "macro_rows") val macroRows: Int = 0,
+    @Json(name = "news_sentiment_rows") val newsSentimentRows: Int = 0,
+    @Json(name = "microstructure_flags_rows") val microstructureFlagsRows: Int = 0,
+    @Json(name = "fca_flagged_count") val fcaFlaggedCount: Int = 0,
+    @Json(name = "fca_tickers") val fcaTickers: List<String> = emptyList(),
     @Json(name = "corporate_catalysts_archived") val corporateCatalystsArchived: Int = 0,
+    @Json(name = "latest_extremes") val latestExtremes: AlphaMarketExtremesDto? = null,
+    @Json(name = "latest_macro_date") val latestMacroDate: String? = null,
+    @Json(name = "latest_news_date") val latestNewsDate: String? = null,
+    @Json(name = "active_arb_rule") val activeArbRule: AlphaArbRuleDto? = null,
+    @Json(name = "stockbit_cron_session") val stockbitCronSession: StockbitCronSessionStatusDto? = null,
     @Json(name = "checked_at_wib") val checkedAtWib: String? = null
 )
 
@@ -926,4 +970,65 @@ data class MlCatalystTickerResponseDto(
     val status: String = "NOT_FOUND",
     val ticker: String = "",
     val audit: MlCatalystAuditDto? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlShadowOosRankIcDto(
+    @Json(name = "n_dates") val nDates: Int = 0,
+    @Json(name = "mean_ic") val meanIc: Double? = null,
+    @Json(name = "std_ic") val stdIc: Double? = null,
+    val icir: Double? = null,
+    @Json(name = "pos_rate") val posRate: Double? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlShadowCalibrationDto(
+    val brier: Double? = null,
+    @Json(name = "naive_brier") val naiveBrier: Double? = null,
+    val ece: Double? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlShadowTrainingMetaDto(
+    @Json(name = "trained_at_utc") val trainedAtUtc: String? = null,
+    @Json(name = "n_rows") val nRows: Int = 0,
+    @Json(name = "n_unique_dates") val nUniqueDates: Int = 0,
+    @Json(name = "date_range") val dateRange: String? = null,
+    @Json(name = "lockbox_start") val lockboxStart: String? = null,
+    @Json(name = "oos_rank_ic") val oosRankIc: MlShadowOosRankIcDto? = null,
+    @Json(name = "calibration_oos_top_half") val calibrationOosTopHalf: MlShadowCalibrationDto? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlShadowLiveEvalDto(
+    val matureRows: Int = 0,
+    val matureTopAlphaTrades: Int = 0,
+    val minRequiredForGate: Int = 30,
+    val gateReady: Boolean = false,
+    val topAlphaWinRatePct: Double? = null,
+    val topAlphaMeanSl10RetPct: Double? = null,
+    val topAlphaProfitFactor: Double? = null,
+    val topAlphaMeanExcess20dPct: Double? = null,
+    val topAlphaBrierScore: Double? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlShadowReportDto(
+    val status: String = "OK",
+    val shadowOnly: Boolean = true,
+    val frozenV1Untouched: Boolean = true,
+    val modelLoaded: Boolean = false,
+    val modelVersion: String? = null,
+    val modelSha256: String? = null,
+    val trainingMetadata: MlShadowTrainingMetaDto? = null,
+    val totalPredictionsLogged: Int = 0,
+    val distinctTradingDays: Int = 0,
+    val latestSignalDate: String? = null,
+    val liveEvaluation: MlShadowLiveEvalDto? = null,
+    val checkedAtWib: String? = null
 )

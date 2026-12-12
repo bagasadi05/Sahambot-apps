@@ -101,6 +101,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import com.example.data.local.ExperienceMode
 import com.example.data.local.TradingProfile
+import com.example.data.remote.MlShadowRankingItemDto
 import com.example.data.remote.ScreenerItemDto
 import com.example.domain.BeiPricing
 import com.example.domain.RelativeTwelveFactorRank
@@ -136,10 +137,12 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.AmberSurface
+import com.example.ui.theme.VioletPoc
 import com.example.ui.theme.WarmAmber
 import com.example.ui.viewmodel.ScreenerSort
 import com.example.ui.viewmodel.ScreenerUiState
 import com.example.ui.viewmodel.UiLoadState
+import java.util.Locale
 
 private enum class ProQuickFilter(val label: String) {
     ALL("All"),
@@ -974,6 +977,50 @@ fun ScreenerScreen(
                         )
                     }
 
+                    if (uiState.mlShadowByTicker.isNotEmpty()) {
+                        item(key = "sort_ml_shadow_rank", contentType = "sort_chip") {
+                            val selected = uiState.sortBy == ScreenerSort.ML_SHADOW_RANK
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectSort(ScreenerSort.ML_SHADOW_RANK) },
+                                shape = CircleShape,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SwapVert,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "ML Rank",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = SlateSurface,
+                                    labelColor = VioletPoc,
+                                    iconColor = VioletPoc,
+                                    selectedContainerColor = VioletPoc,
+                                    selectedLabelColor = ObsidianBg,
+                                    selectedLeadingIconColor = ObsidianBg
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = VioletPoc.copy(alpha = 0.45f),
+                                    selectedBorderColor = Color.Transparent
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("screener_sort_ml_rank")
+                            )
+                        }
+                    }
+
                     if (isProMode) {
                         item(key = "sort_rs_20d", contentType = "sort_chip") {
                             val selected = uiState.sortBy == ScreenerSort.RS_IHSG_20D
@@ -1198,14 +1245,16 @@ fun ScreenerScreen(
                             key = { it.ticker },
                             contentType = { "stock_card" }
                         ) { item ->
-                            val tickerUpper = item.ticker.uppercase()
+                            val tickerUpper = item.ticker.uppercase(Locale.US)
                             val rank = relativeRanks[item.ticker] ?: relativeRanks[tickerUpper]
                             val isCompared = comparedTickerSet.contains(tickerUpper)
+                            val mlShadowItem = uiState.mlShadowByTicker[tickerUpper]
                             ScreenerStockCard(
                                 item = item,
                                 isSelected = selectedTicker.equals(item.ticker, ignoreCase = true),
                                 isWatchlisted = watchlistedTickers.contains(tickerUpper),
                                 relativeRank = rank,
+                                mlShadowItem = mlShadowItem,
                                 isCompared = isCompared,
                                 showProBadges = isProMode,
                                 onClick = { onOpenTicker(item.ticker) },
@@ -1691,6 +1740,7 @@ private fun ScreenerStockCard(
     isSelected: Boolean,
     isWatchlisted: Boolean,
     relativeRank: RelativeTwelveFactorRank?,
+    mlShadowItem: MlShadowRankingItemDto? = null,
     isCompared: Boolean,
     showProBadges: Boolean = true,
     onClick: () -> Unit,
@@ -1840,17 +1890,49 @@ private fun ScreenerStockCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val rsLabel = item.rsIhsg20d?.let {
-                "RS20D ${BeiPricing.formatPercent(it)}"
-            }.orEmpty()
-            Text(
-                text = rsLabel,
-                style = MonoLabelSmallStyle,
-                color = TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val rsLabel = item.rsIhsg20d?.let {
+                    "RS20D ${BeiPricing.formatPercent(it)}"
+                }.orEmpty()
+                if (rsLabel.isNotBlank()) {
+                    Text(
+                        text = rsLabel,
+                        style = MonoLabelSmallStyle,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (mlShadowItem != null) {
+                    val tierUpper = mlShadowItem.shadowTier.uppercase(Locale.US)
+                    val (badgeFg, badgeBg) = when {
+                        tierUpper.startsWith("TOP_ALPHA") -> VioletPoc to ElevatedNavy
+                        tierUpper == "WATCH" -> ElectricCyan to CyanMuted.copy(alpha = 0.55f)
+                        tierUpper == "AVOID" -> CoralBearish to CoralSurface.copy(alpha = 0.55f)
+                        else -> TextSecondary to ElevatedNavy.copy(alpha = 0.65f)
+                    }
+                    Surface(
+                        color = badgeBg,
+                        shape = CircleShape,
+                        border = BorderStroke(0.5.dp, badgeFg.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "ML ${mlShadowItem.csRankPct.toInt()}% · P${mlShadowItem.beatIhsgProbPct.toInt()}%",
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeFg,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
             CompareToggleChip(
                 ticker = item.ticker,
                 isCompared = isCompared,

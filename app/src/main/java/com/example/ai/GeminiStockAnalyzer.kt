@@ -1061,9 +1061,11 @@ class GeminiStockAnalyzer {
             if (cleaned.isEmpty() || msg.isStreaming) return@forEach
             if (msg.isUser) {
                 pendingUserText = cleaned
-            } else if (pendingUserText != null) {
-                pairs.add(pendingUserText!! to cleaned)
-                pendingUserText = null
+            } else {
+                pendingUserText?.let { userText ->
+                    pairs.add(userText to cleaned)
+                    pendingUserText = null
+                }
             }
         }
         return pairs.takeLast(8)

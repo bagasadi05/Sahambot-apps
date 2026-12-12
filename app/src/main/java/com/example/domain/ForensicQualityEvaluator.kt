@@ -486,10 +486,10 @@ object ForensicQualityEvaluator {
             val status = when {
                 icrDanger || debtDanger -> {
                     if (icrDanger) {
-                        redFlags += "Kemampuan bayar bunga lemah (Interest Coverage ${fmtRatio(icr!!)} < 1,5x)"
+                        redFlags += "Kemampuan bayar bunga lemah (Interest Coverage ${fmtRatio(icr)} < 1,5x)"
                     }
                     if (debtDanger) {
-                        redFlags += "Beban utang tinggi (Net Debt/EBITDA ${fmtRatio(netDebtEbitda!!)} > 5,0x)"
+                        redFlags += "Beban utang tinggi (Net Debt/EBITDA ${fmtRatio(netDebtEbitda)} > 5,0x)"
                     }
                     ForensicMetricStatus.WARNING
                 }

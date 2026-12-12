@@ -171,7 +171,7 @@ object PersonalAssistantEngine {
             BeiPricing.isArbGapRisk(refEntry, structuralInvalidation, isFca)
 
         val noteParts = mutableListOf<String>()
-        if (isChasing && priceVsVwap != null) {
+        if (isChasing) {
             val pctText = String.format(Locale.US, "%.1f", priceVsVwap)
             noteParts += "Harga +$pctText% di atas VWAP20 (chasing) — tunggu pullback ke zona entry."
         } else if (zoneLow != null && zoneHigh != null) {
@@ -345,7 +345,7 @@ object PersonalAssistantEngine {
             evaluateHoldingBranch(
                 ticker = ticker,
                 detail = detail,
-                position = openPosition!!,
+                position = openPosition,
                 currentPrice = currentPrice,
                 originalVerdict = originalVerdict,
                 verdictAvoid = verdictAvoid,
@@ -975,9 +975,9 @@ object PersonalAssistantEngine {
             candidateTrailingSl < currentPrice &&
             (roundedSl == null || candidateTrailingSl > roundedSl)
         val shouldRaiseSl = canRaiseAboveCurrentSl &&
-            (pnlPct >= TRAILING_PROFIT_TRIGGER_PCT || (roundedSl != null && candidateTrailingSl!! > roundedSl))
+            (pnlPct >= TRAILING_PROFIT_TRIGGER_PCT || (roundedSl != null && candidateTrailingSl > roundedSl))
 
-        if (shouldRaiseSl && candidateTrailingSl != null) {
+        if (shouldRaiseSl) {
             val steps = buildList {
                 add("Tahan $lots lot $ticker (PnL bersih ${BeiPricing.formatPercent(pnlPct)} / ${BeiPricing.formatIdr(pnlIdr)}).")
                 val prevSlText = roundedSl?.let { " dari ${BeiPricing.formatPriceIdr(it)}" }.orEmpty()

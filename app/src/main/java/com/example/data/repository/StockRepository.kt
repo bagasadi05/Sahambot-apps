@@ -550,17 +550,39 @@ class StockRepository(
     }
 
     /**
+     * Reads last persisted ML Shadow v2.1 rankings from DataStore for instant cold-start rendering
+     * before the remote Fly.io server wakes up.
+     */
+    suspend fun loadCachedMlShadowRankings(): MlShadowRankingsResponseDto? = withContext(Dispatchers.IO) {
+        mlShadowRankingsCache?.third?.let { return@withContext it }
+        val settings = settingsDataStore.settingsFlow.first()
+        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
+            return@withContext null
+        }
+        val raw = runCatching { settingsDataStore.getMlShadowRankingsCacheJson() }.getOrDefault("")
+        if (raw.isBlank()) return@withContext null
+        val parsed = runCatching {
+            DynamicServerClient.moshi.adapter(MlShadowRankingsResponseDto::class.java).fromJson(raw)
+        }.getOrNull()
+        if (parsed != null && parsed.rankings.isNotEmpty()) {
+            // Seed with timestamp 0L so network refresh still triggers when online
+            mlShadowRankingsCache = Triple(0L, parsed.rankings.size, parsed)
+        }
+        parsed
+    }
+
+    /**
      * Fetches latest Fase 2 ML Shadow v2.1 Top-N rankings (plus cached Fase 4 catalyst verdict badges)
-     * from GET /api/ml-shadow/rankings with 15-minute in-memory TTL cache.
+     * from GET /api/ml-shadow/rankings with 15-minute in-memory TTL + persistent DataStore cache.
      */
     suspend fun fetchMlShadowRankings(
-        limit: Int = 10,
+        limit: Int = 120,
         forceRefresh: Boolean = false
     ): MlShadowRankingsResponseDto? = withContext(Dispatchers.IO) {
-        val safeLimit = limit.coerceIn(1, 50)
+        val safeLimit = limit.coerceIn(1, 200)
         val now = System.currentTimeMillis()
         val cached = mlShadowRankingsCache
-        if (!forceRefresh && cached != null && (now - cached.first) < 15L * 60L * 1000L && cached.second >= safeLimit) {
+        if (!forceRefresh && cached != null && cached.first > 0L && (now - cached.first) < 15L * 60L * 1000L && cached.second >= safeLimit) {
             return@withContext cached.third
         }
         val settings = settingsDataStore.settingsFlow.first()
@@ -568,17 +590,25 @@ class StockRepository(
             return@withContext null
         }
         if (!isNetworkAvailable()) {
-            return@withContext cached?.third
+            return@withContext cached?.third ?: loadCachedMlShadowRankings()
         }
         try {
             val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
             val fresh = api.getMlShadowRankings(date = "latest", limit = safeLimit)
             mlShadowRankingsCache = Triple(now, safeLimit, fresh)
+            if (fresh.rankings.isNotEmpty()) {
+                runCatching {
+                    val json = DynamicServerClient.moshi
+                        .adapter(MlShadowRankingsResponseDto::class.java)
+                        .toJson(fresh)
+                    settingsDataStore.saveMlShadowRankingsCacheJson(json)
+                }
+            }
             fresh
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            cached?.third
+            cached?.third ?: loadCachedMlShadowRankings()
         }
     }
 
@@ -2567,6 +2597,7 @@ class StockRepository(
         calendarEventsCache.clear()
         mlShadowTickerCache.clear()
         mlShadowRankingsCache = null
+        runCatching { settingsDataStore.saveMlShadowRankingsCacheJson("") }
         YahooFinanceMapper.clearCalendarEventsCache()
         YahooFinanceClient.clearRuntimeCaches()
         cacheDao.clearScreenerCache()

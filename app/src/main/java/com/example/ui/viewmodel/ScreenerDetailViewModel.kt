@@ -18,6 +18,7 @@ import com.example.data.remote.RegimeResponse
 import com.example.data.remote.ScreenerItemDto
 import com.example.data.remote.ScreenerResponse
 import com.example.data.remote.ForensicFundamentalDto
+import com.example.data.remote.MlShadowRankingItemDto
 import com.example.data.remote.MlShadowRankingsResponseDto
 import com.example.data.remote.MlShadowTickerResponseDto
 import com.example.data.remote.StockCalendarEventsDto
@@ -43,6 +44,7 @@ import com.example.domain.TacticalCandidateEvaluator
 import com.example.domain.TacticalEvaluationSummary
 import com.google.firebase.ai.Chat
 import java.util.LinkedHashMap
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -62,6 +64,7 @@ import kotlinx.coroutines.launch
 
 enum class ScreenerSort {
     POWER_SCORE,
+    ML_SHADOW_RANK,
     RS_IHSG_20D
 }
 
@@ -132,6 +135,7 @@ data class ScreenerUiState(
     val isServerWarming: Boolean = false,
     val aiBriefingState: AiUiState<AiScreenerBriefing> = AiUiState.Idle,
     val mlShadowRankings: MlShadowRankingsResponseDto? = null,
+    val mlShadowByTicker: Map<String, MlShadowRankingItemDto> = emptyMap(),
     val isLoadingMlShadowRankings: Boolean = false
 ) {
     val isStaleWhileRevalidate: Boolean
@@ -499,14 +503,43 @@ class ScreenerDetailViewModel(
     fun refreshMlShadowRankings(forceRefresh: Boolean = false) {
         mlShadowRankingsJob?.cancel()
         mlShadowRankingsJob = viewModelScope.launch {
+            if (_screenerState.value.mlShadowRankings == null) {
+                val diskCached = runCatching { repository.loadCachedMlShadowRankings() }.getOrNull()
+                if (diskCached != null && diskCached.rankings.isNotEmpty()) {
+                    val mapByTicker = diskCached.rankings.associateBy { it.ticker.uppercase(Locale.US) }
+                    _screenerState.update { state ->
+                        val updated = state.copy(
+                            mlShadowRankings = diskCached,
+                            mlShadowByTicker = mapByTicker
+                        )
+                        if (updated.sortBy == ScreenerSort.ML_SHADOW_RANK) {
+                            val raw = (updated.screenerState as? UiLoadState.Ready)?.data?.items ?: emptyList()
+                            updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
+                        } else {
+                            updated
+                        }
+                    }
+                }
+            }
             _screenerState.update { it.copy(isLoadingMlShadowRankings = true) }
             try {
-                val resp = repository.fetchMlShadowRankings(limit = 10, forceRefresh = forceRefresh)
-                _screenerState.update {
-                    it.copy(
-                        mlShadowRankings = resp,
+                val resp = repository.fetchMlShadowRankings(limit = 120, forceRefresh = forceRefresh)
+                _screenerState.update { state ->
+                    val effective = resp ?: state.mlShadowRankings
+                    val mapByTicker = effective?.rankings
+                        ?.associateBy { it.ticker.uppercase(Locale.US) }
+                        ?: state.mlShadowByTicker
+                    val updated = state.copy(
+                        mlShadowRankings = effective,
+                        mlShadowByTicker = mapByTicker,
                         isLoadingMlShadowRankings = false
                     )
+                    if (updated.sortBy == ScreenerSort.ML_SHADOW_RANK) {
+                        val raw = (updated.screenerState as? UiLoadState.Ready)?.data?.items ?: emptyList()
+                        updated.copy(sortedItems = applyLocalFilterAndSort(raw, updated))
+                    } else {
+                        updated
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -780,6 +813,11 @@ class ScreenerDetailViewModel(
             } else {
                 filtered.sortedByDescending { it.powerScore ?: Int.MIN_VALUE }
             }
+            ScreenerSort.ML_SHADOW_RANK -> filtered.sortedWith(
+                compareByDescending<ScreenerItemDto> {
+                    state.mlShadowByTicker[it.ticker.uppercase(Locale.US)]?.csRankPct ?: Double.NEGATIVE_INFINITY
+                }.thenByDescending { it.powerScore ?: Int.MIN_VALUE }
+            )
             ScreenerSort.RS_IHSG_20D -> filtered.sortedByDescending { it.rsIhsg20d ?: Double.NEGATIVE_INFINITY }
         }
     }

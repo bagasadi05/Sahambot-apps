@@ -330,7 +330,8 @@ fun StockDetailScreen(
             onSavePositionWithStatus = onSavePositionWithStatus,
             freeBalanceIdr = userSettings.freeBalanceIdr,
             maxPositionCapPct = 0.25,
-            isFca = BeiPricing.isFcaBoard(activeDetail.board)
+            isFca = BeiPricing.isFcaBoard(activeDetail.board),
+            mlShadowPrediction = uiState.mlShadowTicker?.prediction
         )
     }
 

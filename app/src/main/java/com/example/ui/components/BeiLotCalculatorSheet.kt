@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.remote.MlShadowPredictionDto
 import com.example.domain.BeiPricing
 import com.example.domain.ScalingStrategy
 import com.example.ui.theme.CoralBearish
@@ -57,6 +58,7 @@ import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VioletPoc
 import com.example.ui.theme.WarmAmber
 import java.util.Locale
 import kotlin.math.floor
@@ -75,7 +77,8 @@ fun BeiLotCalculatorSheet(
     onSavePositionWithStatus: ((lots: Int, entry: Double, sl: Double, tp1: Double, validity: String, status: String) -> Unit)? = null,
     freeBalanceIdr: Double = 0.0,
     maxPositionCapPct: Double = 0.25,
-    isFca: Boolean = false
+    isFca: Boolean = false,
+    mlShadowPrediction: MlShadowPredictionDto? = null
 ) {
     var capitalStr by remember { mutableStateOf(defaultCapitalIdr.toLong().toString()) }
     var riskPctStr by remember { mutableStateOf(defaultRiskPct.toString()) }
@@ -96,12 +99,14 @@ fun BeiLotCalculatorSheet(
     }
     var orderValidity by remember { mutableStateOf("DAY") }
     var orderStatus by remember { mutableStateOf("OPEN") }
+    var isMlDefensivePresetActive by remember { mutableStateOf(false) }
+    var activePositionCapPct by remember(maxPositionCapPct) { mutableStateOf(maxPositionCapPct) }
 
     val capitalVal = capitalStr.toDoubleOrNull() ?: 0.0
-    val capBudget = if (maxPositionCapPct in 0.01..1.0) capitalVal * maxPositionCapPct else capitalVal
+    val capBudget = if (activePositionCapPct in 0.01..1.0) capitalVal * activePositionCapPct else capitalVal
     val effectivePositionBudget = if (freeBalanceIdr > 0.0) minOf(capBudget, freeBalanceIdr) else capBudget
 
-    val plan = remember(capitalStr, riskPctStr, entryStr, slStr, tp1Str, freeBalanceIdr, maxPositionCapPct, isFca) {
+    val plan = remember(capitalStr, riskPctStr, entryStr, slStr, tp1Str, freeBalanceIdr, activePositionCapPct, isFca) {
         val basePlan = BeiPricing.calculateLotPlan(
             capitalIdr = capitalVal,
             maxRiskPct = riskPctStr.toDoubleOrNull() ?: 0.0,
@@ -138,7 +143,7 @@ fun BeiLotCalculatorSheet(
                     ScalingStrategy.INSUFFICIENT_CAPITAL -> 0
                 }
                 val tranche2 = (cappedAffordableLots - tranche1).coerceAtLeast(0)
-                val capPctInt = (maxPositionCapPct * 100.0).toInt()
+                val capPctInt = (activePositionCapPct * 100.0).toInt()
                 val capError = if (cappedAffordableLots == 0 && basePlan.validationError == null) {
                     "Batas alokasi posisi ($capPctInt% modal / saldo tersedia ${BeiPricing.formatIdr(effectivePositionBudget)}) tidak cukup untuk minimal 1 lot"
                 } else {
@@ -217,6 +222,8 @@ fun BeiLotCalculatorSheet(
                             }
                         }
                         riskPctStr = cleaned
+                        isMlDefensivePresetActive = false
+                        activePositionCapPct = maxPositionCapPct
                     },
                     label = { Text("Risiko (%)") },
                     textStyle = MetricValueStyle,
@@ -228,7 +235,7 @@ fun BeiLotCalculatorSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Preset Monte Carlo (Strategi Exit Parsial 50%)",
+                    text = "Preset Risiko & Sizing (Monte Carlo / ML Shadow v2.1)",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     fontWeight = FontWeight.SemiBold
@@ -237,11 +244,15 @@ fun BeiLotCalculatorSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val isHalf = (riskPctStr.toDoubleOrNull() ?: -1.0) == 0.5
-                    val isOne = (riskPctStr.toDoubleOrNull() ?: -1.0) == 1.0
+                    val isHalf = !isMlDefensivePresetActive && (riskPctStr.toDoubleOrNull() ?: -1.0) == 0.5
+                    val isOne = !isMlDefensivePresetActive && (riskPctStr.toDoubleOrNull() ?: -1.0) == 1.0
                     FilterChip(
                         selected = isHalf,
-                        onClick = { riskPctStr = "0.5" },
+                        onClick = {
+                            isMlDefensivePresetActive = false
+                            activePositionCapPct = maxPositionCapPct
+                            riskPctStr = "0.5"
+                        },
                         shape = CircleShape,
                         label = {
                             Text(
@@ -260,7 +271,11 @@ fun BeiLotCalculatorSheet(
                     )
                     FilterChip(
                         selected = isOne,
-                        onClick = { riskPctStr = "1.0" },
+                        onClick = {
+                            isMlDefensivePresetActive = false
+                            activePositionCapPct = maxPositionCapPct
+                            riskPctStr = "1.0"
+                        },
                         shape = CircleShape,
                         label = {
                             Text(
@@ -277,16 +292,64 @@ fun BeiLotCalculatorSheet(
                         ),
                         border = null
                     )
+                    val mlSlRef = mlShadowPrediction?.closeSl10Ref?.takeIf { it.isFinite() && it > 0.0 }
+                    if (mlShadowPrediction != null && mlSlRef != null) {
+                        val mult = mlShadowPrediction.exposureMultiplier.coerceIn(0.15, 1.0)
+                        val multLabel = String.format(Locale.US, "%.2fx", mult)
+                        FilterChip(
+                            selected = isMlDefensivePresetActive,
+                            onClick = {
+                                val roundedSl = BeiPricing.roundToBeiFraction(mlSlRef)
+                                slStr = roundedSl.toInt().toString()
+                                val currentEntry = entryStr.toDoubleOrNull() ?: 0.0
+                                val mlEntry = mlShadowPrediction.entryRef?.takeIf { it.isFinite() && it > roundedSl }
+                                if (currentEntry <= roundedSl && mlEntry != null) {
+                                    entryStr = BeiPricing.roundToBeiFraction(mlEntry).toInt().toString()
+                                }
+                                activePositionCapPct = (maxPositionCapPct * mult).coerceIn(0.05, maxPositionCapPct)
+                                riskPctStr = when {
+                                    mult <= 0.35 -> "0.5"
+                                    mult <= 0.80 -> "0.75"
+                                    else -> "1.0"
+                                }
+                                isMlDefensivePresetActive = true
+                            },
+                            shape = CircleShape,
+                            label = {
+                                Text(
+                                    text = "Preset ML Defensif ($multLabel • SL-10%)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isMlDefensivePresetActive) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = VioletPoc,
+                                selectedLabelColor = ObsidianBg,
+                                containerColor = ElevatedNavy,
+                                labelColor = VioletPoc
+                            ),
+                            border = BorderStroke(1.dp, VioletPoc.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("lot_calc_preset_ml_defensive")
+                        )
+                    }
                 }
                 Surface(
                     color = ElevatedNavy.copy(alpha = 0.65f),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    val presetInfoText = if (isMlDefensivePresetActive && mlShadowPrediction != null) {
+                        val multPct = (mlShadowPrediction.exposureMultiplier.coerceIn(0.15, 1.0) * 100.0).toInt()
+                        val capPct = (activePositionCapPct * 100.0).toInt()
+                        val reg = mlShadowPrediction.regimeIhsg ?: "NEUTRAL"
+                        "Preset ML Defensif aktif (Rezim IHSG $reg • Eksposur $multPct% • Batas posisi $capPct% modal • Close SL -10% di Rp${slStr})."
+                    } else {
+                        "Horizon swing ideal: 5–15 hari • Exit 2-segmen (50% di TP1/4%, 50% trailing Chandelier)."
+                    }
                     Text(
-                        text = "Horizon swing ideal: 5–15 hari • Exit 2-segmen (50% di TP1/4%, 50% trailing Chandelier).",
+                        text = presetInfoText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = if (isMlDefensivePresetActive) VioletPoc else TextSecondary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                     )
                 }
