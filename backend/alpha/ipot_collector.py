@@ -43,7 +43,7 @@ RETAIL_HEAVY_BROKERS: frozenset[str] = frozenset(
 )
 
 _TAG_RE = re.compile(r"<[^>]+>")
-_TD_RE = re.compile(r"<td\b[^>]*>(.*?)</td>", re.IGNORECASE | re.DOTALL)
+_TD_RE = re.compile(r"<td\b([^>]*)>(.*?)</td>", re.IGNORECASE | re.DOTALL)
 _CLASS_RE = re.compile(r'class=["\']([^"\']+)["\']', re.IGNORECASE)
 _INPUT_DATE_RE_TMPL = r'<input\b[^>]*id=["\']{id}["\'][^>]*>'
 _VALUE_RE = re.compile(r'value=["\']([^"\']+)["\']', re.IGNORECASE)
@@ -139,8 +139,8 @@ def parse_ipot_broker_summary_html(html: str, ticker: str = "", trade_date: str 
         if len(td_matches) < 9:
             continue
         cells: list[tuple[Optional[str], str]] = []
-        for inner in td_matches[:9]:
-            cm = _CLASS_RE.search(inner)
+        for td_attrs, inner in td_matches[:9]:
+            cm = _CLASS_RE.search(inner) or _CLASS_RE.search(td_attrs)
             cells.append((cm.group(1) if cm else None, _strip_tags(inner)))
 
         try:

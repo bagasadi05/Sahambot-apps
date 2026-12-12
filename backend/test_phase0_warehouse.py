@@ -282,5 +282,42 @@ class TestMacroNewsAndWarehouseV2(unittest.TestCase):
             self.assertEqual(body["result"]["ipot_broker_flow_saved"], 10)
 
 
+    def test_v23_8_regression_word_boundary_rss_td_class_and_arb_tick(self) -> None:
+        from alpha.bei_rules import is_arb_hit
+        from alpha.ipot_collector import parse_ipot_broker_summary_html
+        from alpha.macro_news import parse_rss_items, score_indonesian_headline
+
+        # 1. Word-boundary lexicon must NOT false-positive "uma" in "rumah" or "arb" in "karbon"
+        s_rumah, _ = score_indonesian_headline("Penjualan perumahan meningkat, proyek kredit karbon ekspansi")
+        self.assertGreaterEqual(s_rumah, 0.0)
+        s_arb, _ = score_indonesian_headline("Saham terancam UMA dan ARB beruntun")
+        self.assertLess(s_arb, -0.5)
+
+        # 2. RSS XML entity rejection & oversized payload guard
+        xxe_xml = '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "boom">]><rss><channel><item><title>&xxe;</title></item></channel></rss>'
+        self.assertEqual(parse_rss_items(xxe_xml, "test"), [])
+
+        # 3. IPOT broker class placed directly on <td class="..."> is preserved
+        td_class_html = """
+        <div>
+          <input id="startDateBrokerSummary" value="12/10/2026" />
+          <input id="endDateBrokerSummary" value="12/10/2026" />
+          <table><tbody><tr>
+            <td class="text-foreign">RX</td><td>10,000</td><td>50 B</td><td>5,000</td>
+            <td>1</td>
+            <td class="text-local">YP</td><td>8,000</td><td>40 B</td><td>5,000</td>
+          </tr></tbody></table>
+          <div>T. Val : 100 B</div><div>F. NVal : +10 B</div>
+        </div>
+        """
+        parsed = parse_ipot_broker_summary_html(td_class_html, "BBCA", "2026-12-10")
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["buyers"][0]["kind"], "foreign")
+        self.assertEqual(parsed["sellers"][0]["kind"], "local")
+
+        # 4. is_arb_hit uses close-price tick band (prev=202 tick 2 vs close=190 tick 1 -> -5.94% is NOT 7% ARB)
+        self.assertFalse(is_arb_hit(202.0, 190.0, trade_date="2026-12-10"))
+
+
 if __name__ == "__main__":
     unittest.main()

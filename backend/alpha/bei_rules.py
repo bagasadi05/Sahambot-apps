@@ -99,7 +99,7 @@ def arb_limit_pct(
             return round((1.0 / prev_close) * 100.0, 2)
         return override
 
-    td = (trade_date or "").strip()[:10]
+    td = (trade_date or "").strip()[:10] or datetime.now(WIB_TZ).strftime("%Y-%m-%d")
     if td and ARB_7_START_DATE <= td <= ARB_7_END_DATE:
         rp1_ceiling = 14.0 if td >= ARB_7_RP14_FIX_DATE else 10.0
         if prev_close <= rp1_ceiling:
@@ -152,7 +152,7 @@ def is_arb_hit(
         return False
     arb_pct = arb_limit_pct(prev_close, trade_date=trade_date, board=board)
     chg_pct = ((close / prev_close) - 1.0) * 100.0
-    tick_pct = (_bei_tick_down(prev_close) / prev_close) * 100.0
+    tick_pct = (_bei_tick_down(close) / prev_close) * 100.0
     eff_tol = max(tolerance_pct, tick_pct + 0.05)
     return chg_pct <= -(arb_pct - eff_tol)
 

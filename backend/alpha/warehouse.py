@@ -535,7 +535,12 @@ def capture_daily_warehouse(
         ][:max_ipot]
         if ipot_candidates:
             consec_failures = 0
-            ipot_deadline = time.monotonic() + float(os.getenv("IPOT_WAREHOUSE_BUDGET_SECONDS", "15"))
+            try:
+                ipot_budget_sec = float(os.getenv("IPOT_WAREHOUSE_BUDGET_SECONDS", "15"))
+            except ValueError:
+                ipot_budget_sec = 15.0
+            ipot_budget_sec = max(3.0, min(60.0, ipot_budget_sec))
+            ipot_deadline = time.monotonic() + ipot_budget_sec
             with httpx.Client(timeout=4.0, follow_redirects=True) as ipot_http:
                 for t in ipot_candidates:
                     if consec_failures >= 3 or time.monotonic() >= ipot_deadline:

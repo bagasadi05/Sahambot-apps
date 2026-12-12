@@ -325,9 +325,11 @@ def train_and_evaluate(
         raise RuntimeError("Too few valid OOF predictions after Purged CV.")
 
     # Chronological calibration split (first 60% of OOF fits calibrator; last 40% evaluates calibrated OOS)
-    cal_cut = max(20, int(len(valid_mask) * 0.60))
+    cal_cut = min(len(valid_mask) - 1, max(15, int(len(valid_mask) * 0.60)))
     cal_idx = valid_mask[:cal_cut]
-    eval_idx = valid_mask[cal_cut:] if len(valid_mask) - cal_cut >= 15 else valid_mask
+    oos_eval_idx = valid_mask[cal_cut:]
+    has_sufficient_cal_holdout = len(oos_eval_idx) >= 15
+    eval_idx = oos_eval_idx if oos_eval_idx else valid_mask
 
     calibrator = fit_isotonic_calibrator(
         [float(oof_ens[i]) for i in cal_idx],
@@ -371,10 +373,14 @@ def train_and_evaluate(
         baseline_brier=v1_brier,
         ml_expectancy_pct=ml_exp,
         baseline_expectancy_pct=v1_exp,
-        n_oos_trades=len(ml_selected_rets),
+        n_oos_trades=len(ml_selected_rets) if has_sufficient_cal_holdout else 0,
         pbo=pbo_val,
         min_trades=30,
     )
+    if not has_sufficient_cal_holdout:
+        gate.setdefault("reasons", []).append(
+            f"OOS calibration holdout too small ({len(oos_eval_idx)} < 15); promotion blocked to prevent leakage."
+        )
 
     # Fit final production-shadow LightGBM artifact on full historical data & export compact bundle
     out_path = Path(out_dir)

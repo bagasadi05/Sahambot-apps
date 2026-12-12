@@ -1471,7 +1471,7 @@ private fun AnalysisTabSlot(
             val detailSector = IdxSyariahUniverse.findMeta(detail.ticker)?.sector
                 ?.let { IdxIcSector.fromRawSector(it) }
                 ?: IdxIcSector.fromRawSector(detail.sector)
-            val sectorRegime = if (detailSector != null && userSettings.overlaySectorRegimeEnabled) {
+            val sectorRegime = if (userSettings.overlaySectorRegimeEnabled) {
                 screenerUiState.sectorRegimeByName[detailSector.name]
             } else {
                 null
@@ -1487,18 +1487,14 @@ private fun AnalysisTabSlot(
                 null
             }
             val matchedItem = screenerItems.firstOrNull { it.ticker.equals(detail.ticker, ignoreCase = true) }
-            val sectorPeerRs20d = if (detailSector != null) {
-                screenerItems
-                    .filter { item ->
-                        val itemSector = IdxSyariahUniverse.findMeta(item.ticker)?.sector
-                            ?.let { IdxIcSector.fromRawSector(it) }
-                            ?: IdxIcSector.fromRawSector(item.sector)
-                        itemSector == detailSector
-                    }
-                    .mapNotNull { it.rsIhsg20d?.takeIf { v -> v.isFinite() } }
-            } else {
-                emptyList()
-            }
+            val sectorPeerRs20d = screenerItems
+                .filter { item ->
+                    val itemSector = IdxSyariahUniverse.findMeta(item.ticker)?.sector
+                        ?.let { IdxIcSector.fromRawSector(it) }
+                        ?: IdxIcSector.fromRawSector(item.sector)
+                    itemSector == detailSector
+                }
+                .mapNotNull { it.rsIhsg20d?.takeIf { v -> v.isFinite() } }
             val stockRelativeStrength = SectorRegimeEvaluator.computeRelativeStrength(
                 candles = detail.candles,
                 sectorPeerRs20dList = sectorPeerRs20d,
@@ -1527,7 +1523,7 @@ private fun AnalysisTabSlot(
                 }
                 PreTradePortfolioGuard.evaluate(
                     candidateTicker = detail.ticker,
-                    candidateSectorRaw = detailSector?.name ?: detail.sector,
+                    candidateSectorRaw = detailSector.name,
                     candidateOrderValueIdr = estOrderValueIdr,
                     openPositions = portfolioSummary.matchedPositions,
                     totalCapitalIdr = userSettings.defaultCapitalIdr,

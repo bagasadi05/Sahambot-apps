@@ -263,5 +263,33 @@ class TestCatalystAuditor(unittest.TestCase):
             self.assertEqual(r_shadow.json()["catalystAudit"]["verdict"], "MIXED")
 
 
+    def test_v23_8_normalize_gemini_audit_snake_case_risk_flags_and_nan_confidence(self) -> None:
+        from alpha.catalyst_auditor import _normalize_gemini_audit
+
+        fallback = {
+            "verdict": "MIXED",
+            "sentimentBias": "NEUTRAL",
+            "confidencePct": 55.0,
+            "bullPoints": ["Bull fallback"],
+            "bearPoints": ["Bear fallback"],
+            "riskFlags": ["FALLBACK_FLAG"],
+            "catalystSummary": "Fallback summary",
+        }
+        parsed = {
+            "verdict": "CAUTION",
+            "sentiment_bias": "BEARISH",
+            "confidence_pct": float("nan"),
+            "bull_points": ["Valuasi murah"],
+            "bear_points": ["Arus asing keluar"],
+            "risk_flags": ["FOREIGN_OUTFLOW", "BEARISH_REGIME"],
+            "catalyst_summary": "Waspada tekanan jual asing.",
+        }
+        norm = _normalize_gemini_audit(parsed, fallback, "gemini-2.5-flash")
+        self.assertEqual(norm["verdict"], "CAUTION")
+        self.assertEqual(norm["sentimentBias"], "BEARISH")
+        self.assertEqual(norm["confidencePct"], 55.0)
+        self.assertEqual(norm["riskFlags"], ["FOREIGN_OUTFLOW", "BEARISH_REGIME"])
+
+
 if __name__ == "__main__":
     unittest.main()

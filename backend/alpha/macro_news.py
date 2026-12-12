@@ -268,17 +268,26 @@ def capture_daily_macro(
     }
 
 
+_POS_TERM_PATTERNS: tuple[tuple[re.Pattern[str], float], ...] = tuple(
+    (re.compile(rf"(?<!\w){re.escape(term)}(?!\w)"), weight) for term, weight in _POS_TERMS
+)
+_NEG_TERM_PATTERNS: tuple[tuple[re.Pattern[str], float], ...] = tuple(
+    (re.compile(rf"(?<!\w){re.escape(term)}(?!\w)"), weight) for term, weight in _NEG_TERMS
+)
+_MAX_RSS_XML_CHARS = 2_000_000
+
+
 def score_indonesian_headline(title: str, description: str = "") -> tuple[float, list[str]]:
     """Return `(sentiment_score in [-1, 1], event_tags)` for an Indonesian finance headline."""
     text = f"{title or ''} {description or ''}".lower()
     raw = 0.0
     hits = 0
-    for term, weight in _POS_TERMS:
-        if term in text:
+    for pat, weight in _POS_TERM_PATTERNS:
+        if pat.search(text):
             raw += weight
             hits += 1
-    for term, weight in _NEG_TERMS:
-        if term in text:
+    for pat, weight in _NEG_TERM_PATTERNS:
+        if pat.search(text):
             raw += weight
             hits += 1
     score = round(math.tanh(raw / 2.0), 4) if hits > 0 else 0.0
@@ -310,7 +319,12 @@ def match_tickers_in_headline(title: str, universe_tickers: set[str]) -> list[st
 
 def parse_rss_items(xml_text: str, source_id: str) -> list[dict[str, Any]]:
     """Parse standard RSS 2.0 XML into normalized headline items."""
-    if not xml_text or "<rss" not in xml_text.lower() and "<item" not in xml_text.lower():
+    if not xml_text or len(xml_text) > _MAX_RSS_XML_CHARS:
+        return []
+    lower_xml = xml_text.lower()
+    if "<!entity" in lower_xml:
+        return []
+    if "<rss" not in lower_xml and "<item" not in lower_xml:
         return []
     try:
         root = ET.fromstring(xml_text.strip())

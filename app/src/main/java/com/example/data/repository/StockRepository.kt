@@ -196,7 +196,7 @@ class StockRepository(
     private val brokerTrendCache = ConcurrentHashMap<String, Pair<Long, StockbitBrokerTrendDto>>()
     private val calendarEventsCache = ConcurrentHashMap<String, Pair<Long, StockCalendarEventsDto>>()
     private val mlShadowTickerCache = ConcurrentHashMap<String, Pair<Long, MlShadowTickerResponseDto>>()
-    @Volatile private var mlShadowRankingsCache: Pair<Long, MlShadowRankingsResponseDto>? = null
+    @Volatile private var mlShadowRankingsCache: Triple<Long, Int, MlShadowRankingsResponseDto>? = null
 
     private val cloudSyncCoordinator by lazy {
         CloudSyncCoordinator(
@@ -560,25 +560,25 @@ class StockRepository(
         val safeLimit = limit.coerceIn(1, 50)
         val now = System.currentTimeMillis()
         val cached = mlShadowRankingsCache
-        if (!forceRefresh && cached != null && (now - cached.first) < 15L * 60L * 1000L && cached.second.rankings.size >= safeLimit) {
-            return@withContext cached.second
+        if (!forceRefresh && cached != null && (now - cached.first) < 15L * 60L * 1000L && cached.second >= safeLimit) {
+            return@withContext cached.third
         }
         val settings = settingsDataStore.settingsFlow.first()
         if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
             return@withContext null
         }
         if (!isNetworkAvailable()) {
-            return@withContext cached?.second
+            return@withContext cached?.third
         }
         try {
             val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
             val fresh = api.getMlShadowRankings(date = "latest", limit = safeLimit)
-            mlShadowRankingsCache = now to fresh
+            mlShadowRankingsCache = Triple(now, safeLimit, fresh)
             fresh
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            cached?.second
+            cached?.third
         }
     }
 
@@ -648,6 +648,22 @@ class StockRepository(
             val prev = mlShadowTickerCache[cleanTicker]?.second
             if (prev != null) {
                 mlShadowTickerCache[cleanTicker] = now to prev.copy(catalystAudit = audit)
+            }
+            mlShadowRankingsCache?.let { (ts, lim, respCached) ->
+                if (respCached.rankings.any { it.ticker.equals(cleanTicker, ignoreCase = true) }) {
+                    val updatedList = respCached.rankings.map { item ->
+                        if (item.ticker.equals(cleanTicker, ignoreCase = true)) {
+                            item.copy(
+                                catalystVerdict = audit.verdict,
+                                catalystBias = audit.sentimentBias,
+                                catalystSource = audit.auditSource
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                    mlShadowRankingsCache = Triple(ts, lim, respCached.copy(rankings = updatedList))
+                }
             }
             Result.success(audit)
         } catch (e: CancellationException) {

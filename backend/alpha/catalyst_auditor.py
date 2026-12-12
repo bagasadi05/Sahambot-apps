@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -529,15 +530,22 @@ def _normalize_gemini_audit(parsed: dict[str, Any], fallback: dict[str, Any], us
     raw_bias = str(parsed.get("sentimentBias") or parsed.get("sentiment_bias") or "").strip().upper()
     bias = raw_bias if raw_bias in VALID_BIASES else fallback["sentimentBias"]
 
+    raw_conf = parsed.get("confidencePct")
+    if raw_conf is None:
+        raw_conf = parsed.get("confidence_pct")
     try:
-        conf = float(parsed.get("confidencePct") if parsed.get("confidencePct") is not None else fallback["confidencePct"])
+        conf = float(raw_conf if raw_conf is not None else fallback["confidencePct"])
+        if not math.isfinite(conf):
+            conf = float(fallback["confidencePct"])
     except (TypeError, ValueError):
         conf = float(fallback["confidencePct"])
     conf = round(max(15.0, min(90.0, conf)), 1)
 
     bull_points = _clean_string_list(parsed.get("bullPoints") or parsed.get("bull_points"), max_items=3)
     bear_points = _clean_string_list(parsed.get("bearPoints") or parsed.get("bear_points"), max_items=3)
-    risk_flags = _clean_risk_flags(parsed.get("riskFlags") or parsed.get("risk_flags"), max_items=6)
+    has_risk_flags_list = isinstance(parsed.get("riskFlags"), list) or isinstance(parsed.get("risk_flags"), list)
+    raw_risk_flags = parsed.get("riskFlags") if isinstance(parsed.get("riskFlags"), list) else parsed.get("risk_flags")
+    risk_flags = _clean_risk_flags(raw_risk_flags, max_items=6)
     summary = str(parsed.get("catalystSummary") or parsed.get("catalyst_summary") or "").strip()
     if len(summary) > 360:
         summary = summary[:359].rstrip() + "…"
@@ -548,7 +556,7 @@ def _normalize_gemini_audit(parsed: dict[str, Any], fallback: dict[str, Any], us
         "confidencePct": conf,
         "bullPoints": bull_points or fallback["bullPoints"],
         "bearPoints": bear_points or fallback["bearPoints"],
-        "riskFlags": risk_flags if isinstance(parsed.get("riskFlags"), list) else fallback["riskFlags"],
+        "riskFlags": risk_flags if has_risk_flags_list else fallback["riskFlags"],
         "catalystSummary": summary or fallback["catalystSummary"],
         "auditSource": "gemini",
         "geminiModel": used_model,

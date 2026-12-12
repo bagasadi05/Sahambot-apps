@@ -968,6 +968,13 @@ class ScreenerDetailViewModel(
         }
     }
 
+    private fun isCurrentDetailTicker(cleanTicker: String): Boolean {
+        val active = _detailState.value.selectedTicker
+            ?: (_detailState.value.detailState as? UiLoadState.Ready)?.data?.ticker
+            ?: return false
+        return active.uppercase().trim().removeSuffix(".JK") == cleanTicker
+    }
+
     fun refreshMlShadowTicker(ticker: String, forceRefresh: Boolean = false) {
         val clean = ticker.uppercase().trim().removeSuffix(".JK")
         if (clean.isEmpty()) return
@@ -976,7 +983,7 @@ class ScreenerDetailViewModel(
             _detailState.update { it.copy(isLoadingMlShadow = true, catalystAuditError = null) }
             try {
                 val resp = repository.fetchMlShadowTicker(clean, forceRefresh = forceRefresh)
-                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                if (isCurrentDetailTicker(clean)) {
                     _detailState.update {
                         it.copy(
                             mlShadowTicker = resp,
@@ -987,7 +994,7 @@ class ScreenerDetailViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+                if (isCurrentDetailTicker(clean)) {
                     _detailState.update { it.copy(isLoadingMlShadow = false) }
                 }
             }
@@ -1009,7 +1016,7 @@ class ScreenerDetailViewModel(
                 )
             }
             val result = repository.runMlCatalystAudit(clean, forceRefresh = forceRefresh)
-            if (_detailState.value.selectedTicker.equals(clean, ignoreCase = true)) {
+            if (isCurrentDetailTicker(clean)) {
                 result.fold(
                     onSuccess = { audit ->
                         _detailState.update { state ->
@@ -1025,6 +1032,24 @@ class ScreenerDetailViewModel(
                                 isRunningCatalystAudit = false,
                                 catalystAuditError = null
                             )
+                        }
+                        _screenerState.update { sState ->
+                            val rankings = sState.mlShadowRankings ?: return@update sState
+                            if (rankings.rankings.none { it.ticker.equals(clean, ignoreCase = true) }) {
+                                return@update sState
+                            }
+                            val updated = rankings.rankings.map { item ->
+                                if (item.ticker.equals(clean, ignoreCase = true)) {
+                                    item.copy(
+                                        catalystVerdict = audit.verdict,
+                                        catalystBias = audit.sentimentBias,
+                                        catalystSource = audit.auditSource
+                                    )
+                                } else {
+                                    item
+                                }
+                            }
+                            sState.copy(mlShadowRankings = rankings.copy(rankings = updated))
                         }
                     },
                     onFailure = { err ->

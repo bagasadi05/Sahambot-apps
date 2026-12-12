@@ -233,7 +233,11 @@ fun MlShadowTopAlphaStrip(
                     contentPadding = PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    itemsIndexed(items.take(10), key = { _, item -> item.ticker }) { idx, item ->
+                    itemsIndexed(
+                        items = items.take(10),
+                        key = { idx, item -> item.ticker.ifBlank { "idx_$idx" } },
+                        contentType = { _, _ -> "ml_shadow_mini_card" }
+                    ) { idx, item ->
                         MlShadowRankingMiniCard(
                             rankIndex = idx + 1,
                             item = item,
@@ -449,15 +453,16 @@ fun MlShadowProbabilisticCard(
             if (prediction != null) {
                 MlShadowMetricsGrid(prediction = prediction)
 
-                if (prediction.topDrivers.isNotEmpty()) {
+                val shownDrivers = prediction.topDrivers.take(3)
+                if (shownDrivers.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Top-${prediction.topDrivers.size} Faktor Penggerak",
+                            text = "Top-${shownDrivers.size} Faktor Penggerak",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             fontWeight = FontWeight.SemiBold
                         )
-                        prediction.topDrivers.take(3).forEach { driver ->
+                        shownDrivers.forEach { driver ->
                             MlShadowDriverRow(driver = driver)
                         }
                     }
@@ -471,7 +476,9 @@ fun MlShadowProbabilisticCard(
                 Surface(
                     onClick = { expandCatalyst = !expandCatalyst },
                     color = Color.Transparent,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -546,7 +553,7 @@ fun MlShadowProbabilisticCard(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("detail_run_catalyst_audit_button")
                             ) {
                                 if (isRunningCatalystAudit) {
@@ -764,7 +771,10 @@ private fun CatalystAuditContent(
                             style = MaterialTheme.typography.labelSmall,
                             color = TextMuted,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         )
                         audit.auditDate?.let { d ->
                             Text(
@@ -890,7 +900,7 @@ private fun CatalystAuditContent(
             border = BorderStroke(1.dp, HairlineBorder),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .heightIn(min = 48.dp)
                 .testTag("detail_refresh_catalyst_audit_button")
         ) {
             if (isRunning) {
