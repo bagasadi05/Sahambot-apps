@@ -386,6 +386,44 @@ def run_daily_live_scan(
         except Exception as exc:
             stats["errors"].append(f"ml_shadow: {exc}")
 
+    # Fase 4 Additive Top-N Gemini Bull-vs-Bear Catalyst Auditor (cached per day, Fly.io budget-capped)
+    if (
+        refresh_first
+        and os.getenv("CATALYST_AUDIT_ENABLED", "true").strip().lower() in {"1", "true", "yes"}
+        and (stats.get("ml_shadow") or {}).get("scored", 0) > 0
+    ):
+        _local_gemini = None
+        try:
+            from alpha.catalyst_auditor import run_top_catalyst_audits
+            from gemini_ai import GeminiRestClient
+
+            try:
+                top_n = max(1, min(20, int(os.getenv("CATALYST_AUDIT_TOP_N", "10"))))
+            except ValueError:
+                top_n = 10
+            _local_gemini = GeminiRestClient(timeout=20.0)
+            cat_stats = run_top_catalyst_audits(
+                gemini_client=_local_gemini if _local_gemini.is_configured() else None,
+                limit=top_n,
+                force=False,
+                db_path=db_path,
+            )
+            stats["catalyst_audit"] = {
+                "status": cat_stats.get("status"),
+                "audited": cat_stats.get("audited", 0),
+                "gemini": cat_stats.get("geminiCount", 0),
+                "fallback": cat_stats.get("fallbackCount", 0),
+                "skipped_cached": cat_stats.get("skippedCached", 0),
+            }
+        except Exception as exc:
+            stats["errors"].append(f"catalyst_audit: {exc}")
+        finally:
+            if _local_gemini is not None:
+                try:
+                    _local_gemini.close()
+                except Exception:
+                    pass
+
     finished_at = datetime.now(WIB_TZ).isoformat(timespec="seconds")
     with tx(db_path) as conn:
         conn.execute(

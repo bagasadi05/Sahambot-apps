@@ -1030,6 +1030,7 @@ def create_app(
             enforce_api_rate_limit=enforce_api_rate_limit,
             safe_int_env=_safe_int_env,
             sanitize_error_detail=_sanitize_error_detail,
+            get_gemini=get_gemini,
         )
     )
     app.include_router(
@@ -1056,6 +1057,8 @@ def create_app(
             enforce_api_rate_limit=enforce_api_rate_limit,
             validate_ticker=_validate_ticker,
             sanitize_error_detail=_sanitize_error_detail,
+            get_gemini=get_gemini,
+            enforce_ai_rate_limit=enforce_ai_rate_limit,
         )
     )
 

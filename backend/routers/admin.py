@@ -28,6 +28,7 @@ ADMIN_JOB_NAMES = (
     "live-scan",
     "warehouse-sync",
     "ml-shadow",
+    "catalyst-audit",
 )
 
 

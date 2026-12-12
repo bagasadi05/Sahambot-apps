@@ -872,12 +872,33 @@ def get_ml_shadow_rankings(
         (target_date, max(1, min(200, limit))),
     ).fetchall()
 
+    # Optional read-only join of cached Fase 4 catalyst audits for target_date
+    audits_by_ticker: dict[str, dict[str, Any]] = {}
+    try:
+        from alpha.catalyst_auditor import init_catalyst_audit_tables
+
+        init_catalyst_audit_tables(db_path)
+        a_rows = conn.execute(
+            "SELECT ticker, verdict, sentiment_bias, confidence_pct, audit_source FROM ml_catalyst_audits WHERE audit_date=?",
+            (target_date,),
+        ).fetchall()
+        for ar in a_rows:
+            audits_by_ticker[str(ar["ticker"])] = {
+                "verdict": ar["verdict"],
+                "sentimentBias": ar["sentiment_bias"],
+                "confidencePct": round(float(ar["confidence_pct"]), 1),
+                "auditSource": ar["audit_source"],
+            }
+    except Exception:
+        audits_by_ticker = {}
+
     items: list[dict[str, Any]] = []
     for r in rows:
         try:
             drivers = json.loads(r["top_drivers_json"] or "[]")
         except Exception:
             drivers = []
+        cat_meta = audits_by_ticker.get(str(r["ticker"]))
         items.append(
             {
                 "ticker": r["ticker"],
@@ -895,6 +916,9 @@ def get_ml_shadow_rankings(
                 "v1Decision": r["v1_decision"],
                 "v1ScoreFinal": r["v1_score_final"],
                 "outcomeStatus": r["outcome_status"],
+                "catalystVerdict": cat_meta["verdict"] if cat_meta else None,
+                "catalystBias": cat_meta["sentimentBias"] if cat_meta else None,
+                "catalystSource": cat_meta["auditSource"] if cat_meta else None,
             }
         )
     return {
@@ -914,8 +938,22 @@ def get_ml_shadow_ticker(ticker: str, *, db_path: Optional[Path | str] = None) -
         "SELECT * FROM ml_shadow_predictions WHERE ticker=? ORDER BY signal_date DESC LIMIT 1",
         (tk,),
     ).fetchone()
+    cached_audit: Optional[dict[str, Any]] = None
+    try:
+        from alpha.catalyst_auditor import get_cached_catalyst_audit
+
+        cached_audit = get_cached_catalyst_audit(tk, db_path=db_path)
+    except Exception:
+        cached_audit = None
+
     if not r:
-        return {"status": "NOT_FOUND", "shadowOnly": True, "ticker": tk, "prediction": None}
+        return {
+            "status": "NOT_FOUND",
+            "shadowOnly": True,
+            "ticker": tk,
+            "prediction": None,
+            "catalystAudit": cached_audit,
+        }
     try:
         drivers = json.loads(r["top_drivers_json"] or "[]")
     except Exception:
@@ -944,6 +982,7 @@ def get_ml_shadow_ticker(ticker: str, *, db_path: Optional[Path | str] = None) -
             "excess20d": r["excess_20d"],
             "closeSl10Ret20d": r["close_sl10_ret_20d"],
         },
+        "catalystAudit": cached_audit,
     }
 
 

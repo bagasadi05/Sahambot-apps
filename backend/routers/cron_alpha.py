@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
@@ -31,6 +31,7 @@ def create_cron_alpha_router(
     enforce_api_rate_limit: Callable[..., None],
     safe_int_env: Callable[..., int],
     sanitize_error_detail: Callable[[BaseException | str], str],
+    get_gemini: Optional[Callable[[], Any]] = None,
 ) -> APIRouter:
     router = APIRouter(tags=["Cron Alpha"])
 
@@ -208,6 +209,45 @@ def create_cron_alpha_router(
             raise HTTPException(
                 status_code=502,
                 detail=f"Gagal menjalankan ml-shadow-run: {sanitize_error_detail(exc)}",
+            )
+        finally:
+            lock.release()
+
+    @router.post(
+        "/api/cron/catalyst-audit",
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
+    )
+    def cron_catalyst_audit(
+        limit: int = Query(default=10, ge=1, le=30),
+        force: bool = Query(default=False),
+    ) -> Dict[str, Any]:
+        """Run Fase 4 Gemini Bull-vs-Bear Catalyst Auditor for Top-N ML Shadow candidates."""
+        lock = admin_job_locks.setdefault("catalyst-audit", threading.Lock())
+        if not lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Job 'catalyst-audit' sedang berjalan. Tunggu sampai selesai.",
+            )
+        try:
+            from alpha.catalyst_auditor import run_top_catalyst_audits
+
+            gemini = get_gemini() if get_gemini is not None else None
+            res = run_top_catalyst_audits(
+                gemini_client=gemini,
+                limit=limit,
+                force=force,
+            )
+            return {
+                "status": "ok",
+                "job": "catalyst-audit",
+                "serverTimeWib": now_wib_iso(),
+                "result": res,
+            }
+        except Exception as exc:
+            logger.exception("Cron catalyst-audit failed")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal menjalankan catalyst-audit: {sanitize_error_detail(exc)}",
             )
         finally:
             lock.release()
