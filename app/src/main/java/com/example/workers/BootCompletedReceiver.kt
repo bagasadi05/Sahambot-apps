@@ -51,6 +51,12 @@ class BootCompletedReceiver : BroadcastReceiver() {
                         dividendReminderEnabled = settings?.dividendExDateReminderEnabled ?: true
                     )
                 }
+                runCatching {
+                    StockbitKeepAliveScheduler.syncSchedule(
+                        context = appContext,
+                        settings = settings
+                    )
+                }
             } finally {
                 runCatching { pendingResult.finish() }
             }

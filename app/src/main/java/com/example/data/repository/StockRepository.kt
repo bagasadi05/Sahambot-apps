@@ -45,6 +45,9 @@ import com.example.domain.MuseSignalDispatcher
 import com.example.widget.SahamBotWidgetProvider
 import com.example.workers.MarketAutomationScheduler
 import com.example.workers.PriceAlertWorkScheduler
+import com.example.workers.StockbitKeepAliveAction
+import com.example.workers.StockbitKeepAlivePolicy
+import com.example.workers.StockbitKeepAliveScheduler
 import com.example.data.remote.DynamicServerClient
 import com.example.data.remote.ForensicFundamentalDto
 import com.example.data.remote.HealthResponse
@@ -143,6 +146,16 @@ sealed class MuseDispatchResult {
     data class NeedsConfiguration(val message: String) : MuseDispatchResult()
     data class Offline(val message: String) : MuseDispatchResult()
     data class Error(val message: String) : MuseDispatchResult()
+}
+
+enum class StockbitKeepAliveOutcome {
+    SKIPPED_NOT_CONFIGURED,
+    SKIPPED_COOLDOWN,
+    SKIPPED_FRESH,
+    REFRESHED,
+    TOKEN_EXPIRED,
+    REFRESH_EXPIRED_LOCALLY,
+    TRANSIENT_ERROR
 }
 
 class StockRepository(
@@ -339,6 +352,9 @@ class StockRepository(
 
     suspend fun saveDataSourceMode(mode: DataSourceMode) {
         settingsDataStore.saveDataSourceMode(mode)
+        runCatching {
+            StockbitKeepAliveScheduler.syncSchedule(context, settingsDataStore.settingsFlow.first())
+        }
     }
 
     suspend fun saveServerConfig(
@@ -349,6 +365,9 @@ class StockRepository(
     ) {
         DynamicServerClient.configureFailover(backupBaseUrl, backupApiKey)
         settingsDataStore.saveServerConfig(baseUrl, apiKey, backupBaseUrl, backupApiKey)
+        runCatching {
+            StockbitKeepAliveScheduler.syncSchedule(context, settingsDataStore.settingsFlow.first())
+        }
     }
 
     private fun stockbitServerRequiredStatus(): StockbitStatusDto = StockbitStatusDto(
@@ -372,6 +391,7 @@ class StockRepository(
         stockbitTokenMutex.withLock {
             settingsDataStore.updateStockbitAccessToken(token)
             brokerTrendCache.clear()
+            StockbitKeepAliveScheduler.resetCooldown(context)
         }
     }
 
@@ -379,6 +399,10 @@ class StockRepository(
         stockbitTokenMutex.withLock {
             settingsDataStore.updateStockbitRefreshToken(token)
             brokerTrendCache.clear()
+            StockbitKeepAliveScheduler.resetCooldown(context)
+        }
+        runCatching {
+            StockbitKeepAliveScheduler.syncSchedule(context, settingsDataStore.settingsFlow.first())
         }
     }
 
@@ -389,6 +413,10 @@ class StockRepository(
                 refreshToken = refreshToken
             )
             brokerTrendCache.clear()
+            StockbitKeepAliveScheduler.resetCooldown(context)
+        }
+        runCatching {
+            StockbitKeepAliveScheduler.syncSchedule(context, settingsDataStore.settingsFlow.first())
         }
     }
 
@@ -396,7 +424,9 @@ class StockRepository(
         stockbitTokenMutex.withLock {
             settingsDataStore.updateStockbitTokens(accessToken = "", refreshToken = "")
             brokerTrendCache.clear()
+            StockbitKeepAliveScheduler.resetCooldown(context)
         }
+        StockbitKeepAliveScheduler.syncSchedule(context, enabled = false)
     }
 
     suspend fun checkStockbitStatus(): StockbitStatusDto? = withContext(Dispatchers.IO) {
@@ -486,6 +516,82 @@ class StockRepository(
                 throw e
             } catch (_: Throwable) {
                 null
+            }
+        }
+    }
+
+    /**
+     * Proactively keeps the user's Android Stockbit session alive in the background
+     * without hitting the network when tokens are fresh or within cooldown.
+     */
+    suspend fun keepAliveStockbitSessionIfNeeded(
+        forceCheck: Boolean = false
+    ): StockbitKeepAliveOutcome = withContext(Dispatchers.IO) {
+        val settings = settingsDataStore.settingsFlow.first()
+        val (lastAttemptMs, lastWasTerminalError) = StockbitKeepAliveScheduler.getLastAttemptState(context)
+        val evaluation = StockbitKeepAlivePolicy.evaluate(
+            dataSourceMode = settings.dataSourceMode,
+            baseUrl = settings.baseUrl,
+            accessToken = settings.stockbitAccessToken,
+            refreshToken = settings.stockbitRefreshToken,
+            lastAttemptMs = lastAttemptMs,
+            lastWasTerminalError = lastWasTerminalError,
+            forceCheck = forceCheck
+        )
+        when (evaluation.action) {
+            StockbitKeepAliveAction.SKIP_NOT_CONFIGURED -> StockbitKeepAliveOutcome.SKIPPED_NOT_CONFIGURED
+            StockbitKeepAliveAction.SKIP_COOLDOWN -> StockbitKeepAliveOutcome.SKIPPED_COOLDOWN
+            StockbitKeepAliveAction.SKIP_FRESH -> StockbitKeepAliveOutcome.SKIPPED_FRESH
+            StockbitKeepAliveAction.NOTIFY_REFRESH_EXPIRED -> {
+                StockbitKeepAliveScheduler.recordAttempt(
+                    context = context,
+                    outcomeLabel = "Refresh Token habis (perlu login ulang)",
+                    isTerminalError = true
+                )
+                StockbitKeepAliveScheduler.maybeNotifySessionExpiredOncePerDay(
+                    context = context,
+                    title = "Sesi Stockbit Kadaluwarsa",
+                    body = "Refresh Token Stockbit sudah habis. Login ulang Stockbit di tab Incognito lalu tempel pasangan token baru di Pengaturan."
+                )
+                StockbitKeepAliveOutcome.REFRESH_EXPIRED_LOCALLY
+            }
+            StockbitKeepAliveAction.REFRESH_NOW -> {
+                if (!isNetworkAvailable()) {
+                    return@withContext StockbitKeepAliveOutcome.TRANSIENT_ERROR
+                }
+                val response = refreshStockbitSessionNow()
+                if (response == null) {
+                    StockbitKeepAliveOutcome.TRANSIENT_ERROR
+                } else if (response.refreshed && !response.accessToken.isNullOrBlank()) {
+                    StockbitKeepAliveScheduler.recordAttempt(
+                        context = context,
+                        outcomeLabel = "Sesi diperpanjang otomatis",
+                        isTerminalError = false
+                    )
+                    StockbitKeepAliveOutcome.REFRESHED
+                } else {
+                    val circuit = response.status?.circuitState?.uppercase(Locale.US).orEmpty()
+                    if (circuit == "TOKEN_EXPIRED") {
+                        StockbitKeepAliveScheduler.recordAttempt(
+                            context = context,
+                            outcomeLabel = "Ditolak Stockbit (perlu token baru)",
+                            isTerminalError = true
+                        )
+                        StockbitKeepAliveScheduler.maybeNotifySessionExpiredOncePerDay(
+                            context = context,
+                            title = "Sesi Stockbit Perlu Diperbarui",
+                            body = "Refresh Token ditolak Stockbit (sesi terotasi/logout di browser lain). Login ulang di tab Incognito lalu tempel token baru di Pengaturan."
+                        )
+                        StockbitKeepAliveOutcome.TOKEN_EXPIRED
+                    } else {
+                        StockbitKeepAliveScheduler.recordAttempt(
+                            context = context,
+                            outcomeLabel = "Gagal sementara (${circuit.ifBlank { "NETWORK" }})",
+                            isTerminalError = false
+                        )
+                        StockbitKeepAliveOutcome.TRANSIENT_ERROR
+                    }
+                }
             }
         }
     }
@@ -2586,6 +2692,7 @@ class StockRepository(
                 runSuspendCatching {
                     PriceAlertWorkScheduler.syncSchedule(context, restoredSettings.backgroundAlertsEnabled)
                     MarketAutomationScheduler.syncAll(context, restoredSettings)
+                    StockbitKeepAliveScheduler.syncSchedule(context, restoredSettings)
                 }
                 settingsRestored = true
             }

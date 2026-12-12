@@ -118,6 +118,7 @@ import com.example.ui.components.LegalComplianceSheet
 import com.example.ui.components.OfflineCacheBanner
 import com.example.ui.components.RealDeviceQaCard
 import com.example.workers.PriceAlertWorkScheduler
+import com.example.workers.StockbitKeepAliveScheduler
 import com.example.ui.theme.AmberSurface
 import com.example.ui.theme.CoralBearish
 import com.example.ui.theme.CoralSurface
@@ -1087,10 +1088,13 @@ fun SettingsScreen(
                                 AmberSurface.copy(alpha = 0.55f)
                             )
                             else -> Triple(
-                                "Sisa Refresh Token: ${formatStockbitRemainingDuration(refreshRemainingMinutes)} • Auto-Refresh aktif",
+                                "Sisa Refresh Token: ${formatStockbitRemainingDuration(refreshRemainingMinutes)} • Auto Keep-Alive 6 jam aktif",
                                 EmeraldBullish,
                                 EmeraldSurface.copy(alpha = 0.5f)
                             )
+                        }
+                        val keepAliveSnap = remember(uiState.stockbitRefreshToken, uiState.stockbitAccessToken, effectiveStatus) {
+                            StockbitKeepAliveScheduler.getSnapshot(context)
                         }
                         Surface(
                             color = refreshBg,
@@ -1100,13 +1104,24 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .testTag("settings_stockbit_refresh_expiry_badge")
                         ) {
-                            Text(
-                                text = refreshText,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = refreshColor,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = refreshText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = refreshColor
+                                )
+                                if (keepAliveSnap.lastRunMillis != null) {
+                                    Text(
+                                        text = "Keep-Alive terakhir: ${keepAliveSnap.lastRunLabel} • ${keepAliveSnap.lastOutcomeLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
                         }
                     }
 

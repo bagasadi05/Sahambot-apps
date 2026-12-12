@@ -134,6 +134,7 @@ class ScheduledMarketAutomationWorker(
     }
 
     private suspend fun runMorningBriefing(app: SahamBotApplication) {
+        runSuspendCatching { app.repository.keepAliveStockbitSessionIfNeeded(forceCheck = false) }
         val regime = runSuspendCatching { (app.repository.fetchRegime(forceRefresh = true) as? RepoResult.Success)?.data }.getOrNull()
         val macroNews = runSuspendCatching { app.sevenLayerCoordinator.fetchMacroNewsSummary(forceRefresh = true) }.getOrNull()
         if (regime == null && macroNews == null) {
@@ -162,6 +163,7 @@ class ScheduledMarketAutomationWorker(
     }
 
     private suspend fun runClosingBriefing(app: SahamBotApplication) {
+        runSuspendCatching { app.repository.keepAliveStockbitSessionIfNeeded(forceCheck = false) }
         val regime = runSuspendCatching { (app.repository.fetchRegime(forceRefresh = true) as? RepoResult.Success)?.data }.getOrNull()
         if (regime == null) {
             throw IllegalStateException("Gagal mengambil data penutupan IHSG untuk laporan 16:15 WIB (offline/timeout).")

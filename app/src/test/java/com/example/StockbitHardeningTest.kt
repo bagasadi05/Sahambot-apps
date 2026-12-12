@@ -525,4 +525,111 @@ class StockbitHardeningTest {
         assertEquals("abc.def.ghi", StockbitJwtHelper.stripBearerPrefix("'Bearer abc.def.ghi'"))
         assertEquals("", StockbitJwtHelper.stripBearerPrefix("   "))
     }
+
+    @Test
+    fun stockbitKeepAlivePolicy_skipsWhenNotConfiguredOrStandalone() {
+        val nowMs = 1_797_000_000_000L
+        val resStandalone = com.example.workers.StockbitKeepAlivePolicy.evaluate(
+            dataSourceMode = com.example.data.local.DataSourceMode.STANDALONE_YAHOO,
+            baseUrl = "https://sahambot-apps.fly.dev",
+            accessToken = fakeJwtWithExp(nowMs / 1000L + 600L),
+            refreshToken = fakeJwtWithExp(nowMs / 1000L + 86_400L * 5),
+            nowMillis = nowMs
+        )
+        assertEquals(com.example.workers.StockbitKeepAliveAction.SKIP_NOT_CONFIGURED, resStandalone.action)
+
+        val resNoRefresh = com.example.workers.StockbitKeepAlivePolicy.evaluate(
+            dataSourceMode = com.example.data.local.DataSourceMode.SAHAM_BOT_SERVER,
+            baseUrl = "https://sahambot-apps.fly.dev",
+            accessToken = fakeJwtWithExp(nowMs / 1000L + 600L),
+            refreshToken = "",
+            nowMillis = nowMs
+        )
+        assertEquals(com.example.workers.StockbitKeepAliveAction.SKIP_NOT_CONFIGURED, resNoRefresh.action)
+    }
+
+    @Test
+    fun stockbitKeepAlivePolicy_skipsWhenBothTokensFresh() {
+        val nowMs = 1_797_000_000_000L
+        val res = com.example.workers.StockbitKeepAlivePolicy.evaluate(
+            dataSourceMode = com.example.data.local.DataSourceMode.SAHAM_BOT_SERVER,
+            baseUrl = "https://sahambot-apps.fly.dev",
+            accessToken = fakeJwtWithExp(nowMs / 1000L + 18L * 3600L),
+            refreshToken = fakeJwtWithExp(nowMs / 1000L + 5L * 86_400L),
+            nowMillis = nowMs
+        )
+        assertEquals(com.example.workers.StockbitKeepAliveAction.SKIP_FRESH, res.action)
+    }
+
+    @Test
+    fun stockbitKeepAlivePolicy_refreshesWhenAccessOrRefreshApproachingExpiry() {
+        val nowMs = 1_797_000_000_000L
+        val resAccessLow = com.example.workers.StockbitKeepAlivePolicy.evaluate(
+            dataSourceMode = com.example.data.local.DataSourceMode.SAHAM_BOT_SERVER,
+            baseUrl = "https://sahambot-apps.fly.dev",
+            accessToken = fakeJwtWithExp(nowMs / 1000L + 3L * 3600L),
+            refreshToken = fakeJwtWithExp(nowMs / 1000L + 5L * 86_400L),
+            nowMillis = nowMs
+        )
+        assertEquals(com.example.workers.StockbitKeepAliveAction.REFRESH_NOW, resAccessLow.action)
+
+        val resRefreshLow = com.example.workers.StockbitKeepAlivePolicy.evaluate(
+            dataSourceMode = com.example.data.local.DataSourceMode.SAHAM_BOT_SERVER,
+            baseUrl = "https://sahambot-apps.fly.dev",
+            accessToken = fakeJwtWithExp(nowMs / 1000L + 20L * 3600L),
+            refreshToken = fakeJwtWithExp(nowMs / 1000L + 30L * 3600L),
+            nowMillis = nowMs
+        )
+        assertEquals(com.example.workers.StockbitKeepAliveAction.REFRESH_NOW, resRefreshLow.action)
+    }
+
+    @Test
+    fun stockbitKeepAlivePolicy_enforcesNormalAndTerminalCooldowns() {
+        val nowMs = 1_797_000_000_000L
+        val access = fakeJwtWithExp(nowMs / 1000L + 2L * 3600L)
+        val refresh = fakeJwtWithExp(nowMs / 1000L + 30L * 3600L)
+
+        val resNormalCooldown = com.example.workers.StockbitKeepAlivePolicy.evaluate(
+            dataSourceMode = com.example.data.local.DataSourceMode.SAHAM_BOT_SERVER,
+            baseUrl = "https://sahambot-apps.fly.dev",
+            accessToken = access,
+            refreshToken = refresh,
+            lastAttemptMs = nowMs - 2L * 3600_000L,
+            lastWasTerminalError = false,
+            nowMillis = nowMs
+        )
+        assertEquals(com.example.workers.StockbitKeepAliveAction.SKIP_COOLDOWN, resNormalCooldown.action)
+
+        val resTerminalCooldown = com.example.workers.StockbitKeepAlivePolicy.evaluate(
+            dataSourceMode = com.example.data.local.DataSourceMode.SAHAM_BOT_SERVER,
+            baseUrl = "https://sahambot-apps.fly.dev",
+            accessToken = access,
+            refreshToken = refresh,
+            lastAttemptMs = nowMs - 8L * 3600_000L,
+            lastWasTerminalError = true,
+            nowMillis = nowMs
+        )
+        assertEquals(com.example.workers.StockbitKeepAliveAction.SKIP_COOLDOWN, resTerminalCooldown.action)
+    }
+
+    @Test
+    fun stockbitKeepAlivePolicy_notifiesWhenRefreshTokenExpiredLocally() {
+        val nowMs = 1_797_000_000_000L
+        val res = com.example.workers.StockbitKeepAlivePolicy.evaluate(
+            dataSourceMode = com.example.data.local.DataSourceMode.SAHAM_BOT_SERVER,
+            baseUrl = "https://sahambot-apps.fly.dev",
+            accessToken = fakeJwtWithExp(nowMs / 1000L - 3600L),
+            refreshToken = fakeJwtWithExp(nowMs / 1000L - 600L),
+            nowMillis = nowMs
+        )
+        assertEquals(com.example.workers.StockbitKeepAliveAction.NOTIFY_REFRESH_EXPIRED, res.action)
+    }
+
+    private fun fakeJwtWithExp(expEpochSec: Long): String {
+        val header = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"alg":"HS256","typ":"JWT"}""".toByteArray(Charsets.UTF_8))
+        val payload = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"exp":$expEpochSec}""".toByteArray(Charsets.UTF_8))
+        return "$header.$payload.sig"
+    }
 }

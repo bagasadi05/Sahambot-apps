@@ -17,6 +17,7 @@ import com.example.security.ProductionDiagnostics
 import com.example.widget.SahamBotWidgetProvider
 import com.example.workers.MarketAutomationScheduler
 import com.example.workers.PriceAlertWorkScheduler
+import com.example.workers.StockbitKeepAliveScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -78,6 +79,10 @@ class SahamBotApplication : Application() {
                 closingEnabled = settings?.autoClosingReportEnabled ?: true,
                 dividendReminderEnabled = settings?.dividendExDateReminderEnabled ?: true
             )
+            StockbitKeepAliveScheduler.syncSchedule(
+                context = this@SahamBotApplication,
+                settings = settings
+            )
             SahamBotWidgetProvider.requestUpdate(this@SahamBotApplication)
             if (settings?.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER &&
                 settings.baseUrl.isNotBlank()
@@ -85,6 +90,13 @@ class SahamBotApplication : Application() {
                 launch(Dispatchers.IO) {
                     runCatching {
                         SahamBotMessagingService.syncCurrentTokenToServer(this@SahamBotApplication)
+                    }
+                }
+                if (settings.stockbitRefreshToken.isNotBlank()) {
+                    launch(Dispatchers.IO) {
+                        runCatching {
+                            repository.keepAliveStockbitSessionIfNeeded(forceCheck = false)
+                        }
                     }
                 }
             }
