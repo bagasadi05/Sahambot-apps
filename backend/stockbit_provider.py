@@ -611,6 +611,7 @@ class StockbitProvider:
 
         refreshed_tokens: Optional[dict[str, Any]] = None
         did_refresh = False
+        refresh_err: Optional[str] = None
         can_store_or_return_refresh = (not server_mode) or bool(dev_id)
         if (
             allow_refresh
@@ -619,7 +620,7 @@ class StockbitProvider:
             and self._needs_proactive_refresh(token, jwt_info, circuit_state)
         ):
             did_refresh = True
-            refreshed, _ = self.refresh_access_token(effective_refresh)
+            refreshed, refresh_err = self.refresh_access_token(effective_refresh)
             if refreshed is not None:
                 token = refreshed["accessToken"]
                 if server_mode and dev_id:
@@ -658,6 +659,16 @@ class StockbitProvider:
                         if circuit_state == CIRCUIT_PAYMENT_REQUIRED
                         else None
                     )
+                if not circuit_message and refresh_err:
+                    if refresh_err == CIRCUIT_TOKEN_EXPIRED:
+                        circuit_message = (
+                            "Refresh Token ditolak Stockbit (sesi terputus/terotasi di browser lain). "
+                            "Login ulang Stockbit di tab Incognito lalu salin pasangan Access & Refresh Token baru."
+                        )
+                    elif refresh_err == CIRCUIT_CLOUDFLARE_CHALLENGE:
+                        circuit_message = "Stockbit membatasi akses IP server sementara (Cloudflare). Coba lagi 30 menit."
+                    else:
+                        circuit_message = f"Gagal auto-refresh sesi Stockbit ({refresh_err})."
 
         configured = bool(token)
         expires_at = jwt_info["expiresAt"]

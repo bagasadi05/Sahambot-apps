@@ -479,6 +479,7 @@ class StockRepository(
                         accessToken = response.accessToken,
                         refreshToken = response.refreshToken?.takeIf { it.isNotBlank() }
                     )
+                    brokerTrendCache.clear()
                 }
                 response
             } catch (e: CancellationException) {

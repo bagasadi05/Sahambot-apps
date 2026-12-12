@@ -928,18 +928,10 @@ private fun PersonalAssistantDirectiveCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Asisten Trading Pribadi",
+                        text = "Ringkasan Keputusan",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = accentColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = directive.action.labelId,
-                        style = MonoLabelSmallStyle,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1032,6 +1024,44 @@ private fun PersonalAssistantDirectiveCard(
                 directive.rs60dVsIhsgPct != null ||
                 directive.rs20dVsSectorPct != null ||
                 directive.rs60dVsSectorPct != null
+            val hasExtraTechnicalDetails = hasEntryRefinement ||
+                directive.overlayWarnings.isNotEmpty() ||
+                portfolioGuard != null ||
+                !directive.portfolioGuardSummary.isNullOrBlank() ||
+                !directive.setupCalibrationSummary.isNullOrBlank() ||
+                !directive.shadowModeAdvisoryNote.isNullOrBlank() ||
+                !directive.originalVerdict.isNullOrBlank()
+            var expandTechnicalDetails by rememberSaveable(directive.ticker) { mutableStateOf(false) }
+
+            if (hasExtraTechnicalDetails) {
+                HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.6f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { expandTechnicalDetails = !expandTechnicalDetails }
+                        .padding(vertical = 4.dp)
+                        .testTag("assistant_directive_details_toggle"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (expandTechnicalDetails) "Sembunyikan Detail Risiko & Teknis" else "Lihat Detail Risiko & Teknis",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ElectricCyan
+                    )
+                    Icon(
+                        imageVector = if (expandTechnicalDetails) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = ElectricCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = expandTechnicalDetails) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (hasEntryRefinement) {
                 val entryZoneLow = directive.entryZoneLowIdr?.takeIf { it.isFinite() && it > 0.0 }
                 val entryZoneHigh = directive.entryZoneHighIdr?.takeIf { it.isFinite() && it > 0.0 }
@@ -1384,6 +1414,8 @@ private fun PersonalAssistantDirectiveCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+                }
             }
         }
     }
@@ -1966,7 +1998,8 @@ private fun SummaryAndAiSubTab(
                 )
             }
         }
-        if (tacticalCandidate != null) {
+        val alreadyShownInDirective = assistantDirective?.action == AssistantAction.BELI_TAKTIS
+        if (tacticalCandidate != null && !alreadyShownInDirective) {
             item(key = "detail_tactical_banner", contentType = "tactical_banner") {
                 DetailTacticalBanner(
                     candidate = tacticalCandidate,
@@ -2089,7 +2122,7 @@ private fun SummaryAndAiSubTab(
         val waitVetos = detail.powerScore?.vetoReasons.orEmpty()
         val verdictStr = detail.cek?.verdict?.uppercase().orEmpty()
         val isAvoidVerdict = verdictStr.contains("HINDARI") || verdictStr.contains("AVOID")
-        val showWhyWaiting = !isAvoidVerdict && (
+        val showWhyWaiting = assistantDirective == null && !isAvoidVerdict && (
             waitVetos.isNotEmpty() ||
                 verdictStr.contains("WAIT") ||
                 verdictStr.contains("TUNGGU") ||
@@ -2233,13 +2266,32 @@ private fun SummaryAndAiSubTab(
 
         // Always render Stockbit Bandarmology & Orderbook card (never silently vanish)
         item(key = "detail_stockbit_bandar", contentType = "stockbit_bandar") {
-            StockbitBandarCard(
-                enrichment = uiState.stockbitEnrichment,
-                isLoading = uiState.isLoadingStockbit,
-                onRefresh = onRefreshStockbit,
-                onOpenSettings = onOpenServerStockbitSettings,
-                fallbackLastPrice = detail.price
-            )
+            val sbAvailable = uiState.stockbitEnrichment?.available == true
+            val sbBadge = when {
+                uiState.isLoadingStockbit -> "Memuat..."
+                sbAvailable -> "Aktif"
+                uiState.stockbitEnrichment?.reason?.contains("TOKEN", ignoreCase = true) == true -> "Token Expired"
+                else -> "Ketuk"
+            }
+            com.example.ui.components.CollapsibleSectionCard(
+                title = "Bandarmology & Orderbook",
+                subtitle = "Broker summary, akumulasi bandar & bid/offer",
+                icon = Icons.Rounded.Insights,
+                badgeText = sbBadge,
+                badgeColor = if (sbAvailable) EmeraldBullish else WarmAmber,
+                iconTint = if (sbAvailable) EmeraldBullish else WarmAmber,
+                initiallyExpanded = sbAvailable,
+                saveKey = "detail_stockbit_${detail.ticker}",
+                headerTestTag = "detail_stockbit_collapsible_header"
+            ) {
+                StockbitBandarCard(
+                    enrichment = uiState.stockbitEnrichment,
+                    isLoading = uiState.isLoadingStockbit,
+                    onRefresh = onRefreshStockbit,
+                    onOpenSettings = onOpenServerStockbitSettings,
+                    fallbackLastPrice = detail.price
+                )
+            }
         }
 
         val effectiveBandarOverlay = bandarOverlay ?: if (userSettings.overlayBandarEnabled && uiState.brokerTrend != null) {
@@ -2321,12 +2373,30 @@ private fun SummaryAndAiSubTab(
         }
 
         item(key = "detail_muse_send", contentType = "muse_send") {
-            MuseSendSignalCard(
-                ticker = detail.ticker,
-                museSendState = uiState.museSendState,
-                onSendToMuse = onSendToMuse,
-                onOpenSettings = onOpenSettings
-            )
+            val museBadge = when (uiState.museSendState) {
+                is MuseSendUiState.AlreadySent -> "Terkirim"
+                MuseSendUiState.Sending -> "Mengirim..."
+                MuseSendUiState.Ready -> "Siap"
+                else -> "Opsional"
+            }
+            com.example.ui.components.CollapsibleSectionCard(
+                title = "Kirim Sinyal ke Muse",
+                subtitle = "Catat sinyal otomatis ke ledger Muse",
+                icon = Icons.AutoMirrored.Rounded.Send,
+                badgeText = museBadge,
+                badgeColor = ElectricCyan,
+                iconTint = ElectricCyan,
+                initiallyExpanded = false,
+                saveKey = "detail_muse_${detail.ticker}",
+                headerTestTag = "detail_muse_collapsible_header"
+            ) {
+                MuseSendSignalCard(
+                    ticker = detail.ticker,
+                    museSendState = uiState.museSendState,
+                    onSendToMuse = onSendToMuse,
+                    onOpenSettings = onOpenSettings
+                )
+            }
         }
 
         if (userSettings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {

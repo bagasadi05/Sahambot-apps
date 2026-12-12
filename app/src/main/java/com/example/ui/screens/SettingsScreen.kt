@@ -1062,7 +1062,15 @@ fun SettingsScreen(
                     }
 
                     if (uiState.stockbitRefreshToken.isNotBlank()) {
+                        val serverRejectedToken = effectiveStatus != null &&
+                            !effectiveStatus.valid &&
+                            effectiveStatus.circuitState.uppercase(Locale.US) == "TOKEN_EXPIRED"
                         val (refreshText, refreshColor, refreshBg) = when {
+                            serverRejectedToken -> Triple(
+                                "Refresh Token ditolak Stockbit (sesi terotasi/logout di browser) — ambil pasangan token baru di Incognito",
+                                CoralBearish,
+                                CoralSurface.copy(alpha = 0.55f)
+                            )
                             refreshRemainingMinutes == null -> Triple(
                                 "Refresh Token tersimpan • format JWT tidak terbaca",
                                 WarmAmber,

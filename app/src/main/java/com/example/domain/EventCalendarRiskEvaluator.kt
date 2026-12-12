@@ -126,6 +126,7 @@ object EventCalendarRiskEvaluator {
             val combined = "$rawType $rawTitle"
             val actionDate = IdxMarketHours.parseIsoDateWib(action.date)
             val actionDelta = actionDate?.let { IdxMarketHours.tradingDaysBetweenWib(todayWib, it) }
+            if (actionDelta != null && actionDelta < -10) return@forEach
             val actionIso = actionDate?.toString() ?: action.date?.trim()?.takeIf { it.isNotEmpty() }
 
             val classified = classifyCorporateAction(rawType, combined)

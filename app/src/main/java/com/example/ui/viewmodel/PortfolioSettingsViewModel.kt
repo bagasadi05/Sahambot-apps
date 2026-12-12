@@ -1387,17 +1387,23 @@ class PortfolioSettingsViewModel(
                     _stockbitStatus.value = nextStatus
                     _settingsState.update {
                         it.copy(
+                            stockbitAccessToken = res.accessToken?.takeIf { t -> t.isNotBlank() } ?: it.stockbitAccessToken,
+                            stockbitRefreshToken = res.refreshToken?.takeIf { t -> t.isNotBlank() } ?: it.stockbitRefreshToken,
                             stockbitStatus = nextStatus,
                             savedBanner = res.message ?: "Sesi Stockbit berhasil diperbarui & token rotasi tersimpan."
                         )
                     }
                 } else {
-                    val failStatus = res?.status ?: StockbitStatusDto(
+                    val fallbackMsg = res?.message?.takeIf { it.isNotBlank() }
+                        ?: "Refresh Token ditolak Stockbit (sesi terotasi/logout di browser lain). Ambil ulang pasangan Access & Refresh Token baru dari tab Incognito."
+                    val failStatus = (res?.status ?: StockbitStatusDto(
                         configured = hasToken,
                         valid = false,
                         circuitState = "TOKEN_EXPIRED",
-                        message = res?.message ?: "Gagal memperbarui sesi Stockbit. Pastikan Refresh Token valid & Server Pribadi aktif."
-                    )
+                        message = fallbackMsg
+                    )).let { st ->
+                        if (st.message.isNullOrBlank()) st.copy(message = fallbackMsg) else st
+                    }
                     _stockbitStatus.value = failStatus
                     _settingsState.update {
                         it.copy(

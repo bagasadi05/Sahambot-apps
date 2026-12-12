@@ -624,7 +624,14 @@ class ComposeUiSmokeTest {
             }
         }
 
-        // Scroll to dedicated Muse send card
+        // Expand collapsible Muse send card
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("detail_muse_collapsible_header"))
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performTouchInput { swipeUp(startY = centerY, endY = top) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_muse_collapsible_header").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_summary_list")
             .performScrollToNode(hasTestTag("muse_send_card"))
         composeRule.onNodeWithTag("muse_send_card").assertIsDisplayed()
@@ -1410,7 +1417,7 @@ class ComposeUiSmokeTest {
         composeRule.onNodeWithTag("assistant_directive_badge")
             .assertIsDisplayed()
             .assertTextContains("BELI")
-        composeRule.onNodeWithText("Asisten Trading Pribadi").assertIsDisplayed()
+        composeRule.onNodeWithText("Ringkasan Keputusan").assertIsDisplayed()
         composeRule.onNodeWithText("Peluang beli valid sesuai profil risiko 1%").assertIsDisplayed()
         composeRule.onNodeWithText("Lot 5").assertIsDisplayed()
         composeRule.onNodeWithText("1. Beli 5 lot di sekitar Rp 9.800").assertIsDisplayed()
@@ -1642,6 +1649,9 @@ class ComposeUiSmokeTest {
 
         composeRule.onNodeWithTag("detail_summary_list")
             .performScrollToNode(hasTestTag("detail_forensic_collapsible_header"))
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performTouchInput { swipeUp(startY = centerY, endY = top) }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_forensic_collapsible_header").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_summary_list")
@@ -1726,7 +1736,12 @@ class ComposeUiSmokeTest {
         }
 
         composeRule.onNodeWithTag("detail_summary_list")
-            .performScrollToNode(hasTestTag("assistant_directive_card"))
+            .performScrollToNode(hasTestTag("assistant_directive_details_toggle"))
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performTouchInput { swipeUp(startY = centerY, endY = top) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_directive_details_toggle").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("assistant_overlay_warnings_section").assertIsDisplayed()
         composeRule.onNodeWithTag("assistant_overlay_shadow_badge")
             .assertIsDisplayed()
@@ -1933,7 +1948,12 @@ class ComposeUiSmokeTest {
         }
 
         composeRule.onNodeWithTag("detail_summary_list")
-            .performScrollToNode(hasTestTag("assistant_directive_card"))
+            .performScrollToNode(hasTestTag("assistant_directive_details_toggle"))
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performTouchInput { swipeUp(startY = centerY, endY = top) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_directive_details_toggle").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("assistant_entry_refinement_section").assertExists()
         composeRule.onNodeWithTag("assistant_chasing_badge")
             .assertTextContains("Chasing", substring = true)
@@ -2009,6 +2029,9 @@ class ComposeUiSmokeTest {
 
         composeRule.onNodeWithTag("detail_summary_list")
             .performScrollToNode(hasTestTag("detail_calendar_collapsible_header"))
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performTouchInput { swipeUp(startY = centerY, endY = top) }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_calendar_collapsible_header").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_summary_list")
@@ -2192,7 +2215,12 @@ class ComposeUiSmokeTest {
         }
 
         composeRule.onNodeWithTag("detail_summary_list")
-            .performScrollToNode(hasTestTag("assistant_directive_card"))
+            .performScrollToNode(hasTestTag("assistant_directive_details_toggle"))
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performTouchInput { swipeUp(startY = centerY, endY = top) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_directive_details_toggle").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("assistant_portfolio_guard_section").assertExists()
         composeRule.onNodeWithTag("assistant_portfolio_guard_status_badge")
             .assertTextContains("Waspada Risiko", substring = true)

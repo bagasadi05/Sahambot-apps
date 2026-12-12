@@ -590,10 +590,22 @@ def create_stockbit_router(
                 message="Gagal memperbarui sesi Stockbit (INTERNAL_ERROR).",
             )
         if refreshed is None:
+            fail_msg = (
+                "Refresh Token ditolak Stockbit (sesi terputus/terotasi di browser lain). "
+                "Login ulang Stockbit di tab Incognito lalu salin ulang pasangan Access & Refresh Token baru."
+                if err == "TOKEN_EXPIRED"
+                else f"Gagal memperbarui sesi Stockbit ({err or 'REFRESH_FAILED'})."
+            )
+            st_dict = sb.get_status(device_id=dev_id, allow_refresh=False)
+            if err in {"TOKEN_EXPIRED", "CLOUDFLARE_CHALLENGE", "RATE_LIMITED", "PAYMENT_REQUIRED"}:
+                st_dict["circuitState"] = err
+            st_dict["valid"] = False
+            st_dict["configured"] = True
+            st_dict["message"] = fail_msg
             return StockbitRefreshResponse(
                 refreshed=False,
-                status=StockbitStatusResponse(**sb.get_status(device_id=dev_id, allow_refresh=False)),
-                message=f"Gagal memperbarui sesi Stockbit ({err or 'REFRESH_FAILED'}).",
+                status=StockbitStatusResponse(**st_dict),
+                message=fail_msg,
             )
         if server_mode:
             sb.set_device_session(
