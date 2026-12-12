@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -49,15 +50,18 @@ MACRO_SYMBOLS: dict[str, str] = {
     "COPPER": "HG=F",
 }
 
-# Public Indonesian financial RSS feeds (no API key required)
+# Public Indonesian financial RSS feeds (verified HTTP 200 without Cloudflare/API key)
 ID_NEWS_RSS_FEEDS: tuple[tuple[str, str], ...] = (
     ("cnbcindonesia/market", "https://www.cnbcindonesia.com/market/rss"),
     ("cnbcindonesia/research", "https://www.cnbcindonesia.com/research/rss"),
     ("gnews/id_saham", "https://news.google.com/rss/search?q=saham+IHSG+BEI+when:2d&hl=id&gl=ID&ceid=ID:id"),
-    ("kontan/investasi", "https://investasi.kontan.co.id/rss"),
-    ("kontan/keuangan", "https://keuangan.kontan.co.id/rss"),
-    ("kontan/industri", "https://industri.kontan.co.id/rss"),
+    ("antara/bursa", "https://www.antaranews.com/rss/ekonomi-bursa.xml"),
+    ("antara/ekonomi", "https://www.antaranews.com/rss/ekonomi.xml"),
+    ("sindonews/ekbis", "https://ekbis.sindonews.com/rss"),
+    ("tempo/bisnis", "https://rss.tempo.co/bisnis"),
 )
+
+GNEWS_TICKER_RSS_URL = "https://news.google.com/rss/search?q={query}&hl=id&gl=ID&ceid=ID:id"
 
 # Ambiguous 4-letter tickers that are also common Indonesian/English words;
 # require explicit ticker context like "(AUTO)", "saham AUTO", "$AUTO", or "AUTO.JK".
@@ -366,10 +370,13 @@ def capture_daily_news_sentiment(
     db_path: Optional[Path | str] = None,
     *,
     feeds: Optional[tuple[tuple[str, str], ...]] = None,
-    timeout: float = 6.0,
+    priority_tickers: Optional[Iterable[str]] = None,
+    max_priority_tickers: int = 15,
+    priority_budget_sec: float = 10.0,
+    timeout: float = 5.0,
     client: Optional[httpx.Client] = None,
 ) -> dict[str, Any]:
-    """Fetch public Indonesian financial RSS feeds, score headlines, and upsert into `daily_news_sentiment`."""
+    """Fetch public Indonesian financial RSS feeds + optional per-ticker Top-N Google News RSS."""
     from alpha.warehouse import init_warehouse_tables
 
     init_warehouse_tables(db_path)
@@ -377,8 +384,10 @@ def capture_daily_news_sentiment(
     target_feeds = feeds or ID_NEWS_RSS_FEEDS
 
     all_items: list[dict[str, Any]] = []
+    priority_items: list[tuple[str, dict[str, Any]]] = []
     feeds_ok: list[str] = []
     feeds_failed: list[str] = []
+    priority_ok = 0
 
     own_client = client is None
     http = client or httpx.Client(timeout=timeout, follow_redirects=True)
@@ -396,6 +405,40 @@ def capture_daily_news_sentiment(
             except Exception as exc:
                 log.debug("RSS feed %s failed: %s", feed_id, exc)
                 feeds_failed.append(feed_id)
+
+        # Targeted per-ticker Google News RSS for Top-N priority tickers (strict wall-clock budget)
+        if priority_tickers and max_priority_tickers > 0:
+            cleaned_priority: list[str] = []
+            seen_p: set[str] = set()
+            for raw_pt in priority_tickers:
+                pt = str(raw_pt or "").strip().upper().replace(".JK", "")
+                if pt and pt not in seen_p:
+                    seen_p.add(pt)
+                    cleaned_priority.append(pt)
+                if len(cleaned_priority) >= max_priority_tickers:
+                    break
+            p_deadline = time.monotonic() + max(1.0, float(priority_budget_sec))
+            for pt in cleaned_priority:
+                if time.monotonic() >= p_deadline:
+                    break
+                q = quote(f'"{pt}" saham BEI when:14d')
+                url = GNEWS_TICKER_RSS_URL.format(query=q)
+                try:
+                    resp = http.get(url, headers=headers)
+                    if resp.status_code != 200:
+                        continue
+                    parsed = parse_rss_items(resp.text, f"gnews/ticker/{pt}")
+                    tk_pat = re.compile(rf"(?<!\w){re.escape(pt)}(?!\w)", re.IGNORECASE)
+                    kept = 0
+                    for it in parsed[:6]:
+                        blob = f"{it['title']} {it.get('description', '')}"
+                        if tk_pat.search(blob):
+                            priority_items.append((pt, it))
+                            kept += 1
+                    if kept > 0:
+                        priority_ok += 1
+                except Exception as exc:
+                    log.debug("Priority Google News RSS failed for %s: %s", pt, exc)
     finally:
         if own_client:
             http.close()
@@ -444,6 +487,11 @@ def capture_daily_news_sentiment(
             for tk in tickers_found:
                 _add_to_bucket(td, tk, score, tags, item["title"], src)
 
+    for pt, item in priority_items:
+        score, tags = score_indonesian_headline(item["title"], item.get("description", ""))
+        matched_items += 1
+        _add_to_bucket(item["trade_date"], pt, score, tags, item["title"], item["source"])
+
     rows_saved = 0
     if buckets:
         with tx(db_path) as cx:
@@ -473,8 +521,9 @@ def capture_daily_news_sentiment(
     return {
         "feeds_ok": feeds_ok,
         "feeds_failed": feeds_failed,
-        "items_fetched": len(all_items),
+        "items_fetched": len(all_items) + len(priority_items),
         "items_ticker_matched": matched_items,
+        "priority_tickers_matched": priority_ok,
         "sentiment_rows_saved": rows_saved,
     }
 

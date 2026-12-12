@@ -54,6 +54,63 @@ def _fmt_price(val: Optional[float]) -> str:
     return f"{val:,.0f}".replace(",", ".")
 
 
+_TOKEN_EXPIRY_ALERT_DAY: Optional[str] = None
+
+
+def _compose_ml_shadow_brief_suffix(limit: int = 3) -> str:
+    """Return concise 1-line Top-3 ML Shadow v2.1 + Catalyst verdict highlight if available."""
+    try:
+        from alpha.ml_shadow import get_ml_shadow_rankings
+
+        res = get_ml_shadow_rankings(signal_date="latest", limit=limit)
+        ranks = res.get("rankings") or []
+        if not ranks:
+            return ""
+        parts: list[str] = []
+        for item in ranks[:limit]:
+            tk = str(item.get("ticker") or "").strip()
+            if not tk:
+                continue
+            rank_pct = float(item.get("csRankPct") or 0.0)
+            verdict = str(item.get("catalystVerdict") or "").strip().upper()
+            if verdict:
+                parts.append(f"{tk}({rank_pct:.0f}%·{verdict})")
+            else:
+                parts.append(f"{tk}({rank_pct:.0f}%)")
+        return f" ML Top: {', '.join(parts)}." if parts else ""
+    except Exception:
+        return ""
+
+
+def _maybe_send_stockbit_renewal_push(fcm: FcmPushClient, as_of: str) -> None:
+    """Send at most 1 FCM alert per WIB day when server Stockbit refresh token needs renewal (<36h or expired)."""
+    global _TOKEN_EXPIRY_ALERT_DAY
+    try:
+        if not fcm.is_configured():
+            return
+        from alpha.stockbit_cron_session import get_cron_stockbit_session_status
+
+        st = get_cron_stockbit_session_status()
+        if not st.get("configured") or not st.get("needsRenewalSoon"):
+            return
+        today_wib = as_of[:10]
+        if _TOKEN_EXPIRY_ALERT_DAY == today_wib:
+            return
+        rem_h = st.get("refreshRemainingHours")
+        if not st.get("refreshValid"):
+            msg = "Token Stockbit server sudah expired. Segera perbarui STOCKBIT_ACCESS_TOKEN & STOCKBIT_REFRESH_TOKEN di Fly.io."
+        else:
+            msg = f"Refresh token Stockbit server tersisa ~{rem_h:.0f} jam. Segera perbarui secrets di Fly.io agar bandarmologi tetap terekam."
+        fcm.send_to_all(
+            title="Peringatan Token Stockbit SahamBot",
+            body=msg,
+            data={"type": "stockbit_token_alert", "target_tab": "RESEARCH", "asOf": as_of},
+        )
+        _TOKEN_EXPIRY_ALERT_DAY = today_wib
+    except Exception as exc:
+        logger.debug("Stockbit token expiry push skipped: %s", exc)
+
+
 def _compose_morning_brief(svc: IDXMarketDataService) -> tuple[str, str, str]:
     regime = svc.get_regime()
     regime_status = str(regime.get("status") or "NEUTRAL")
@@ -75,6 +132,7 @@ def _compose_morning_brief(svc: IDXMarketDataService) -> tuple[str, str, str]:
     else:
         body = f"IHSG {ihsg_close} ({regime_label}). Belum ada kandidat unggulan pagi ini."
 
+    body += _compose_ml_shadow_brief_suffix(limit=3)
     title = f"Morning Brief SahamBot — IHSG {regime_status}"
     return title, body, regime_status
 
@@ -103,6 +161,7 @@ def _compose_closing_brief(svc: IDXMarketDataService) -> tuple[str, str, str]:
     else:
         body = f"Penutupan IHSG {ihsg_close} ({regime_label}). Ringkasan bursa sore siap dicek."
 
+    body += _compose_ml_shadow_brief_suffix(limit=3)
     title = f"Closing Brief SahamBot — IHSG {regime_status}"
     return title, body, regime_status
 
@@ -188,6 +247,7 @@ def create_fcm_router(
             body=body,
             data={"type": "morning_brief", "regime": regime_status, "asOf": as_of},
         )
+        _maybe_send_stockbit_renewal_push(fcm, as_of)
         return CronPushResponse(
             status="ok",
             briefType="morning_brief",
@@ -227,6 +287,7 @@ def create_fcm_router(
             body=body,
             data={"type": "closing_brief", "regime": regime_status, "asOf": as_of},
         )
+        _maybe_send_stockbit_renewal_push(fcm, as_of)
         return CronPushResponse(
             status="ok",
             briefType="closing_brief",

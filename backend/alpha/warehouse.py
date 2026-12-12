@@ -511,14 +511,52 @@ def capture_daily_warehouse(
             log.warning("Warehouse macro capture failed: %s", exc)
             macro_stats = {"error": str(exc)}
 
-    # 4) Daily Indonesian Financial News Sentiment (CNBC ID + Google News ID + Kontan RSS)
+    # 4) Daily Indonesian Financial News Sentiment (CNBC ID + Antara + Sindo + Tempo + Google News per-ticker Top-15)
     news_stats: Optional[dict[str, Any]] = None
     if capture_news:
         try:
-            news_stats = capture_daily_news_sentiment(tickers, db_path=db_path)
+            priority_news_tickers: list[str] = []
+            try:
+                conn_ml = get_conn(db_path)
+                has_ml = conn_ml.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_shadow_predictions'"
+                ).fetchone()
+                if has_ml:
+                    r_max = conn_ml.execute("SELECT MAX(signal_date) AS d FROM ml_shadow_predictions").fetchone()
+                    if r_max and r_max["d"]:
+                        top_rows = conn_ml.execute(
+                            "SELECT ticker FROM ml_shadow_predictions WHERE signal_date=? ORDER BY cs_rank_pct DESC LIMIT 15",
+                            (r_max["d"],),
+                        ).fetchall()
+                        priority_news_tickers = [str(r["ticker"]) for r in top_rows]
+            except Exception:
+                priority_news_tickers = []
+            if not priority_news_tickers:
+                priority_news_tickers = [normalize_symbol(t) for t in tickers[:15]]
+            news_stats = capture_daily_news_sentiment(
+                tickers,
+                db_path=db_path,
+                priority_tickers=priority_news_tickers,
+            )
         except Exception as exc:
             log.warning("Warehouse news sentiment capture failed: %s", exc)
             news_stats = {"error": str(exc)}
+
+    # 4b) Zero-Cloudflare BEI FCA & Special Monitoring Notation detector (Stockbit orderbook +-10% + news + override)
+    fca_stats: dict[str, Any] = {"fca_count": 0, "fca_tickers": [], "flagged_rows": 0}
+    try:
+        from alpha.fca_detector import capture_daily_fca_flags
+
+        prev_close_map = {t: prev_c for t, _td, prev_c, _lc in bar_snapshots}
+        fca_stats = capture_daily_fca_flags(
+            tickers,
+            trade_dates=ticker_trade_dates,
+            prev_closes=prev_close_map,
+            default_trade_date=latest_trade_date,
+            db_path=db_path,
+        )
+    except Exception as exc:
+        log.warning("Warehouse FCA detection failed: %s", exc)
 
     # 5) Free IPOT broker summary & foreign net flow fallback (hard 15s wall-clock budget + 3-fail breaker)
     ipot_circuit_broken = False
@@ -623,6 +661,8 @@ def capture_daily_warehouse(
         "ara_count": len(ara_list),
         "arb_count": len(arb_list),
         "arb_rule": arb_rule_meta,
+        "fca_count": fca_stats.get("fca_count", 0),
+        "fca_tickers": fca_stats.get("fca_tickers", []),
         "foreign_flow_saved": ff_saved,
         "broker_flow_saved": bf_saved,
         "ipot_broker_flow_saved": ipot_saved,
@@ -656,6 +696,17 @@ def get_warehouse_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
     ).fetchone()
     latest_macro = conn.execute("SELECT MAX(trade_date) FROM daily_macro").fetchone()[0]
     latest_news = conn.execute("SELECT MAX(trade_date) FROM daily_news_sentiment").fetchone()[0]
+    fca_rows = conn.execute(
+        "SELECT DISTINCT ticker FROM daily_microstructure_flags WHERE is_fca=1 ORDER BY trade_date DESC LIMIT 20"
+    ).fetchall()
+    fca_tickers = [str(r["ticker"]) for r in fca_rows]
+    sb_session = None
+    try:
+        from alpha.stockbit_cron_session import get_cron_stockbit_session_status
+
+        sb_session = get_cron_stockbit_session_status(db_path=db_path)
+    except Exception:
+        sb_session = None
     today_wib = datetime.now(WIB_TZ).strftime("%Y-%m-%d")
     return {
         "status": "OK",
@@ -666,11 +717,14 @@ def get_warehouse_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
         "macro_rows": macro_cnt,
         "news_sentiment_rows": news_cnt,
         "microstructure_flags_rows": ms_cnt,
+        "fca_flagged_count": len(fca_tickers),
+        "fca_tickers": fca_tickers,
         "corporate_catalysts_archived": cat_cnt,
         "latest_extremes": dict(latest_ext) if latest_ext else None,
         "latest_macro_date": latest_macro,
         "latest_news_date": latest_news,
         "active_arb_rule": describe_active_arb_rule(today_wib),
+        "stockbit_cron_session": sb_session,
         "checked_at_wib": datetime.now(WIB_TZ).isoformat(timespec="seconds"),
     }
 

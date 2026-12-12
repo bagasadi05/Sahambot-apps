@@ -191,7 +191,7 @@ def gather_ticker_evidence(
         """
         SELECT trade_date, news_count, sentiment_score, event_tags_json, headlines_json
         FROM daily_news_sentiment
-        WHERE ticker='MARKET'
+        WHERE ticker IN ('^JKSE', 'MARKET')
         ORDER BY trade_date DESC
         LIMIT 1
         """

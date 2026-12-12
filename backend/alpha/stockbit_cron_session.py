@@ -122,7 +122,11 @@ def save_cron_stockbit_tokens(
             store.close()
 
 
-def get_cron_stockbit_session_status(db_path: Optional[Path | str] = None) -> dict[str, Any]:
+def get_cron_stockbit_session_status(
+    db_path: Optional[Path | str] = None,
+    *,
+    renewal_warn_hours: float = 36.0,
+) -> dict[str, Any]:
     """Return safe, non-secret status metadata for the cron Stockbit session."""
     env_access, env_refresh = _env_seed_tokens()
     seed_key = _seed_key_for_env(env_access, env_refresh)
@@ -135,6 +139,8 @@ def get_cron_stockbit_session_status(db_path: Optional[Path | str] = None) -> di
             "accessValid": False,
             "refreshExpiresAt": None,
             "refreshValid": False,
+            "refreshRemainingHours": None,
+            "needsRenewalSoon": False,
         }
 
     session_path = resolve_cron_session_db_path(db_path)
@@ -158,15 +164,29 @@ def get_cron_stockbit_session_status(db_path: Optional[Path | str] = None) -> di
     ) or env_refresh
 
     acc_jwt = decode_jwt_exp(active_access) if active_access else {"parseable": False, "expired": True, "expiresAt": None}
-    ref_jwt = decode_jwt_exp(active_refresh) if active_refresh else {"parseable": False, "expired": True, "expiresAt": None}
+    ref_jwt = decode_jwt_exp(active_refresh) if active_refresh else {"parseable": False, "expired": True, "expiresAt": None, "expiresInSeconds": None}
 
     access_expires_at = acc_jwt.get("expiresAt") or (persisted.get("expiresAt") if persisted else None)
+    access_valid = bool(active_access and acc_jwt.get("parseable") and not acc_jwt.get("expired"))
+    refresh_valid = bool(active_refresh and ref_jwt.get("parseable") and not ref_jwt.get("expired"))
+    ref_rem_sec = ref_jwt.get("expiresInSeconds")
+    refresh_remaining_hours = (
+        round(max(0.0, float(ref_rem_sec)) / 3600.0, 1)
+        if isinstance(ref_rem_sec, (int, float))
+        else None
+    )
+    needs_renewal = bool(
+        (active_refresh and (not refresh_valid or (refresh_remaining_hours is not None and refresh_remaining_hours <= renewal_warn_hours)))
+        or (active_access and not active_refresh and not access_valid)
+    )
     return {
         "configured": bool(active_access or active_refresh),
         "hasRefreshToken": bool(active_refresh),
         "persisted": bool(persisted),
         "accessExpiresAt": access_expires_at,
-        "accessValid": bool(active_access and acc_jwt.get("parseable") and not acc_jwt.get("expired")),
+        "accessValid": access_valid,
         "refreshExpiresAt": ref_jwt.get("expiresAt"),
-        "refreshValid": bool(active_refresh and ref_jwt.get("parseable") and not ref_jwt.get("expired")),
+        "refreshValid": refresh_valid,
+        "refreshRemainingHours": refresh_remaining_hours,
+        "needsRenewalSoon": needs_renewal,
     }

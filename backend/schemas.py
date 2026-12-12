@@ -335,7 +335,8 @@ class TrackerRecordRequest(BaseModel):
     schemaVersion: Optional[str] = Field(default="1.1", max_length=16)
     overlaySnapshot: Optional[str] = Field(default=None, max_length=2048)
 
-    @pydantic.validator("vetoReasons")
+    @pydantic.field_validator("vetoReasons")
+    @classmethod
     def _validate_veto_reasons(cls, v: Optional[List[str]]) -> Optional[List[str]]:
         if v is None:
             return None
