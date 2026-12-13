@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddAlert
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -82,8 +84,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -257,7 +261,19 @@ fun StockDetailScreen(
     var showLotCalculator by remember(activeTickerKey) { mutableStateOf(false) }
     var showPriceAlertDialog by remember(activeTickerKey) { mutableStateOf(false) }
     var showQuickSearch by rememberSaveable(uiState.selectedTicker) { mutableStateOf(false) }
+    val isBeginnerMode = userSettings.experienceMode == ExperienceMode.PEMULA
     var selectedSubTab by rememberSaveable(uiState.selectedTicker) { mutableStateOf(DetailSubTab.SUMMARY_AI) }
+    val effectiveSubTab = if (isBeginnerMode && selectedSubTab == DetailSubTab.QUANT_PRO) {
+        DetailSubTab.SUMMARY_AI
+    } else {
+        selectedSubTab
+    }
+
+    LaunchedEffect(isBeginnerMode, selectedSubTab) {
+        if (isBeginnerMode && selectedSubTab == DetailSubTab.QUANT_PRO) {
+            selectedSubTab = DetailSubTab.SUMMARY_AI
+        }
+    }
 
     BackHandler(enabled = showQuickSearch) {
         showQuickSearch = false
@@ -555,7 +571,8 @@ fun StockDetailScreen(
                 val detail = dState.data
 
                 DetailSegmentedBar(
-                    selectedSubTab = selectedSubTab,
+                    selectedSubTab = effectiveSubTab,
+                    isBeginnerMode = isBeginnerMode,
                     onSelect = { tab ->
                         if (selectedSubTab != tab) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -576,7 +593,7 @@ fun StockDetailScreen(
                 }
 
                 AnimatedContent(
-                    targetState = selectedSubTab,
+                    targetState = effectiveSubTab,
                     transitionSpec = {
                         materialSharedAxisXTransition(forward = targetState.ordinal >= initialState.ordinal)
                     },
@@ -762,9 +779,17 @@ fun StockDetailScreen(
 @Composable
 private fun DetailSegmentedBar(
     selectedSubTab: DetailSubTab,
+    isBeginnerMode: Boolean = false,
     onSelect: (DetailSubTab) -> Unit
 ) {
     val isDark = LocalTerminalColors.current.isDark
+    val visibleTabs = remember(isBeginnerMode) {
+        if (isBeginnerMode) {
+            DetailSubTab.entries.filter { it != DetailSubTab.QUANT_PRO }
+        } else {
+            DetailSubTab.entries
+        }
+    }
     Surface(
         color = ObsidianBg,
         modifier = Modifier.fillMaxWidth()
@@ -776,7 +801,7 @@ private fun DetailSegmentedBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            DetailSubTab.entries.forEach { tab ->
+            visibleTabs.forEach { tab ->
                 val isSelected = selectedSubTab == tab
                 val pillBg by animateColorAsState(
                     targetValue = if (isSelected) ElectricCyan else ElevatedNavy,
@@ -3838,14 +3863,68 @@ private fun EligibilityAndLevelsCard(
 
             HorizontalDivider(color = HairlineBorder)
 
+            var showLevelsInfoDialog by remember(detail.ticker) { mutableStateOf(false) }
+
+            if (showLevelsInfoDialog) {
+                AlertDialog(
+                    onDismissRequest = { showLevelsInfoDialog = false },
+                    containerColor = SlateSurface,
+                    title = {
+                        Text(
+                            text = "Panduan Entry, SL, TP1 & Net R:R",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Entry adalah harga beli ideal, Stop Loss (SL) batas jual untuk membatasi rugi, Take Profit (TP1) target ambil untung, dan Net R:R adalah rasio potensi untung bersih terhadap risiko rugi setelah biaya transaksi BEI (0,40%).",
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+                            color = TextSecondary
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showLevelsInfoDialog = false }) {
+                            Text(
+                                text = "Mengerti",
+                                fontWeight = FontWeight.Bold,
+                                color = ElectricCyan
+                            )
+                        }
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isBeginnerMode) "Rencana Harga Pemula (Entry / SL / TP1)" else "Level Teknikal & Fraksi BEI",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = { showLevelsInfoDialog = true },
+                    modifier = Modifier.testTag("detail_levels_info_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = "Info Entry, Stop Loss, Take Profit, dan Net R:R",
+                        tint = ElectricCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
             if (isBeginnerMode) {
-                Text("Rencana Harga Pemula (Entry / SL / TP1)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                 BeginnerPlanAndBandarSummary(
                     detail = detail,
                     stockbitBandarLabel = stockbitBandarLabel
                 )
             } else {
-                Text("Level Teknikal & Fraksi BEI", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                 TradeLevelsGrid(detail = detail)
             }
             if (estimatedLots != null && estimatedLots <= 0) {

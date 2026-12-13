@@ -13,21 +13,28 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -101,6 +108,20 @@ fun BeiLotCalculatorSheet(
     var orderStatus by remember { mutableStateOf("OPEN") }
     var isMlDefensivePresetActive by remember { mutableStateOf(false) }
     var activePositionCapPct by remember(maxPositionCapPct) { mutableStateOf(maxPositionCapPct) }
+    var showRiskInfoDialog by remember { mutableStateOf(false) }
+
+    val onCapitalChange: (String) -> Unit = remember {
+        { raw -> capitalStr = raw.filter(Char::isDigit) }
+    }
+    val onEntryChange: (String) -> Unit = remember {
+        { raw -> entryStr = raw.filter(Char::isDigit) }
+    }
+    val onSlChange: (String) -> Unit = remember {
+        { raw -> slStr = raw.filter(Char::isDigit) }
+    }
+    val onTp1Change: (String) -> Unit = remember {
+        { raw -> tp1Str = raw.filter(Char::isDigit) }
+    }
 
     val capitalVal = capitalStr.toDoubleOrNull() ?: 0.0
     val capBudget = if (activePositionCapPct in 0.01..1.0) capitalVal * activePositionCapPct else capitalVal
@@ -167,6 +188,37 @@ fun BeiLotCalculatorSheet(
         }
     }
 
+    if (showRiskInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showRiskInfoDialog = false },
+            containerColor = SlateSurface,
+            title = {
+                Text(
+                    text = "Risiko per Trade & Net R:R",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Risiko per Trade adalah batas maksimal kerugian dari modal jika harga menyentuh Stop Loss (umumnya 0,5%–1%), sedangkan Net R:R adalah perbandingan potensi untung bersih terhadap rugi bersih setelah fee beli 0,15% dan jual 0,25% BEI.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showRiskInfoDialog = false }) {
+                    Text(
+                        text = "Mengerti",
+                        fontWeight = FontWeight.Bold,
+                        color = ElectricCyan
+                    )
+                }
+            }
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -183,11 +235,29 @@ fun BeiLotCalculatorSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Kalkulator Lot & Fee BEI — $ticker",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = TextPrimary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Kalkulator Lot & Fee BEI — $ticker",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { showRiskInfoDialog = true },
+                        modifier = Modifier.testTag("lot_calc_risk_info_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = "Info Risiko per Trade dan Net R:R",
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 Text(
                     text = "Otomatis membulatkan harga ke fraksi Peraturan II-A BEI serta menghitung fee beli 0,15% & fee jual 0,25%.",
                     style = MaterialTheme.typography.bodySmall,
@@ -198,7 +268,7 @@ fun BeiLotCalculatorSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = capitalStr,
-                    onValueChange = { capitalStr = it.filter { ch -> ch.isDigit() } },
+                    onValueChange = onCapitalChange,
                     label = { Text("Modal (IDR)") },
                     textStyle = MetricValueStyle,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -361,7 +431,7 @@ fun BeiLotCalculatorSheet(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = entryStr,
-                            onValueChange = { entryStr = it.filter { ch -> ch.isDigit() } },
+                            onValueChange = onEntryChange,
                             label = { Text("Entry") },
                             textStyle = MetricValueStyle,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -370,7 +440,7 @@ fun BeiLotCalculatorSheet(
                         )
                         OutlinedTextField(
                             value = slStr,
-                            onValueChange = { slStr = it.filter { ch -> ch.isDigit() } },
+                            onValueChange = onSlChange,
                             label = { Text("Stop Loss") },
                             textStyle = MetricValueStyle,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -380,7 +450,7 @@ fun BeiLotCalculatorSheet(
                     }
                     OutlinedTextField(
                         value = tp1Str,
-                        onValueChange = { tp1Str = it.filter { ch -> ch.isDigit() } },
+                        onValueChange = onTp1Change,
                         label = { Text("TP1") },
                         textStyle = MetricValueStyle,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -392,7 +462,7 @@ fun BeiLotCalculatorSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = entryStr,
-                        onValueChange = { entryStr = it.filter { ch -> ch.isDigit() } },
+                        onValueChange = onEntryChange,
                         label = { Text("Entry") },
                         textStyle = MetricValueStyle,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -401,7 +471,7 @@ fun BeiLotCalculatorSheet(
                     )
                     OutlinedTextField(
                         value = slStr,
-                        onValueChange = { slStr = it.filter { ch -> ch.isDigit() } },
+                        onValueChange = onSlChange,
                         label = { Text("Stop Loss") },
                         textStyle = MetricValueStyle,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -410,7 +480,7 @@ fun BeiLotCalculatorSheet(
                     )
                     OutlinedTextField(
                         value = tp1Str,
-                        onValueChange = { tp1Str = it.filter { ch -> ch.isDigit() } },
+                        onValueChange = onTp1Change,
                         label = { Text("TP1") },
                         textStyle = MetricValueStyle,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
