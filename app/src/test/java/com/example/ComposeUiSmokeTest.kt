@@ -33,6 +33,8 @@ import com.example.data.local.UserSettings
 import com.example.data.local.DividendEntity
 import com.example.data.local.ExperienceMode
 import com.example.data.local.RealizedTradeEntity
+import com.example.data.remote.MlShadowRankingItemDto
+import com.example.data.local.PortfolioPositionEntity
 import com.example.data.remote.CandleDto
 import com.example.data.remote.CekDto
 import com.example.data.remote.StockDetailResponse
@@ -2279,6 +2281,205 @@ class ComposeUiSmokeTest {
 
         assertEquals(listOf(false), portfolioRiskEvents)
     }
+
+    @Test
+    fun `stock detail screen in pemula mode hides quant tab and opens levels info tooltip dialog`() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk.",
+            sector = "Financials",
+            board = "Main",
+            isSyariah = false,
+            asOf = "2026-12-13",
+            price = 9850.0,
+            changePercent = 1.55,
+            cek = CekDto(verdict = "BUY", points = 8),
+            levels = LevelsDto(
+                entryPullbackMa20 = 9750.0,
+                sl1xAtr = 9450.0,
+                tp1 = 10350.0,
+                netRiskRewardRatio = 2.0
+            )
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "BBCA",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(experienceMode = ExperienceMode.PEMULA),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        // True Pemula Mode hides the Quant tab while keeping Ringkasan, Grafik, Berita
+        composeRule.onNodeWithTag("detail_tab_quant_pro").assertDoesNotExist()
+        composeRule.onNodeWithText("Ringkasan").assertIsDisplayed()
+        composeRule.onNodeWithText("Grafik").assertIsDisplayed()
+        composeRule.onNodeWithText("Berita").assertIsDisplayed()
+
+        // Scroll to contextual (i) tooltip in EligibilityAndLevelsCard and verify plain-Indonesian dialog
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("detail_levels_info_button"))
+        composeRule.onNodeWithTag("detail_levels_info_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Panduan Entry, SL, TP1 & Net R:R").assertIsDisplayed()
+        composeRule.onNodeWithText("Entry adalah harga beli ideal", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Mengerti").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Panduan Entry, SL, TP1 & Net R:R").assertDoesNotExist()
+    }
+
+    @Test
+    fun `screener screen in pemula mode hides ml jargon badge and shows expandable filter chip`() {
+        val bbcaItem = ScreenerItemDto(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk.",
+            sector = "Financials",
+            board = "Main",
+            isSyariah = false,
+            price = 9850.0,
+            changePercent = 1.25,
+            verdict = "BUY",
+            powerScore = 82,
+            entryPrice = 9750.0,
+            stopLoss = 9450.0,
+            takeProfit1 = 10350.0,
+            netRiskReward = 2.0
+        )
+        val mlRanking = MlShadowRankingItemDto(
+            ticker = "BBCA",
+            csRankPct = 88.0,
+            beatIhsgProbPct = 71.0,
+            shadowTier = "HIGH"
+        )
+        val modeState = mutableStateOf(ExperienceMode.PEMULA)
+
+        composeRule.setContent {
+            SahamBotTheme {
+                ScreenerScreen(
+                    uiState = ScreenerUiState(
+                        syariahOnly = false,
+                        verdictFilter = "ALL",
+                        screenerState = UiLoadState.Ready(
+                            data = ScreenerResponse(
+                                updatedAt = "2026-12-13 10:00 WIB",
+                                regime = "RISK_ON",
+                                items = listOf(bbcaItem)
+                            )
+                        ),
+                        sortedItems = listOf(bbcaItem),
+                        universeCount = 1,
+                        mlShadowByTicker = mapOf("BBCA" to mlRanking)
+                    ),
+                    selectedTicker = null,
+                    watchlistedTickers = emptySet(),
+                    onRefreshAll = {},
+                    onToggleSyariah = {},
+                    onSelectVerdict = {},
+                    onQueryChanged = {},
+                    onSelectSort = {},
+                    onOpenTicker = {},
+                    onToggleWatchlist = {},
+                    onAnalyzeScreenerWithAi = {},
+                    onOpenSettings = {},
+                    experienceMode = modeState.value
+                )
+            }
+        }
+
+        // In PEMULA mode: advanced filter bar is collapsed behind chip
+        composeRule.onNodeWithTag("screener_advanced_filter_row").assertDoesNotExist()
+        composeRule.onNodeWithTag("screener_expand_filters_chip").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screener_advanced_filter_row").assertIsDisplayed()
+
+        // Scroll to BBCA card so it is composed and verify ML jargon badge is hidden in PEMULA mode
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_card_BBCA"))
+        composeRule.onNodeWithTag("screener_card_BBCA").assertIsDisplayed()
+        composeRule.onNodeWithTag("screener_ml_badge_BBCA", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("ML 88% · P71%", substring = true).assertDoesNotExist()
+
+        // Switching to PRO mode restores the ML badge on the BBCA card
+        composeRule.runOnUiThread {
+            modeState.value = ExperienceMode.PRO
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screener_list")
+            .performScrollToNode(hasTestTag("screener_card_BBCA"))
+        composeRule.onNodeWithTag("screener_ml_badge_BBCA", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("ML 88% · P71%", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `portfolio tracker renders contextual benchmark and calm downside strip in pemula mode`() {
+        val matchedPosition = PortfolioPositionEntity(
+            id = 1L,
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk.",
+            isSyariah = false,
+            status = "MATCHED",
+            orderValidity = "GTC",
+            lots = 10,
+            entryPrice = 10_000.0,
+            stopLoss = 9_600.0,
+            takeProfit1 = 10_800.0,
+            orderDateWib = "2026-12-10",
+            lastPrice = 9_880.0
+        )
+        val summary = PortfolioSummary(
+            matchedPositions = listOf(matchedPosition),
+            totalInvestedIdr = 10_000_000.0,
+            totalMarketValueNetIdr = 9_880_000.0,
+            totalNetPnlIdr = -120_000.0,
+            totalNetPnlPct = -1.20
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                PortfolioTrackerScreen(
+                    watchlist = emptyList(),
+                    portfolioSummary = summary,
+                    trackerState = TrackerUiState(),
+                    aiAuditState = AiUiState.Idle,
+                    onAnalyzePortfolioWithAi = {},
+                    onOpenTicker = {},
+                    onRemoveWatchlist = {},
+                    onAddManualPosition = { _, _, _, _, _, _, _, _, _, _ -> },
+                    onMarkMatched = {},
+                    onDeletePosition = {},
+                    onRefreshTracker = {},
+                    onEvaluateTracker = {},
+                    onOpenSettings = {},
+                    experienceMode = ExperienceMode.PEMULA,
+                    ihsgChangePct = -2.50
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("portfolio_benchmark_downside_strip").assertIsDisplayed()
+        composeRule.onNodeWithText("Vs IHSG (-2.50%)").assertIsDisplayed()
+        composeRule.onNodeWithText("Unggul +1.30%").assertIsDisplayed()
+        composeRule.onNodeWithText("patuhi batas Stop Loss", substring = true).assertIsDisplayed()
+    }
 }
-
-
