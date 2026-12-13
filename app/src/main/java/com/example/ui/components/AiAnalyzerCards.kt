@@ -122,6 +122,12 @@ import com.example.ui.theme.WarmAmber
 private val AI_HEADING_REGEX = Regex("^\\s*#{1,6}\\s+(.*)$")
 private val AI_BULLET_REGEX = Regex("^\\s*[-*+]\\s+(.*)$")
 private val AI_NUMBERED_REGEX = Regex("^\\s*(\\d+\\.)\\s+(.*)$")
+private val AI_MULTI_NEWLINE_REGEX = Regex("\n{3,}")
+private val AI_QUICK_CHAT_PROMPTS = listOf(
+    "Layak beli di harga sekarang?",
+    "Kapan wajib jual atau cut loss?",
+    "Cocok untuk swing berapa hari?"
+)
 
 /**
  * Lightweight Compose Markdown renderer for Gemini AI prose.
@@ -133,7 +139,7 @@ fun formatCleanAiMarkdown(raw: String): AnnotatedString {
     val normalized = raw
         .replace("\r\n", "\n")
         .replace("\r", "\n")
-        .replace(Regex("\n{3,}"), "\n\n")
+        .replace(AI_MULTI_NEWLINE_REGEX, "\n\n")
         .trim()
 
     val lines = normalized.split("\n")
@@ -172,6 +178,11 @@ fun formatCleanAiMarkdown(raw: String): AnnotatedString {
             }
         }
     }
+}
+
+@Composable
+private fun rememberCleanAiMarkdown(raw: String): AnnotatedString {
+    return remember(raw) { formatCleanAiMarkdown(raw) }
 }
 
 private fun AnnotatedString.Builder.appendInlineAiMarkdown(text: String) {
@@ -663,7 +674,7 @@ fun AiStockDecisionCard(
                                 color = ElectricCyan
                             )
                             Text(
-                                text = formatCleanAiMarkdown(decision.executiveSummary),
+                                text = rememberCleanAiMarkdown(decision.executiveSummary),
                                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                                 textAlign = TextAlign.Start,
                                 color = TextPrimary,
@@ -708,7 +719,7 @@ fun AiStockDecisionCard(
                                         color = CoralBearish
                                     )
                                     Text(
-                                        text = formatCleanAiMarkdown(decision.guardrailReason),
+                                        text = rememberCleanAiMarkdown(decision.guardrailReason),
                                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
                                         textAlign = TextAlign.Start,
                                         color = TextPrimary,
@@ -739,7 +750,7 @@ fun AiStockDecisionCard(
                                 color = ElectricCyan
                             )
                             Text(
-                                text = formatCleanAiMarkdown(decision.buySellActionPlan),
+                                text = rememberCleanAiMarkdown(decision.buySellActionPlan),
                                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                                 textAlign = TextAlign.Start,
                                 color = TextPrimary,
@@ -897,7 +908,7 @@ fun AiStockDecisionCard(
                                                 .size(15.dp)
                                         )
                                         Text(
-                                            text = formatCleanAiMarkdown(bullet),
+                                            text = rememberCleanAiMarkdown(bullet),
                                             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
                                             textAlign = TextAlign.Start,
                                             color = TextPrimary,
@@ -943,7 +954,7 @@ fun AiStockDecisionCard(
                                                 .size(15.dp)
                                         )
                                         Text(
-                                            text = formatCleanAiMarkdown(risk),
+                                            text = rememberCleanAiMarkdown(risk),
                                             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
                                             textAlign = TextAlign.Start,
                                             color = TextPrimary,
@@ -971,11 +982,7 @@ fun AiStockDecisionCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(
-                            "Layak beli di harga sekarang?",
-                            "Kapan wajib jual atau cut loss?",
-                            "Cocok untuk swing berapa hari?"
-                        ).forEach { promptText ->
+                        AI_QUICK_CHAT_PROMPTS.forEach { promptText ->
                             FilterChip(
                                 selected = false,
                                 enabled = !isChatStreaming,
@@ -1160,7 +1167,7 @@ private fun ScenarioRow(tag: String, description: String, accent: Color) {
             )
         }
         Text(
-            text = formatCleanAiMarkdown(description),
+            text = rememberCleanAiMarkdown(description),
             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
             textAlign = TextAlign.Start,
             color = TextSecondary,
@@ -1203,7 +1210,7 @@ private fun AiChatBubble(message: AiChatMessage) {
                 )
             } else {
                 Text(
-                    text = formatCleanAiMarkdown(rawText),
+                    text = rememberCleanAiMarkdown(rawText),
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                     textAlign = TextAlign.Start,
                     color = TextPrimary,
@@ -1473,14 +1480,14 @@ fun AiScreenerBriefingCard(
                                         color = ElectricCyan
                                     )
                                     Text(
-                                        text = formatCleanAiMarkdown(data.marketTone),
+                                        text = rememberCleanAiMarkdown(data.marketTone),
                                         style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                                         textAlign = TextAlign.Start,
                                         color = TextPrimary,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Text(
-                                        text = formatCleanAiMarkdown(data.regimeAdvice),
+                                        text = rememberCleanAiMarkdown(data.regimeAdvice),
                                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
                                         textAlign = TextAlign.Start,
                                         color = TextSecondary,
@@ -1489,7 +1496,7 @@ fun AiScreenerBriefingCard(
                                     if (data.sectorFocus.isNotBlank()) {
                                         HorizontalDivider(color = HairlineBorder.copy(alpha = 0.55f))
                                         Text(
-                                            text = formatCleanAiMarkdown("Rotasi Sektor: ${data.sectorFocus}"),
+                                            text = rememberCleanAiMarkdown("Rotasi Sektor: ${data.sectorFocus}"),
                                             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
                                             textAlign = TextAlign.Start,
                                             color = ElectricCyan,
@@ -1571,7 +1578,7 @@ private fun ScreenerPickGroup(
                             color = TextPrimary
                         )
                         Text(
-                            text = formatCleanAiMarkdown(pick.rationale),
+                            text = rememberCleanAiMarkdown(pick.rationale),
                             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
                             textAlign = TextAlign.Start,
                             color = TextSecondary,
@@ -1838,14 +1845,14 @@ fun AiPortfolioAuditCard(
                                         color = ElectricCyan
                                     )
                                     Text(
-                                        text = formatCleanAiMarkdown(audit.overallHealth),
+                                        text = rememberCleanAiMarkdown(audit.overallHealth),
                                         style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                                         textAlign = TextAlign.Start,
                                         color = TextPrimary,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Text(
-                                        text = formatCleanAiMarkdown("Risiko: ${audit.riskAlert}"),
+                                        text = rememberCleanAiMarkdown("Risiko: ${audit.riskAlert}"),
                                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
                                         textAlign = TextAlign.Start,
                                         color = WarmAmber,
@@ -1899,7 +1906,7 @@ fun AiPortfolioAuditCard(
                                             }
                                         }
                                         Text(
-                                            text = formatCleanAiMarkdown(advice.rationale),
+                                            text = rememberCleanAiMarkdown(advice.rationale),
                                             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
                                             textAlign = TextAlign.Start,
                                             color = TextSecondary,

@@ -195,6 +195,8 @@ private fun resolveTargetTab(rawTab: String?): MainTab? {
     }
 }
 
+private val SCREENER_SUB_TABS = listOf("Kandidat", "Paket Beli", "Bandingkan")
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun SahamBotApp(
@@ -1299,7 +1301,7 @@ private fun ScreenerTabSlot(
             },
             divider = { HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.8f)) }
         ) {
-            listOf("Kandidat", "Paket Beli", "Bandingkan").forEachIndexed { idx, label ->
+            SCREENER_SUB_TABS.forEachIndexed { idx, label ->
                 val selected = screenerSubTab == idx
                 Tab(
                     selected = selected,
