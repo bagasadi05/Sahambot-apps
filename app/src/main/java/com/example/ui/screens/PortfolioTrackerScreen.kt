@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -119,6 +120,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ai.AiPortfolioAudit
 import com.example.ai.AiUiState
+import com.example.data.local.ExperienceMode
 import com.example.data.local.PortfolioPositionEntity
 import com.example.data.local.PriceAlertEntity
 import com.example.data.local.RealizedTradeEntity
@@ -134,6 +136,7 @@ import com.example.domain.SetupCalibrationReport
 import com.example.ui.components.AiPortfolioAuditCard
 import com.example.ui.components.AddPortfolioPositionDialog
 import com.example.ui.components.ClosePositionDialog
+import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.EditPositionDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
@@ -218,7 +221,9 @@ fun PortfolioTrackerScreen(
     riskAndJournalContent: (@Composable () -> Unit)? = null,
     selectedSubTab: PortfolioSubTab? = null,
     onSelectSubTab: ((PortfolioSubTab) -> Unit)? = null,
-    setupCalibrationReport: SetupCalibrationReport? = null
+    setupCalibrationReport: SetupCalibrationReport? = null,
+    experienceMode: ExperienceMode = ExperienceMode.PRO,
+    ihsgChangePct: Double? = null
 ) {
     var internalSubTab by rememberSaveable { mutableStateOf(PortfolioSubTab.POSITIONS) }
     val activeSubTab = selectedSubTab ?: internalSubTab
@@ -386,7 +391,9 @@ fun PortfolioTrackerScreen(
                         onRequestDelete = { pendingDeletePosition = it },
                         onDeleteRealized = onDeleteRealizedTrade,
                         onAddPosition = { showAddDialog = true },
-                        setupCalibrationReport = setupCalibrationReport
+                        setupCalibrationReport = setupCalibrationReport,
+                        experienceMode = experienceMode,
+                        ihsgChangePct = ihsgChangePct
                     )
                     PortfolioSubTab.RISK_JOURNAL -> {
                         riskAndJournalContent?.invoke()
@@ -752,7 +759,9 @@ private fun PortfolioTabContent(
     onRequestDelete: (PortfolioPositionEntity) -> Unit,
     onDeleteRealized: (Long) -> Unit,
     onAddPosition: () -> Unit = {},
-    setupCalibrationReport: SetupCalibrationReport? = null
+    setupCalibrationReport: SetupCalibrationReport? = null,
+    experienceMode: ExperienceMode = ExperienceMode.PRO,
+    ihsgChangePct: Double? = null
 ) {
     val pnlColor = when {
         summary.totalNetPnlIdr > 0.0 -> EmeraldBullish
@@ -940,6 +949,20 @@ private fun PortfolioTabContent(
                             value = maskIdr(summary.totalNetPnlIdr),
                             valueColor = pnlColor,
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    val finiteIhsgPct = ihsgChangePct?.takeIf { it.isFinite() }
+                    val isDownside = summary.totalNetPnlIdr < 0.0
+                    if (matchedCount > 0 && (finiteIhsgPct != null || isDownside)) {
+                        PortfolioBenchmarkDownsideStrip(
+                            portfolioPnlPct = summary.totalNetPnlPct,
+                            portfolioPnlIdr = summary.totalNetPnlIdr,
+                            ihsgChangePct = finiteIhsgPct,
+                            experienceMode = experienceMode,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 4.dp)
                         )
                     }
 
@@ -1145,7 +1168,27 @@ private fun PortfolioTabContent(
 
         if (effectiveCalibrationReport != null) {
             item(key = "portfolio_setup_calibration", contentType = "setup_calibration") {
-                SetupCalibrationCard(report = effectiveCalibrationReport)
+                if (experienceMode == ExperienceMode.PEMULA) {
+                    CollapsibleSectionCard(
+                        title = "Kalibrasi Setup (Pro)",
+                        subtitle = "Statistik win-rate & counterfactual untuk evaluasi lanjutan",
+                        icon = Icons.Rounded.Assessment,
+                        badgeText = if (effectiveCalibrationReport.isEnforcementReady) {
+                            "Siap ${effectiveCalibrationReport.counterfactualObservedN}/${effectiveCalibrationReport.minCounterfactualN}"
+                        } else {
+                            "Shadow ${effectiveCalibrationReport.counterfactualObservedN}/${effectiveCalibrationReport.minCounterfactualN}"
+                        },
+                        badgeColor = if (effectiveCalibrationReport.isEnforcementReady) EmeraldBullish else WarmAmber,
+                        iconTint = ElectricCyan,
+                        initiallyExpanded = false,
+                        saveKey = "portfolio_setup_calibration_card_${experienceMode.name}",
+                        headerTestTag = "portfolio_setup_calibration_collapsible_header"
+                    ) {
+                        SetupCalibrationCard(report = effectiveCalibrationReport)
+                    }
+                } else {
+                    SetupCalibrationCard(report = effectiveCalibrationReport)
+                }
             }
         }
 
@@ -1175,6 +1218,136 @@ private fun PortfolioTabContent(
                     onDelete = { onDeleteRealized(trade.id) },
                     modifier = Modifier.animateItem()
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortfolioBenchmarkDownsideStrip(
+    portfolioPnlPct: Double,
+    portfolioPnlIdr: Double,
+    ihsgChangePct: Double?,
+    experienceMode: ExperienceMode,
+    modifier: Modifier = Modifier
+) {
+    val safePortfolioPct = if (portfolioPnlPct.isFinite()) portfolioPnlPct else 0.0
+    val isDownside = portfolioPnlIdr < 0.0
+    val relativeDelta = ihsgChangePct?.let { safePortfolioPct - it }
+    val isOutperforming = relativeDelta != null && relativeDelta >= 0.0
+
+    val containerBg = when {
+        isOutperforming && !isDownside -> EmeraldSurface.copy(alpha = 0.28f)
+        else -> SubtleSurface.copy(alpha = 0.88f)
+    }
+    val borderColor = when {
+        isOutperforming && !isDownside -> EmeraldBullish.copy(alpha = 0.28f)
+        isDownside -> ElectricCyan.copy(alpha = 0.24f)
+        else -> HairlineBorder.copy(alpha = 0.65f)
+    }
+
+    Surface(
+        color = containerBg,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.testTag("portfolio_benchmark_downside_strip")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (ihsgChangePct != null && relativeDelta != null) {
+                val badgeColor = if (isOutperforming) EmeraldBullish else WarmAmber
+                val badgeBg = if (isOutperforming) {
+                    EmeraldSurface.copy(alpha = 0.45f)
+                } else {
+                    AmberSurface.copy(alpha = 0.45f)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Insights,
+                            contentDescription = null,
+                            tint = if (isOutperforming) EmeraldBullish else ElectricCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Vs IHSG (${BeiPricing.formatPercent(ihsgChangePct)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        color = badgeBg,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = if (isOutperforming) {
+                                "Unggul ${BeiPricing.formatPercent(relativeDelta)}"
+                            } else {
+                                "${BeiPricing.formatPercent(relativeDelta)} vs IHSG"
+                            },
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            if (isDownside) {
+                val calmNote = when {
+                    ihsgChangePct != null && ihsgChangePct < 0.0 && isOutperforming -> {
+                        if (experienceMode == ExperienceMode.PEMULA) {
+                            "Pasar sedang koreksi, portofoliomu lebih tahan dari IHSG. Tetap tenang & patuhi batas Stop Loss."
+                        } else {
+                            "IHSG sedang terkoreksi, namun portofolio relatif lebih defensif. Jaga disiplin Stop Loss sesuai rencana."
+                        }
+                    }
+                    experienceMode == ExperienceMode.PEMULA -> {
+                        "Fluktuasi minus sementara itu wajar. Tetap tenang dan patuhi batas Stop Loss di setiap posisi."
+                    }
+                    else -> {
+                        "Drawdown sementara adalah bagian normal eksekusi. Evaluasi tenang dan patuhi disiplin Stop Loss."
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = ElectricCyan,
+                        modifier = Modifier
+                            .padding(top = 1.dp)
+                            .size(15.dp)
+                    )
+                    Text(
+                        text = calmNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
             }
         }
     }
