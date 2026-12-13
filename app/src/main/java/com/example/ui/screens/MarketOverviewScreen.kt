@@ -616,99 +616,27 @@ fun MarketOverviewScreen(
             }
         }
 
-        // 3. Compact Market Breadth Segmented Bar
+        // 3. Compact Market Breadth Segmented Bar (collapsed in PEMULA mode to keep above-the-fold focused)
         if (breadth != null) {
             item(key = "market_breadth_card", contentType = "market_breadth") {
-                val total = (breadth.advancing + breadth.unchanged + breadth.declining).coerceAtLeast(1)
-                val advWeight = (breadth.advancing.toFloat() / total).coerceAtLeast(0.001f)
-                val uncWeight = (breadth.unchanged.toFloat() / total).coerceAtLeast(0.001f)
-                val decWeight = (breadth.declining.toFloat() / total).coerceAtLeast(0.001f)
                 val isPositiveBreadth = breadth.breadthRatioPct >= 50.0
-
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = SlateSurface),
-                    border = null,
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                if (experienceMode == ExperienceMode.PEMULA) {
+                    com.example.ui.components.CollapsibleSectionCard(
+                        title = "Market Breadth",
+                        subtitle = "${breadth.advancing} Naik • ${breadth.unchanged} Stagnan • ${breadth.declining} Turun",
+                        icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                        badgeText = "${String.format(Locale.US, "%.0f", breadth.breadthRatioPct)}% Menguat",
+                        badgeColor = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
+                        badgeBg = if (isPositiveBreadth) EmeraldSurface else CoralSurface,
+                        iconTint = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
+                        initiallyExpanded = false,
+                        saveKey = "market_breadth_pemula",
+                        headerTestTag = "market_breadth_collapsible_header"
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Market Breadth",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp)
-                            )
-                            Surface(
-                                color = if (isPositiveBreadth) EmeraldSurface else CoralSurface,
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text(
-                                    text = "${String.format(Locale.US, "%.0f", breadth.breadthRatioPct)}% Menguat",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        // 3-Segment visual breadth bar
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(999.dp)),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            if (breadth.advancing > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(advWeight)
-                                        .fillMaxHeight()
-                                        .background(EmeraldBullish)
-                                )
-                            }
-                            if (breadth.unchanged > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(uncWeight)
-                                        .fillMaxHeight()
-                                        .background(TextMuted.copy(alpha = 0.45f))
-                                )
-                            }
-                            if (breadth.declining > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(decWeight)
-                                        .fillMaxHeight()
-                                        .background(CoralBearish)
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            BreadthLegendChip(label = "Naik", count = breadth.advancing, color = EmeraldBullish)
-                            BreadthLegendChip(label = "Stagnan", count = breadth.unchanged, color = TextMuted)
-                            BreadthLegendChip(label = "Turun", count = breadth.declining, color = CoralBearish)
-                        }
+                        MarketBreadthCard(breadth = breadth)
                     }
+                } else {
+                    MarketBreadthCard(breadth = breadth)
                 }
             }
         }
@@ -757,137 +685,41 @@ fun MarketOverviewScreen(
                 else -> AmberSurface
             }
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SlateSurface),
-                border = null,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("sector_heatmap_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            if (experienceMode == ExperienceMode.PEMULA) {
+                com.example.ui.components.CollapsibleSectionCard(
+                    title = "Heatmap 11 Sektor IDX-IC",
+                    subtitle = "Rotasi kekuatan 11 sektor bursa",
+                    icon = Icons.Rounded.AutoGraph,
+                    badgeText = summaryText,
+                    badgeColor = summaryColor,
+                    badgeBg = summaryBg.copy(alpha = 0.7f),
+                    iconTint = VioletPoc,
+                    initiallyExpanded = false,
+                    saveKey = "market_sector_heatmap_pemula",
+                    headerTestTag = "market_sector_heatmap_collapsible_header"
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { sectorHeatmapExpanded = !sectorHeatmapExpanded },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoGraph,
-                                contentDescription = null,
-                                tint = VioletPoc,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Heatmap 11 Sektor IDX-IC",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                color = summaryBg.copy(alpha = 0.7f),
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, summaryColor.copy(alpha = 0.35f))
-                            ) {
-                                Text(
-                                    text = summaryText,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = summaryColor,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                            Icon(
-                                imageVector = if (sectorHeatmapExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = if (sectorHeatmapExpanded) "Tutup heatmap sektor" else "Buka heatmap sektor",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(visible = sectorHeatmapExpanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HorizontalDivider(color = HairlineBorder.copy(alpha = 0.45f))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Rotasi 11 sektor IDX-IC (klik ubin untuk buka pemimpin)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 8.dp)
-                                )
-                                IconButton(onClick = onRefreshMarket, modifier = Modifier.size(48.dp)) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "Segarkan Sektor",
-                                        tint = ElectricCyan
-                                    )
-                                }
-                            }
-
-                            if (activeSectors.isEmpty()) {
-                                Text(
-                                    text = "Memindai 11 sektor IDX-IC...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    activeSectors.chunked(2).forEach { pair ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            pair.forEach { row ->
-                                                SectorHeatmapTile(
-                                                    row = row,
-                                                    onOpenTicker = onOpenTicker,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                            if (pair.size == 1) {
-                                                Spacer(Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    SectorHeatmapCard(
+                        activeSectors = activeSectors,
+                        summaryText = summaryText,
+                        summaryColor = summaryColor,
+                        summaryBg = summaryBg,
+                        expanded = true,
+                        onToggleExpanded = null,
+                        onRefreshMarket = onRefreshMarket,
+                        onOpenTicker = onOpenTicker
+                    )
                 }
+            } else {
+                SectorHeatmapCard(
+                    activeSectors = activeSectors,
+                    summaryText = summaryText,
+                    summaryColor = summaryColor,
+                    summaryBg = summaryBg,
+                    expanded = sectorHeatmapExpanded,
+                    onToggleExpanded = { sectorHeatmapExpanded = !sectorHeatmapExpanded },
+                    onRefreshMarket = onRefreshMarket,
+                    onOpenTicker = onOpenTicker
+                )
             }
         }
 
@@ -1176,6 +1008,257 @@ fun MarketOverviewScreen(
         }
 
         item(key = "market_bottom_spacer", contentType = "spacer") { Spacer(Modifier.height(14.dp)) }
+    }
+}
+
+@Composable
+private fun MarketBreadthCard(
+    breadth: MarketBreadthSummary,
+    modifier: Modifier = Modifier
+) {
+    val total = (breadth.advancing + breadth.unchanged + breadth.declining).coerceAtLeast(1)
+    val advWeight = (breadth.advancing.toFloat() / total).coerceAtLeast(0.001f)
+    val uncWeight = (breadth.unchanged.toFloat() / total).coerceAtLeast(0.001f)
+    val decWeight = (breadth.declining.toFloat() / total).coerceAtLeast(0.001f)
+    val isPositiveBreadth = breadth.breadthRatioPct >= 50.0
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = null,
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("market_breadth_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Market Breadth",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                )
+                Surface(
+                    color = if (isPositiveBreadth) EmeraldSurface else CoralSurface,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "${String.format(Locale.US, "%.0f", breadth.breadthRatioPct)}% Menguat",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Bold,
+                        color = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // 3-Segment visual breadth bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (breadth.advancing > 0) {
+                    Box(
+                        modifier = Modifier
+                            .weight(advWeight)
+                            .fillMaxHeight()
+                            .background(EmeraldBullish)
+                    )
+                }
+                if (breadth.unchanged > 0) {
+                    Box(
+                        modifier = Modifier
+                            .weight(uncWeight)
+                            .fillMaxHeight()
+                            .background(TextMuted.copy(alpha = 0.45f))
+                    )
+                }
+                if (breadth.declining > 0) {
+                    Box(
+                        modifier = Modifier
+                            .weight(decWeight)
+                            .fillMaxHeight()
+                            .background(CoralBearish)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                BreadthLegendChip(label = "Naik", count = breadth.advancing, color = EmeraldBullish)
+                BreadthLegendChip(label = "Stagnan", count = breadth.unchanged, color = TextMuted)
+                BreadthLegendChip(label = "Turun", count = breadth.declining, color = CoralBearish)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectorHeatmapCard(
+    activeSectors: List<SectorRotationRow>,
+    summaryText: String,
+    summaryColor: Color,
+    summaryBg: Color,
+    expanded: Boolean,
+    onToggleExpanded: (() -> Unit)?,
+    onRefreshMarket: () -> Unit,
+    onOpenTicker: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = null,
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("sector_heatmap_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (onToggleExpanded != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onToggleExpanded),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoGraph,
+                            contentDescription = null,
+                            tint = VioletPoc,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Heatmap 11 Sektor IDX-IC",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            color = summaryBg.copy(alpha = 0.7f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, summaryColor.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = summaryText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
+                                color = summaryColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (expanded) "Tutup heatmap sektor" else "Buka heatmap sektor",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (onToggleExpanded != null) {
+                        HorizontalDivider(color = HairlineBorder.copy(alpha = 0.45f))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Rotasi 11 sektor IDX-IC (klik ubin untuk buka pemimpin)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        )
+                        IconButton(onClick = onRefreshMarket, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Segarkan Sektor",
+                                tint = ElectricCyan
+                            )
+                        }
+                    }
+
+                    if (activeSectors.isEmpty()) {
+                        Text(
+                            text = "Memindai 11 sektor IDX-IC...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            activeSectors.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    pair.forEach { row ->
+                                        SectorHeatmapTile(
+                                            row = row,
+                                            onOpenTicker = onOpenTicker,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
