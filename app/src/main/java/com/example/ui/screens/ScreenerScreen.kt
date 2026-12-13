@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -33,8 +35,11 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -197,13 +202,10 @@ fun ScreenerScreen(
     var liquidityFilterEnabled by rememberSaveable { mutableStateOf(false) }
     var bandarAccumFilterEnabled by rememberSaveable { mutableStateOf(false) }
     var nearValidOnly by rememberSaveable { mutableStateOf(false) }
+    var showAdvancedFiltersInPemula by rememberSaveable { mutableStateOf(false) }
     var cachedSignalsMap by remember { mutableStateOf<Map<String, CachedScreenerSignals>>(emptyMap()) }
 
-    val activeProFilter = if (isProMode) {
-        ProQuickFilter.entries.firstOrNull { it.name == selectedProFilterName } ?: ProQuickFilter.ALL
-    } else {
-        ProQuickFilter.ALL
-    }
+    val activeProFilter = ProQuickFilter.entries.firstOrNull { it.name == selectedProFilterName } ?: ProQuickFilter.ALL
     val comparedTickerSet = remember(compareTickers) {
         compareTickers.mapTo(HashSet(compareTickers.size)) { it.uppercase() }
     }
@@ -758,13 +760,26 @@ fun ScreenerScreen(
 
             // Single-Row Thumb-Friendly Scrollable Filter & Sort Pill Bar
             item(key = "screener_filter_bar", contentType = "filter_bar") {
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("screener_filter_row"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                val activeAdvancedCount = remember(
+                    uiState.verdictFilter,
+                    liquidityFilterEnabled,
+                    bandarAccumFilterEnabled,
+                    uiState.sortBy,
+                    activeProFilter
                 ) {
+                    var count = 0
+                    if (!uiState.verdictFilter.equals("ALL", ignoreCase = true)) count++
+                    if (liquidityFilterEnabled) count++
+                    if (bandarAccumFilterEnabled) count++
+                    if (uiState.sortBy != ScreenerSort.POWER_SCORE) count++
+                    if (activeProFilter != ProQuickFilter.ALL) count++
+                    count
+                }
+                val isDark = LocalTerminalColors.current.isDark
+                val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
+                val onSecondaryColor = MaterialTheme.colorScheme.onSecondary
+
+                fun LazyListScope.addNearValidChip() {
                     item(key = "filter_near_valid", contentType = "filter_chip") {
                         FilterChip(
                             selected = nearValidOnly,
@@ -789,7 +804,7 @@ fun ScreenerScreen(
                             },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = WarmAmber,
-                                selectedLabelColor = if (LocalTerminalColors.current.isDark) ObsidianBg else TextPrimary,
+                                selectedLabelColor = if (isDark) ObsidianBg else TextPrimary,
                                 containerColor = SlateSurface,
                                 labelColor = TextSecondary
                             ),
@@ -799,6 +814,9 @@ fun ScreenerScreen(
                                 .testTag("filter_near_valid")
                         )
                     }
+                }
+
+                fun LazyListScope.addSyariahChip() {
                     item(key = "filter_syariah", contentType = "filter_chip") {
                         FilterChip(
                             selected = uiState.syariahOnly,
@@ -825,8 +843,8 @@ fun ScreenerScreen(
                                 labelColor = TextSecondary,
                                 iconColor = EmeraldBullish,
                                 selectedContainerColor = EmeraldBullish,
-                                selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
+                                selectedLabelColor = onSecondaryColor,
+                                selectedLeadingIconColor = onSecondaryColor
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
@@ -839,19 +857,26 @@ fun ScreenerScreen(
                                 .testTag("syariah_only_switch")
                         )
                     }
+                }
 
+                fun LazyListScope.addVerdictChips(filters: List<Pair<String, String>>) {
                     items(
-                        items = VERDICT_FILTERS,
+                        items = filters,
                         key = { "verdict_${it.first}" },
                         contentType = { "filter_chip" }
                     ) { (key, label) ->
-                        val selected = uiState.verdictFilter.equals(key, ignoreCase = true)
+                        val selected = if (!isProMode && key.equals("ALL", ignoreCase = true)) {
+                            uiState.verdictFilter.equals(key, ignoreCase = true) && !nearValidOnly
+                        } else {
+                            uiState.verdictFilter.equals(key, ignoreCase = true)
+                        }
                         FilterChip(
                             selected = selected,
                             onClick = {
                                 if (key.equals("LAYAK", ignoreCase = true) ||
                                     key.equals("HINDARI", ignoreCase = true) ||
-                                    key.equals("TACTICAL", ignoreCase = true)
+                                    key.equals("TACTICAL", ignoreCase = true) ||
+                                    (!isProMode && key.equals("ALL", ignoreCase = true))
                                 ) {
                                     nearValidOnly = false
                                 }
@@ -871,7 +896,7 @@ fun ScreenerScreen(
                                 containerColor = SlateSurface,
                                 labelColor = TextSecondary,
                                 selectedContainerColor = ElectricCyan,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                selectedLabelColor = onPrimaryColor
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
@@ -884,7 +909,9 @@ fun ScreenerScreen(
                                 .testTag("verdict_filter_${key.lowercase()}")
                         )
                     }
+                }
 
+                fun LazyListScope.addAdvancedFilterAndSortChips(includeProExtras: Boolean) {
                     if (uiState.tacticalSummary.candidates.isNotEmpty() ||
                         uiState.verdictFilter.equals("TACTICAL", ignoreCase = true)
                     ) {
@@ -911,7 +938,7 @@ fun ScreenerScreen(
                                     containerColor = AmberSurface.copy(alpha = 0.45f),
                                     labelColor = WarmAmber,
                                     selectedContainerColor = WarmAmber,
-                                    selectedLabelColor = if (LocalTerminalColors.current.isDark) ObsidianBg else TextPrimary
+                                    selectedLabelColor = if (isDark) ObsidianBg else TextPrimary
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
@@ -947,7 +974,7 @@ fun ScreenerScreen(
                                 containerColor = SlateSurface,
                                 labelColor = TextSecondary,
                                 selectedContainerColor = EmeraldBullish,
-                                selectedLabelColor = MaterialTheme.colorScheme.onSecondary
+                                selectedLabelColor = onSecondaryColor
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
@@ -982,7 +1009,7 @@ fun ScreenerScreen(
                                 containerColor = SlateSurface,
                                 labelColor = TextSecondary,
                                 selectedContainerColor = ElectricCyan,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                selectedLabelColor = onPrimaryColor
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
@@ -1032,8 +1059,8 @@ fun ScreenerScreen(
                                 labelColor = TextSecondary,
                                 iconColor = TextSecondary,
                                 selectedContainerColor = ElectricCyan,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                                selectedLabelColor = onPrimaryColor,
+                                selectedLeadingIconColor = onPrimaryColor
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
@@ -1089,7 +1116,7 @@ fun ScreenerScreen(
                         }
                     }
 
-                    if (isProMode) {
+                    if (includeProExtras) {
                         item(key = "sort_rs_20d", contentType = "sort_chip") {
                             val selected = uiState.sortBy == ScreenerSort.RS_IHSG_20D
                             FilterChip(
@@ -1117,8 +1144,8 @@ fun ScreenerScreen(
                                     labelColor = TextSecondary,
                                     iconColor = TextSecondary,
                                     selectedContainerColor = ElectricCyan,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                                    selectedLabelColor = onPrimaryColor,
+                                    selectedLeadingIconColor = onPrimaryColor
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
@@ -1144,36 +1171,127 @@ fun ScreenerScreen(
                             key = { "pro_filter_${it.name}" },
                             contentType = { "pro_filter_chip" }
                         ) { filter ->
-                        val selected = activeProFilter == filter
-                        FilterChip(
-                            selected = selected,
-                            onClick = { selectedProFilterName = filter.name },
-                            shape = CircleShape,
-                            label = {
-                                Text(
-                                    text = filter.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = SlateSurface,
-                                labelColor = TextSecondary,
-                                selectedContainerColor = CyanMuted,
-                                selectedLabelColor = ElectricCyan
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
+                            val selected = activeProFilter == filter
+                            FilterChip(
                                 selected = selected,
-                                borderColor = HairlineBorder,
-                                selectedBorderColor = ElectricCyan.copy(alpha = 0.65f)
-                            ),
+                                onClick = { selectedProFilterName = filter.name },
+                                shape = CircleShape,
+                                label = {
+                                    Text(
+                                        text = filter.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = SlateSurface,
+                                    labelColor = TextSecondary,
+                                    selectedContainerColor = CyanMuted,
+                                    selectedLabelColor = ElectricCyan
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = HairlineBorder,
+                                    selectedBorderColor = ElectricCyan.copy(alpha = 0.65f)
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pro_filter_${filter.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                if (isProMode) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("screener_filter_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        addNearValidChip()
+                        addSyariahChip()
+                        addVerdictChips(VERDICT_FILTERS)
+                        addAdvancedFilterAndSortChips(includeProExtras = true)
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("pro_filter_${filter.name.lowercase()}")
-                        )
+                                .fillMaxWidth()
+                                .testTag("screener_filter_row"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            addVerdictChips(VERDICT_FILTERS.take(1)) // Semua
+                            addNearValidChip()
+                            addSyariahChip()
+                            item(key = "filter_expand_advanced", contentType = "filter_chip") {
+                                val chipSelected = showAdvancedFiltersInPemula || activeAdvancedCount > 0
+                                FilterChip(
+                                    selected = chipSelected,
+                                    onClick = { showAdvancedFiltersInPemula = !showAdvancedFiltersInPemula },
+                                    shape = CircleShape,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = if (showAdvancedFiltersInPemula) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (activeAdvancedCount > 0) "Filter & Urutkan ($activeAdvancedCount)" else "Filter & Urutkan",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (chipSelected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = SlateSurface,
+                                        labelColor = TextSecondary,
+                                        iconColor = TextSecondary,
+                                        selectedContainerColor = CyanMuted,
+                                        selectedLabelColor = ElectricCyan,
+                                        selectedLeadingIconColor = ElectricCyan,
+                                        selectedTrailingIconColor = ElectricCyan
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = chipSelected,
+                                        borderColor = HairlineBorder,
+                                        selectedBorderColor = ElectricCyan.copy(alpha = 0.65f)
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("screener_expand_filters_chip")
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showAdvancedFiltersInPemula) {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("screener_advanced_filter_row"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                addVerdictChips(VERDICT_FILTERS.drop(1)) // Layak, Tunggu, Hindari
+                                addAdvancedFilterAndSortChips(includeProExtras = true)
+                            }
                         }
                     }
                 }
@@ -1977,7 +2095,7 @@ private fun ScreenerStockCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (mlShadowItem != null) {
+                if (showProBadges && mlShadowItem != null) {
                     val tierUpper = mlShadowItem.shadowTier.uppercase(Locale.US)
                     val (badgeFg, badgeBg) = when {
                         tierUpper.startsWith("TOP_ALPHA") -> VioletPoc to ElevatedNavy
@@ -1988,7 +2106,8 @@ private fun ScreenerStockCard(
                     Surface(
                         color = badgeBg,
                         shape = CircleShape,
-                        border = BorderStroke(0.5.dp, badgeFg.copy(alpha = 0.45f))
+                        border = BorderStroke(0.5.dp, badgeFg.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("screener_ml_badge_${item.ticker}")
                     ) {
                         Text(
                             text = "ML ${mlShadowItem.csRankPct.toInt()}% · P${mlShadowItem.beatIhsgProbPct.toInt()}%",
