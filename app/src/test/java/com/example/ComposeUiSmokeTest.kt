@@ -1767,6 +1767,7 @@ class ComposeUiSmokeTest {
                         SettingsUiState(
                             overlayBandarEnabled = true,
                             overlayForensicEnabled = true,
+                            experienceMode = ExperienceMode.PRO,
                             overlayLiquidityEnabled = true,
                             overlayShadowMode = true
                         )
@@ -2242,6 +2243,7 @@ class ComposeUiSmokeTest {
                     mutableStateOf(
                         SettingsUiState(
                             overlayPortfolioRiskEnabled = true,
+                            experienceMode = ExperienceMode.PRO,
                             overlayShadowMode = true
                         )
                     )
@@ -2481,5 +2483,43 @@ class ComposeUiSmokeTest {
         composeRule.onNodeWithText("Vs IHSG (-2.50%)").assertIsDisplayed()
         composeRule.onNodeWithText("Unggul +1.30%").assertIsDisplayed()
         composeRule.onNodeWithText("patuhi batas Stop Loss", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreen_pemulaMode_collapsesAdvancedOverlayFlagsUntilExpanded() {
+        composeRule.setContent {
+            SahamBotTheme {
+                SettingsScreen(
+                    uiState = SettingsUiState(
+                        experienceMode = ExperienceMode.PEMULA,
+                        dataSourceMode = DataSourceMode.SAHAM_BOT_SERVER
+                    ),
+                    onThemeModeSelected = {},
+                    onDataSourceModeSelected = {},
+                    onBaseUrlChanged = {},
+                    onApiKeyChanged = {},
+                    onCapitalChanged = {},
+                    onRiskPctChanged = {},
+                    onSyariahDefaultChanged = {},
+                    onTradingProfileSelected = {},
+                    onTestConnection = {},
+                    onSaveSettings = {},
+                    onClearCaches = {}
+                )
+            }
+        }
+
+        // In PEMULA mode, Server & Stockbit starts collapsed and Quant Overlay flags are collapsed inside CollapsibleSectionCard
+        composeRule.onNodeWithTag("settings_base_url_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_overlay_collapsible_header"))
+        composeRule.onNodeWithTag("settings_overlay_collapsible_header").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_overlay_flags_card").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("settings_overlay_collapsible_header").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_overlay_flags_card"))
+        composeRule.onNodeWithTag("settings_overlay_flags_card").assertIsDisplayed()
     }
 }

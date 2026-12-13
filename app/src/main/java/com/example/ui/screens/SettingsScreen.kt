@@ -113,6 +113,7 @@ import com.example.domain.SetupCalibrationEngine
 import kotlinx.coroutines.launch
 import com.example.notifications.PriceAlertNotifier
 import com.example.security.DeviceAuthHelper
+import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.ComplianceSheetTab
 import com.example.ui.components.LegalComplianceSheet
 import com.example.ui.components.OfflineCacheBanner
@@ -271,11 +272,14 @@ fun SettingsScreen(
     var expandAppearance by rememberSaveable { mutableStateOf(true) }
     var expandServerStockbit by rememberSaveable {
         mutableStateOf(
-            initialExpandServerStockbit || uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER
+            initialExpandServerStockbit ||
+                (uiState.experienceMode == ExperienceMode.PRO && uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER)
         )
     }
-    LaunchedEffect(uiState.dataSourceMode, initialExpandServerStockbit) {
-        if (initialExpandServerStockbit || uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+    LaunchedEffect(uiState.dataSourceMode, uiState.experienceMode, initialExpandServerStockbit) {
+        if (initialExpandServerStockbit ||
+            (uiState.experienceMode == ExperienceMode.PRO && uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER)
+        ) {
             expandServerStockbit = true
         }
     }
@@ -1760,18 +1764,43 @@ fun SettingsScreen(
         }
 
         item(key = "settings_card_overlay_flags", contentType = "settings_overlay") {
-            SettingsOverlayFlagsCard(
-                uiState = uiState,
-                counterfactualObservedN = counterfactualObservedN,
-                counterfactualMinN = counterfactualMinN,
-                onOverlayBandarChanged = onOverlayBandarChanged,
-                onOverlayForensicChanged = onOverlayForensicChanged,
-                onOverlayLiquidityChanged = onOverlayLiquidityChanged,
-                onOverlaySectorRegimeChanged = onOverlaySectorRegimeChanged,
-                onOverlayCalendarChanged = onOverlayCalendarChanged,
-                onOverlayPortfolioRiskChanged = onOverlayPortfolioRiskChanged,
-                onOverlayShadowModeChanged = onOverlayShadowModeChanged
-            )
+            if (uiState.experienceMode == ExperienceMode.PEMULA) {
+                CollapsibleSectionCard(
+                    title = "Pengaturan Lanjutan (Overlay Quant)",
+                    icon = Icons.Rounded.Tune,
+                    subtitle = "Bandar, forensik, likuiditas, & shadow mode — opsional untuk pemula",
+                    badgeText = "PRO",
+                    initiallyExpanded = false,
+                    saveKey = "settings_overlay_flags_pemula",
+                    headerTestTag = "settings_overlay_collapsible_header"
+                ) {
+                    SettingsOverlayFlagsCard(
+                        uiState = uiState,
+                        counterfactualObservedN = counterfactualObservedN,
+                        counterfactualMinN = counterfactualMinN,
+                        onOverlayBandarChanged = onOverlayBandarChanged,
+                        onOverlayForensicChanged = onOverlayForensicChanged,
+                        onOverlayLiquidityChanged = onOverlayLiquidityChanged,
+                        onOverlaySectorRegimeChanged = onOverlaySectorRegimeChanged,
+                        onOverlayCalendarChanged = onOverlayCalendarChanged,
+                        onOverlayPortfolioRiskChanged = onOverlayPortfolioRiskChanged,
+                        onOverlayShadowModeChanged = onOverlayShadowModeChanged
+                    )
+                }
+            } else {
+                SettingsOverlayFlagsCard(
+                    uiState = uiState,
+                    counterfactualObservedN = counterfactualObservedN,
+                    counterfactualMinN = counterfactualMinN,
+                    onOverlayBandarChanged = onOverlayBandarChanged,
+                    onOverlayForensicChanged = onOverlayForensicChanged,
+                    onOverlayLiquidityChanged = onOverlayLiquidityChanged,
+                    onOverlaySectorRegimeChanged = onOverlaySectorRegimeChanged,
+                    onOverlayCalendarChanged = onOverlayCalendarChanged,
+                    onOverlayPortfolioRiskChanged = onOverlayPortfolioRiskChanged,
+                    onOverlayShadowModeChanged = onOverlayShadowModeChanged
+                )
+            }
         }
         }
 
