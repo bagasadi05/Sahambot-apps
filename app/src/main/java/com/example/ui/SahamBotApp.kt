@@ -1661,6 +1661,12 @@ private fun PortfolioTabSlot(
             .distinctUntilChanged()
     }
     val hideBalance by hideBalanceFlow.collectAsStateWithLifecycle(initialValue = userSettings.hidePortfolioBalance)
+    val ihsgChangePctFlow = remember(screenerDetailViewModel) {
+        screenerDetailViewModel.screenerState
+            .map { (it.regimeState as? UiLoadState.Ready)?.data?.gapPct }
+            .distinctUntilChanged()
+    }
+    val ihsgChangePct by ihsgChangePctFlow.collectAsStateWithLifecycle(initialValue = null)
 
     // Sub-tab isolated StateFlow collections so inactive tabs never trigger recompositions
     val aiAuditState = if (portfolioSubTab == PortfolioSubTab.POSITIONS) {
@@ -1728,6 +1734,8 @@ private fun PortfolioTabSlot(
         selectedSubTab = portfolioSubTab,
         onSelectSubTab = onSelectSubTab,
         setupCalibrationReport = setupCalibrationReport,
+        experienceMode = userSettings.experienceMode,
+        ihsgChangePct = ihsgChangePct,
         riskAndJournalContent = {
             PortfolioRiskJournalSlot(
                 portfolioSummary = portfolioSummary,
