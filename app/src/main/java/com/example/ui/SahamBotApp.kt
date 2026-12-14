@@ -125,7 +125,6 @@ import com.example.domain.SetupCalibrationEngine
 import com.example.domain.StockRelativeStrengthResult
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.CompareStocksSubTab
-import com.example.ui.components.ExperienceModeSwitchStrip
 import com.example.ui.components.LocalAnimatedVisibilityScope
 import com.example.ui.components.LocalOnOpenTicker
 import com.example.ui.components.LocalPrecomputedQuantReport
@@ -567,6 +566,8 @@ fun SahamBotApp(
                                     onBackClick = { showSettingsScreen = false },
                                     dataSourceMode = userSettings.dataSourceMode,
                                     defaultCapitalIdr = userSettings.defaultCapitalIdr,
+                                    experienceMode = if (!showSettingsScreen) userSettings.experienceMode else null,
+                                    onExperienceModeChange = sevenLayerViewModel::setExperienceMode,
                                     screenerDetailViewModel = screenerDetailViewModel,
                                     portfolioSettingsViewModel = portfolioSettingsViewModel,
                                     sevenLayerViewModel = sevenLayerViewModel,
@@ -575,11 +576,6 @@ fun SahamBotApp(
                                 )
 
                                 if (!showSettingsScreen) {
-                                    ExperienceModeSwitchStrip(
-                                        mode = userSettings.experienceMode,
-                                        onModeChange = sevenLayerViewModel::setExperienceMode
-                                    )
-                                    HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.65f))
                                     ServerWarmingStatusChipSlot(
                                         currentTab = currentTab,
                                         screenerDetailViewModel = screenerDetailViewModel
@@ -759,6 +755,8 @@ fun SahamBotApp(
                                 },
                                 dataSourceMode = userSettings.dataSourceMode,
                                 defaultCapitalIdr = userSettings.defaultCapitalIdr,
+                                experienceMode = if (!showSettingsScreen && currentTab != MainTab.ANALYSIS) userSettings.experienceMode else null,
+                                onExperienceModeChange = sevenLayerViewModel::setExperienceMode,
                                 screenerDetailViewModel = screenerDetailViewModel,
                                 portfolioSettingsViewModel = portfolioSettingsViewModel,
                                 sevenLayerViewModel = sevenLayerViewModel,
@@ -829,13 +827,6 @@ fun SahamBotApp(
                                 .fillMaxSize()
                                 .padding(innerPadding)
                         ) {
-                            if (!showSettingsScreen && currentTab != MainTab.ANALYSIS) {
-                                ExperienceModeSwitchStrip(
-                                    mode = userSettings.experienceMode,
-                                    onModeChange = sevenLayerViewModel::setExperienceMode
-                                )
-                                HorizontalDivider(thickness = 0.5.dp, color = HairlineBorder.copy(alpha = 0.45f))
-                            }
                             if (!showSettingsScreen) {
                                 ServerWarmingStatusChipSlot(
                                     currentTab = currentTab,
@@ -1055,6 +1046,8 @@ private fun SahamBotTopBarSlot(
     onBackClick: () -> Unit,
     dataSourceMode: DataSourceMode,
     defaultCapitalIdr: Double,
+    experienceMode: com.example.data.local.ExperienceMode? = null,
+    onExperienceModeChange: ((com.example.data.local.ExperienceMode) -> Unit)? = null,
     screenerDetailViewModel: ScreenerDetailViewModel,
     portfolioSettingsViewModel: PortfolioSettingsViewModel,
     sevenLayerViewModel: SevenLayerViewModel,
@@ -1118,7 +1111,9 @@ private fun SahamBotTopBarSlot(
         onBackClick = onBackClick,
         onRefreshClick = topBarRefresh,
         showSettingsAction = !showSettingsScreen,
-        onSettingsClick = onSettingsClick
+        onSettingsClick = onSettingsClick,
+        experienceMode = experienceMode,
+        onExperienceModeChange = onExperienceModeChange
     )
 }
 

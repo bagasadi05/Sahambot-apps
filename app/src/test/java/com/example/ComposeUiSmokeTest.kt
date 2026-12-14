@@ -77,6 +77,7 @@ import com.example.domain.TacticalCandidate
 import com.example.domain.TacticalEvaluationSummary
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.ExperienceModeSwitchStrip
+import com.example.ui.components.TerminalTopBar
 import com.example.ui.components.FourPanelProChart
 import com.example.ui.components.StockbitBandarCard
 import com.example.ui.screens.MarketOverviewScreen
@@ -2521,5 +2522,48 @@ class ComposeUiSmokeTest {
         composeRule.onNodeWithTag("settings_list")
             .performScrollToNode(hasTestTag("settings_overlay_flags_card"))
         composeRule.onNodeWithTag("settings_overlay_flags_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun researchHubScreen_pemulaMode_hidesBacktestAndWalkForwardAndShowsCompactBanner() {
+        composeRule.setContent {
+            SahamBotTheme {
+                ResearchHubScreen(
+                    experienceMode = ExperienceMode.PEMULA,
+                    liveScorecard = null,
+                    signalHistory = emptyList(),
+                    isLoadingScorecard = false,
+                    onRefreshScorecard = {},
+                    onNavigateTab = {},
+                    backtestContent = { Text("Backtest Placeholder") }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("research_pemula_compact_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("research_tab_glossary").assertIsDisplayed()
+        composeRule.onNodeWithTag("research_tab_scorecard").assertIsDisplayed()
+        composeRule.onNodeWithTag("research_tab_backtest").assertDoesNotExist()
+        composeRule.onNodeWithTag("research_tab_walk_forward").assertDoesNotExist()
+    }
+
+    @Test
+    fun terminalTopBar_compactExperienceTogglePillSwitchesPemulaToPro() {
+        val toggled = mutableListOf<ExperienceMode>()
+        composeRule.setContent {
+            SahamBotTheme {
+                TerminalTopBar(
+                    title = "Riset",
+                    dataSourceMode = DataSourceMode.SAHAM_BOT_SERVER,
+                    experienceMode = ExperienceMode.PEMULA,
+                    onExperienceModeChange = { toggled += it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("topbar_experience_mode_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_experience_mode_toggle").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(ExperienceMode.PRO), toggled)
     }
 }

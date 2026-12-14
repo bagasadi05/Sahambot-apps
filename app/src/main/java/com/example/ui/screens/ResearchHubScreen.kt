@@ -9,6 +9,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -62,6 +64,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -131,8 +134,34 @@ fun ResearchHubScreen(
     activeCapitalIdr: Double = 10_000_000.0,
     onRunWalkForward: () -> Unit = {}
 ) {
-    var selectedSubTab by rememberSaveable { mutableIntStateOf(if (experienceMode == ExperienceMode.PEMULA) 2 else 0) }
-    val subTabs = listOf("Backtest 2T", "Scorecard", "Kamus / Belajar", "Walk-Forward")
+    val visibleTabs = remember(experienceMode) {
+        if (experienceMode == ExperienceMode.PEMULA) {
+            listOf(ResearchSubTab.GLOSSARY, ResearchSubTab.SCORECARD)
+        } else {
+            listOf(
+                ResearchSubTab.BACKTEST,
+                ResearchSubTab.SCORECARD,
+                ResearchSubTab.GLOSSARY,
+                ResearchSubTab.WALK_FORWARD
+            )
+        }
+    }
+    var selectedTabName by rememberSaveable {
+        mutableStateOf(
+            if (experienceMode == ExperienceMode.PEMULA) ResearchSubTab.GLOSSARY.name else ResearchSubTab.BACKTEST.name
+        )
+    }
+    LaunchedEffect(experienceMode) {
+        val current = runCatching { ResearchSubTab.valueOf(selectedTabName) }.getOrNull()
+        if (current == null || current !in visibleTabs) {
+            selectedTabName = visibleTabs.first().name
+        }
+    }
+    val activeTab = remember(selectedTabName, visibleTabs) {
+        val parsed = runCatching { ResearchSubTab.valueOf(selectedTabName) }.getOrNull()
+        if (parsed != null && parsed in visibleTabs) parsed else visibleTabs.first()
+    }
+    val selectedTabIndex = visibleTabs.indexOf(activeTab).coerceAtLeast(0)
 
     Column(
         modifier = modifier
@@ -142,26 +171,30 @@ fun ResearchHubScreen(
         ResearchEditorialHeroBanner(
             experienceMode = experienceMode,
             maturedSignals = liveScorecard?.maturedCount ?: 0,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp)
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp)
         )
 
         ScrollableTabRow(
-            selectedTabIndex = selectedSubTab,
+            selectedTabIndex = selectedTabIndex,
             edgePadding = 12.dp,
             containerColor = SlateSurface,
             contentColor = ElectricCyan
         ) {
-            subTabs.forEachIndexed { idx, title ->
+            visibleTabs.forEach { tab ->
+                val isSelected = activeTab == tab
                 Tab(
-                    selected = selectedSubTab == idx,
-                    onClick = { selectedSubTab = idx },
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    selected = isSelected,
+                    onClick = { selectedTabName = tab.name },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(tab.testTag),
                     text = {
                         Text(
-                            text = title,
+                            text = tab.label,
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selectedSubTab == idx) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -169,18 +202,19 @@ fun ResearchHubScreen(
             }
         }
 
-        when (selectedSubTab) {
-            0 -> backtestContent()
-            1 -> LiveScorecardSubTab(
+        when (activeTab) {
+            ResearchSubTab.BACKTEST -> backtestContent()
+            ResearchSubTab.SCORECARD -> LiveScorecardSubTab(
+                experienceMode = experienceMode,
                 scorecard = liveScorecard,
                 history = signalHistory,
                 isLoading = isLoadingScorecard,
                 onRefresh = onRefreshScorecard
             )
-            2 -> EducationGlossarySubTab(
+            ResearchSubTab.GLOSSARY -> EducationGlossarySubTab(
                 onNavigateTab = onNavigateTab
             )
-            else -> WalkForwardPortfolioBacktestSection(
+            ResearchSubTab.WALK_FORWARD -> WalkForwardPortfolioBacktestSection(
                 result = walkForwardResult,
                 isRunning = isRunningWalkForward,
                 capitalIdr = activeCapitalIdr,
@@ -188,6 +222,13 @@ fun ResearchHubScreen(
             )
         }
     }
+}
+
+private enum class ResearchSubTab(val label: String, val testTag: String) {
+    BACKTEST("Backtest 2T", "research_tab_backtest"),
+    SCORECARD("Scorecard", "research_tab_scorecard"),
+    GLOSSARY("Kamus / Belajar", "research_tab_glossary"),
+    WALK_FORWARD("Walk-Forward", "research_tab_walk_forward")
 }
 
 private object ResearchHeroTokens {
@@ -208,6 +249,61 @@ private fun ResearchEditorialHeroBanner(
     maturedSignals: Int,
     modifier: Modifier = Modifier
 ) {
+    if (experienceMode == ExperienceMode.PEMULA) {
+        Surface(
+            color = SlateSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, EmeraldBullish.copy(alpha = 0.28f)),
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("research_pemula_compact_banner")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Kamus & Rapor Pasar",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Istilah saham BEI & rekam jejak sinyal untuk pemula.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (maturedSignals > 0) {
+                    Surface(
+                        color = EmeraldSurface.copy(alpha = 0.55f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, EmeraldBullish.copy(alpha = 0.35f)),
+                        modifier = Modifier.padding(start = 8.dp)
+                    ) {
+                        Text(
+                            text = "$maturedSignals Matang",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EmeraldBullish,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     Card(
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, EmeraldBullish.copy(alpha = 0.30f)),
@@ -308,6 +404,7 @@ private fun ResearchEditorialHeroBanner(
 
 @Composable
 private fun LiveScorecardSubTab(
+    experienceMode: ExperienceMode = ExperienceMode.PRO,
     scorecard: LiveScorecardSummary?,
     history: List<SignalHistoryEntity>,
     isLoading: Boolean,
@@ -321,6 +418,7 @@ private fun LiveScorecardSubTab(
     ) {
         item(key = "alpha_live_eval_card", contentType = "alpha_live_eval") {
             AlphaEngineLiveEvaluationCard(
+                experienceMode = experienceMode,
                 refreshTick = alphaRefreshTick,
                 onRefreshClick = {
                     alphaRefreshTick++
@@ -899,8 +997,10 @@ private data class AlphaDashboardBundle(
     val statusNote: String? = null
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AlphaEngineLiveEvaluationCard(
+    experienceMode: ExperienceMode = ExperienceMode.PRO,
     refreshTick: Int,
     onRefreshClick: () -> Unit
 ) {
@@ -1003,8 +1103,12 @@ private fun AlphaEngineLiveEvaluationCard(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 1) Server Stockbit Cron Session Health Banner (H-2 renewal alert < 36h)
+        // In PEMULA mode, suppress healthy server/env-secret jargon and only surface actionable expiry warnings.
         warehouse?.stockbitCronSession?.let { sbSession ->
-            StockbitCronHealthBanner(session = sbSession)
+            val needsAction = !sbSession.refreshValid || sbSession.needsRenewalSoon
+            if (experienceMode == ExperienceMode.PRO || needsAction) {
+                StockbitCronHealthBanner(session = sbSession)
+            }
         }
 
         // 2) Frozen Engine v1 + Warehouse v2 Telemetry Card
@@ -1026,26 +1130,35 @@ private fun AlphaEngineLiveEvaluationCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = "Sejarah Sistem & Ujian LIVE",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = TextPrimary
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             )
                             val badgeText = liveProgress?.contractVersion ?: "LIVE_EVAL_V1.1"
                             Surface(
                                 color = AmberSurface.copy(alpha = 0.75f),
-                                shape = CircleShape
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("live_eval_version_badge")
                             ) {
                                 Text(
                                     text = badgeText,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = WarmAmber,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }

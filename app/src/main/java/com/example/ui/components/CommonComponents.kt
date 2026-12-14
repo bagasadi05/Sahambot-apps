@@ -79,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.DataSourceMode
+import com.example.data.local.ExperienceMode
 import com.example.data.remote.RegimeResponse
 import com.example.domain.BeiPricing
 import com.example.ui.theme.AmberSurface
@@ -216,7 +217,9 @@ fun TerminalTopBar(
     onRefreshClick: (() -> Unit)? = null,
     refreshDescription: String = "Muat ulang data",
     showSettingsAction: Boolean = true,
-    onSettingsClick: (() -> Unit)? = null
+    onSettingsClick: (() -> Unit)? = null,
+    experienceMode: ExperienceMode? = null,
+    onExperienceModeChange: ((ExperienceMode) -> Unit)? = null
 ) {
     val colors = LocalTerminalColors.current
     val isDark = colors.isDark
@@ -355,6 +358,37 @@ fun TerminalTopBar(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (experienceMode != null && onExperienceModeChange != null) {
+                            val isPemula = experienceMode == ExperienceMode.PEMULA
+                            val pillAccent = if (isPemula) EmeraldBullish else ElectricCyan
+                            val nextMode = if (isPemula) ExperienceMode.PRO else ExperienceMode.PEMULA
+                            Surface(
+                                onClick = { onExperienceModeChange(nextMode) },
+                                color = if (isDark) pillAccent.copy(alpha = 0.16f) else pillAccent.copy(alpha = 0.14f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, pillAccent.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .heightIn(min = 32.dp)
+                                    .testTag("topbar_experience_mode_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (isPemula) "Pemula" else "Pro",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDark) pillAccent else colors.headerOnSurface,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                         if (onRefreshClick != null) {
                             IconButton(
                                 onClick = onRefreshClick,
