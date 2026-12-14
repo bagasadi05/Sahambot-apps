@@ -251,7 +251,8 @@ fun StockDetailScreen(
     bandarOverlay: BandarOverlayResult? = null,
     forensicReport: ForensicQualityReport? = null,
     eventCalendarRisk: EventCalendarRiskResult? = null,
-    portfolioGuard: PreTradePortfolioGuardResult? = null
+    portfolioGuard: PreTradePortfolioGuardResult? = null,
+    initialShowFullAnalysis: Boolean = false
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -261,6 +262,9 @@ fun StockDetailScreen(
     var showLotCalculator by remember(activeTickerKey) { mutableStateOf(false) }
     var showPriceAlertDialog by remember(activeTickerKey) { mutableStateOf(false) }
     var showQuickSearch by rememberSaveable(uiState.selectedTicker) { mutableStateOf(false) }
+    var showFullAnalysis by rememberSaveable(uiState.selectedTicker, initialShowFullAnalysis) {
+        mutableStateOf(initialShowFullAnalysis)
+    }
     val isBeginnerMode = userSettings.experienceMode == ExperienceMode.PEMULA
     var selectedSubTab by rememberSaveable(uiState.selectedTicker) { mutableStateOf(DetailSubTab.SUMMARY_AI) }
     val effectiveSubTab = if (isBeginnerMode && selectedSubTab == DetailSubTab.QUANT_PRO) {
@@ -570,6 +574,102 @@ fun StockDetailScreen(
             is UiLoadState.Ready -> {
                 val detail = dState.data
 
+                if (!showFullAnalysis) {
+                    if (uiState.isRefreshing) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .testTag("detail_refreshing_indicator"),
+                            color = ElectricCyan,
+                            trackColor = SubtleSurface
+                        )
+                    }
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("detail_compact_list"),
+                        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 104.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (headerPreview != null) {
+                            item(key = "compact_hero_header", contentType = "hero_header") {
+                                val liveBandarPill = uiState.stockbitEnrichment
+                                    ?.takeIf { it.available }
+                                    ?.bandar
+                                    ?.brokerAccDist
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: detail.bandarmologi?.phase?.takeIf { it.isNotBlank() }
+                                StockDetailHeaderCard(
+                                    header = headerPreview,
+                                    isWatchlisted = isWatchlisted,
+                                    activeAlertCount = tickerAlerts.count { it.isActive },
+                                    powerScorePct = detail.powerScore?.pct,
+                                    hasDecisionData = true,
+                                    verdict = detail.cek?.verdict,
+                                    netRiskReward = detail.levels?.netRiskRewardRatio,
+                                    bandarLabel = liveBandarPill,
+                                    canCalculateLot = true,
+                                    canShare = true,
+                                    isSearchOpen = showQuickSearch,
+                                    onToggleSearch = { showQuickSearch = !showQuickSearch },
+                                    onOpenLotCalculator = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showLotCalculator = true
+                                    },
+                                    onShare = shareAnalysisCard,
+                                    onToggleWatchlist = onToggleWatchlist,
+                                    onOpenPriceAlert = { showPriceAlertDialog = true }
+                                )
+                            }
+                        }
+                        item(key = "compact_signal_summary", contentType = "compact_signal") {
+                            DetailCompactSignalCard(
+                                detail = detail,
+                                userSettings = userSettings,
+                                assistantDirective = assistantDirective,
+                                tacticalCandidate = tacticalCandidate,
+                                onExpandFullAnalysis = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showFullAnalysis = true
+                                }
+                            )
+                        }
+                    }
+                } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ObsidianBg)
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Analisis Lengkap",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextSecondary
+                    )
+                    TextButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showFullAnalysis = false
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("detail_collapse_full_analysis_button")
+                    ) {
+                        Text(
+                            text = "Mode Ringkas",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = ElectricCyan
+                        )
+                    }
+                }
+
                 DetailSegmentedBar(
                     selectedSubTab = effectiveSubTab,
                     isBeginnerMode = isBeginnerMode,
@@ -697,6 +797,7 @@ fun StockDetailScreen(
                             onCopiedTicket = onCopiedStockbitTicket
                         )
                     }
+                }
                 }
             }
         }
@@ -4618,6 +4719,266 @@ private fun EventCalendarWibCard(
                 color = TextMuted
             )
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun DetailCompactSignalCard(
+    detail: StockDetailResponse,
+    userSettings: UserSettings,
+    assistantDirective: AssistantStockDirective?,
+    tacticalCandidate: TacticalCandidate?,
+    onExpandFullAnalysis: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val verdictUpper = detail.cek?.verdict?.uppercase().orEmpty()
+    val allVetos = detail.powerScore?.vetoReasons.orEmpty()
+    val hasArbRisk = detail.levels?.arbGapRisk == true
+    val isNonSyariahWarn = !detail.isSyariah && userSettings.syariahOnlyDefault
+
+    // 1. Recommended simple action: BELI / JUAL / TAHAN
+    val simpleSignalLabel: String
+    val simpleSignalColor: Color
+    val simpleSignalBg: Color
+    val simpleSignalDesc: String
+    when (assistantDirective?.action) {
+        AssistantAction.BELI -> {
+            simpleSignalLabel = "BELI"
+            simpleSignalColor = EmeraldBullish
+            simpleSignalBg = EmeraldSurface.copy(alpha = 0.65f)
+            simpleSignalDesc = assistantDirective.headline
+        }
+        AssistantAction.JUAL_CUT_LOSS, AssistantAction.JUAL_AMBIL_PROFIT, AssistantAction.HINDARI -> {
+            simpleSignalLabel = if (assistantDirective.action == AssistantAction.HINDARI) "JUAL / HINDARI" else "JUAL"
+            simpleSignalColor = CoralBearish
+            simpleSignalBg = CoralSurface.copy(alpha = 0.65f)
+            simpleSignalDesc = assistantDirective.headline
+        }
+        AssistantAction.BELI_TAKTIS -> {
+            simpleSignalLabel = "TAHAN (ADA OPSI BUY BERISIKO)"
+            simpleSignalColor = WarmAmber
+            simpleSignalBg = AmberSurface.copy(alpha = 0.65f)
+            simpleSignalDesc = assistantDirective.headline
+        }
+        AssistantAction.TAHAN_NAIKKAN_SL, AssistantAction.TAHAN_PANTAU, AssistantAction.TAHAN_TUNGGU -> {
+            simpleSignalLabel = "TAHAN"
+            simpleSignalColor = ElectricCyan
+            simpleSignalBg = ElevatedNavy.copy(alpha = 0.85f)
+            simpleSignalDesc = assistantDirective.headline
+        }
+        null -> {
+            when {
+                verdictUpper.contains("BUY") || verdictUpper.contains("ACCUM") || verdictUpper.contains("LAYAK") -> {
+                    simpleSignalLabel = "BELI"
+                    simpleSignalColor = EmeraldBullish
+                    simpleSignalBg = EmeraldSurface.copy(alpha = 0.65f)
+                    simpleSignalDesc = "Sinyal utama mendukung beli dengan manajemen risiko terukur."
+                }
+                verdictUpper.contains("SELL") || verdictUpper.contains("AVOID") || verdictUpper.contains("HINDARI") -> {
+                    simpleSignalLabel = "JUAL / HINDARI"
+                    simpleSignalColor = CoralBearish
+                    simpleSignalBg = CoralSurface.copy(alpha = 0.65f)
+                    simpleSignalDesc = "Tekanan risiko tinggi; lebih aman hindari atau kurangi posisi."
+                }
+                else -> {
+                    simpleSignalLabel = "TAHAN"
+                    simpleSignalColor = ElectricCyan
+                    simpleSignalBg = ElevatedNavy.copy(alpha = 0.85f)
+                    simpleSignalDesc = "Belum ada konfirmasi beli kuat; pantau dulu hingga harga ideal."
+                }
+            }
+        }
+    }
+
+    // 2. Risky Buy Signal section
+    val hasRiskyBuySignal = tacticalCandidate != null ||
+        assistantDirective?.action == AssistantAction.BELI_TAKTIS ||
+        ((verdictUpper.contains("BUY") || verdictUpper.contains("ACCUM") || verdictUpper.contains("LAYAK")) &&
+            (hasArbRisk || allVetos.isNotEmpty() || isNonSyariahWarn))
+
+    val riskyBuySummary: String = when {
+        tacticalCandidate != null -> {
+            "Beli Taktis (${tacticalCandidate.lotScaleLabel}) — ${tacticalCandidate.regimeVetoReason.ifBlank { tacticalCandidate.tightStopLossNote }}"
+        }
+        assistantDirective?.action == AssistantAction.BELI_TAKTIS -> {
+            assistantDirective.reasons.firstOrNull() ?: "Beli taktis berisiko lebih tinggi; gunakan porsi kecil dan Stop Loss ketat."
+        }
+        hasRiskyBuySignal -> {
+            buildList {
+                if (hasArbRisk) add("Risiko gap ARB")
+                if (isNonSyariahWarn) add("Non-Syariah")
+                addAll(allVetos.take(2))
+            }.joinToString(" • ").ifBlank { "Ada peringatan risiko pada setup beli ini." }
+        }
+        else -> "Tidak ada sinyal beli berisiko saat ini."
+    }
+
+    val entryPrice = assistantDirective?.entryPriceIdr ?: detail.levels?.entryPullbackMa20 ?: detail.price
+    val slPrice = assistantDirective?.stopLossIdr ?: detail.levels?.sl1xAtr
+    val tp1Price = assistantDirective?.takeProfit1Idr ?: detail.levels?.tp1
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        border = BorderStroke(1.dp, simpleSignalColor.copy(alpha = 0.42f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("detail_compact_signal_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Section 1: Sinyal yang Disarankan
+            Surface(
+                color = simpleSignalBg,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, simpleSignalColor.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "SINYAL YANG DISARANKAN",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = simpleSignalLabel,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = simpleSignalColor,
+                        modifier = Modifier.testTag("detail_compact_signal_verdict")
+                    )
+                    Text(
+                        text = simpleSignalDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Compact 3-key-level strip (Entry / Stop Loss / Target)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    color = SubtleSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text("Entry", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text(
+                            text = BeiPricing.formatPriceIdr(entryPrice),
+                            style = MetricValueStyle,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    color = SubtleSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text("Stop Loss", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text(
+                            text = slPrice?.let { BeiPricing.formatPriceIdr(it) } ?: "-",
+                            style = MetricValueStyle,
+                            color = CoralBearish,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    color = SubtleSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text("Target", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text(
+                            text = tp1Price?.let { BeiPricing.formatPriceIdr(it) } ?: "-",
+                            style = MetricValueStyle,
+                            color = EmeraldBullish,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Section 2: Sinyal Buy Berisiko
+            val riskyAccent = if (hasRiskyBuySignal) WarmAmber else TextSecondary
+            val riskyBg = if (hasRiskyBuySignal) AmberSurface.copy(alpha = 0.55f) else SubtleSurface
+            Surface(
+                color = riskyBg,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, riskyAccent.copy(alpha = if (hasRiskyBuySignal) 0.55f else 0.25f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("detail_compact_risky_buy_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (hasRiskyBuySignal) "SINYAL BUY BERISIKO" else "CEK RISIKO BELI",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = riskyAccent
+                    )
+                    Text(
+                        text = riskyBuySummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Button to open Full Analysis
+            OutlinedButton(
+                onClick = onExpandFullAnalysis,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .testTag("detail_toggle_full_analysis_button")
+            ) {
+                Text(
+                    text = "Lihat Analisis Lengkap",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = ElectricCyan
+                )
             }
         }
     }

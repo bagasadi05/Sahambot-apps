@@ -623,7 +623,8 @@ class ComposeUiSmokeTest {
                     onSendAiChat = {},
                     onSelectTradingProfile = {},
                     onOpenSettings = { openSettingsClicks += 1 },
-                    onSendToMuse = { sendClicks += 1 }
+                    onSendToMuse = { sendClicks += 1 },
+                    initialShowFullAnalysis = true
                 )
             }
         }
@@ -1196,6 +1197,7 @@ class ComposeUiSmokeTest {
                     onSendAiChat = {},
                     onSelectTradingProfile = {},
                     onOpenSettings = {},
+                    initialShowFullAnalysis = true,
                     tacticalCandidate = tacticalCandidate
                 )
             }
@@ -1252,7 +1254,8 @@ class ComposeUiSmokeTest {
                     onAnalyzeWithAi = {},
                     onSendAiChat = {},
                     onSelectTradingProfile = {},
-                    onOpenSettings = {}
+                    onOpenSettings = {},
+                    initialShowFullAnalysis = true
                 )
             }
         }
@@ -1410,6 +1413,7 @@ class ComposeUiSmokeTest {
                     onSendAiChat = {},
                     onSelectTradingProfile = {},
                     onOpenSettings = {},
+                    initialShowFullAnalysis = true,
                     assistantDirective = directive
                 )
             }
@@ -1466,7 +1470,8 @@ class ComposeUiSmokeTest {
                     onAnalyzeWithAi = {},
                     onSendAiChat = {},
                     onSelectTradingProfile = {},
-                    onOpenSettings = {}
+                    onOpenSettings = {},
+                    initialShowFullAnalysis = true
                 )
             }
         }
@@ -1645,6 +1650,7 @@ class ComposeUiSmokeTest {
                     onSendAiChat = {},
                     onSelectTradingProfile = {},
                     onOpenSettings = {},
+                    initialShowFullAnalysis = true,
                     bandarOverlay = bandar,
                     forensicReport = report
                 )
@@ -1734,6 +1740,7 @@ class ComposeUiSmokeTest {
                     onSendAiChat = {},
                     onSelectTradingProfile = {},
                     onOpenSettings = {},
+                    initialShowFullAnalysis = true,
                     assistantDirective = directive
                 )
             }
@@ -1947,6 +1954,7 @@ class ComposeUiSmokeTest {
                     onSendAiChat = {},
                     onSelectTradingProfile = {},
                     onOpenSettings = {},
+                    initialShowFullAnalysis = true,
                     assistantDirective = directive
                 )
             }
@@ -2027,6 +2035,7 @@ class ComposeUiSmokeTest {
                     onSendAiChat = {},
                     onSelectTradingProfile = {},
                     onOpenSettings = {},
+                    initialShowFullAnalysis = true,
                     eventCalendarRisk = calendarRisk
                 )
             }
@@ -2213,6 +2222,7 @@ class ComposeUiSmokeTest {
                     onSendAiChat = {},
                     onSelectTradingProfile = {},
                     onOpenSettings = {},
+                    initialShowFullAnalysis = true,
                     assistantDirective = directive,
                     portfolioGuard = portfolioGuard
                 )
@@ -2330,7 +2340,8 @@ class ComposeUiSmokeTest {
                     onAnalyzeWithAi = {},
                     onSendAiChat = {},
                     onSelectTradingProfile = {},
-                    onOpenSettings = {}
+                    onOpenSettings = {},
+                    initialShowFullAnalysis = true
                 )
             }
         }
@@ -2597,5 +2608,73 @@ class ComposeUiSmokeTest {
 
         assertEquals(listOf(ExperienceMode.PRO), modeEvents)
         assertEquals(listOf(true), syariahEvents)
+    }
+
+    @Test
+    fun stockDetailScreen_defaultsToCompactSignalViewAndExpandsFullAnalysisOnClick() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk",
+            price = 9500.0,
+            changePercent = 1.6,
+            isSyariah = false,
+            cek = CekDto(verdict = "BUY"),
+            levels = LevelsDto(
+                entryPullbackMa20 = 9400.0,
+                sl1xAtr = 8900.0,
+                tp1 = 10400.0,
+                netRiskRewardRatio = 2.0
+            )
+        )
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "BBCA",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(experienceMode = ExperienceMode.PEMULA),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        // Default view is ultra-compact: only recommended signal + risky buy check + expand button
+        composeRule.onNodeWithTag("detail_compact_signal_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_compact_signal_verdict").assertTextContains("BELI")
+        composeRule.onNodeWithTag("detail_compact_list")
+            .performScrollToNode(hasTestTag("detail_toggle_full_analysis_button"))
+        composeRule.onNodeWithTag("detail_compact_list")
+            .performTouchInput { swipeUp(startY = centerY, endY = top) }
+        composeRule.onNodeWithTag("detail_compact_risky_buy_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_toggle_full_analysis_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_summary_list").assertDoesNotExist()
+
+        // Tap "Lihat Analisis Lengkap" to reveal full tabs & detailed cards
+        composeRule.onNodeWithTag("detail_toggle_full_analysis_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_summary_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_collapse_full_analysis_button").assertIsDisplayed()
+
+        // Tap "Mode Ringkas" to collapse back cleanly
+        composeRule.onNodeWithTag("detail_collapse_full_analysis_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_compact_signal_card").assertIsDisplayed()
     }
 }
