@@ -23,10 +23,10 @@ def _make_fake_jwt(exp_epoch: int, tag: str = "tok") -> str:
 
 
 def _make_bars(days: int = 210, start_price: float = 1000.0, volume: float = 5_000_000.0) -> list[dict]:
-    from datetime import date, timedelta
+    from datetime import date, datetime, timedelta, timezone
 
     dates: list[date] = []
-    cur = date.today()
+    cur = datetime.now(timezone(timedelta(hours=7))).date()
     while len(dates) < days:
         if cur.weekday() < 5:
             dates.append(cur)
@@ -349,10 +349,10 @@ class TestStockbitIncludeKeystatsAndLiveScanFlow(unittest.TestCase):
         from alpha.stockbit_cron_session import load_cron_stockbit_tokens
 
         init_db(self.db_path)
-        ihsg_bars = _make_bars(210, start_price=7000.0, volume=1e9)
+        ihsg_bars = _make_bars(260, start_price=7000.0, volume=1e9)
         cache_prices(IHSG_TICKER, ihsg_bars, db_path=self.db_path)
-        cache_prices("BBCA", _make_bars(210, start_price=9000.0, volume=20_000_000.0), db_path=self.db_path)
-        cache_prices("TLKM", _make_bars(210, start_price=3000.0, volume=10_000_000.0), db_path=self.db_path)
+        cache_prices("BBCA", _make_bars(260, start_price=9000.0, volume=20_000_000.0), db_path=self.db_path)
+        cache_prices("TLKM", _make_bars(260, start_price=3000.0, volume=10_000_000.0), db_path=self.db_path)
 
         expired_acc = _make_fake_jwt(self.now - 600, "exp_acc")
         ref1 = _make_fake_jwt(self.now + 7 * 86400, "ref1")
@@ -441,6 +441,7 @@ class TestStockbitIncludeKeystatsAndLiveScanFlow(unittest.TestCase):
                 clear=False,
             ),
             mock.patch("alpha.daily_live_scan.SahamBotEngine", _FakeEngine),
+            mock.patch("alpha.market_data.fetch_ohlcv", return_value=None),
         ):
             stats = run_daily_live_scan(
                 ["TLKM", "BBCA"],

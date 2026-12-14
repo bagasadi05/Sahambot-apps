@@ -413,6 +413,11 @@ def capture_daily_warehouse(
                 "SELECT signal_date, snapshot_json FROM broker_snapshot WHERE ticker=? AND signal_date=? ORDER BY id DESC LIMIT 1",
                 (t, snap_date),
             ).fetchone()
+            if snap is None and snap_date:
+                snap = conn.execute(
+                    "SELECT signal_date, snapshot_json FROM broker_snapshot WHERE ticker=? AND ABS(julianday(signal_date) - julianday(?)) <= 4 ORDER BY signal_date DESC, id DESC LIMIT 1",
+                    (t, snap_date),
+                ).fetchone()
             if snap and snap["snapshot_json"]:
                 payload = json.loads(snap["snapshot_json"])
                 ob = payload.get("orderbook") if isinstance(payload.get("orderbook"), dict) else {}
