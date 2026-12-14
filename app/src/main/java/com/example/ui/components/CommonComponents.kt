@@ -52,6 +52,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -368,7 +369,8 @@ fun TerminalTopBar(
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, pillAccent.copy(alpha = 0.45f)),
                                 modifier = Modifier
-                                    .padding(end = 4.dp)
+                                    .padding(end = 8.dp)
+                                    .minimumInteractiveComponentSize()
                                     .heightIn(min = 32.dp)
                                     .testTag("topbar_experience_mode_toggle")
                             ) {

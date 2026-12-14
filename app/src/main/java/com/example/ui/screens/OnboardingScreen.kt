@@ -52,6 +52,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -80,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.security.DeviceAuthHelper
+import com.example.data.local.ExperienceMode
 import com.example.ui.components.ComplianceSheetTab
 import com.example.ui.components.LegalComplianceSheet
 import com.example.ui.theme.CoralBearish
@@ -109,7 +112,11 @@ private data class OnboardingSlide(
 @Composable
 fun OnboardingScreen(
     onFinish: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    experienceMode: ExperienceMode = ExperienceMode.PEMULA,
+    onExperienceModeSelected: (ExperienceMode) -> Unit = {},
+    syariahOnlyDefault: Boolean = false,
+    onSyariahDefaultChanged: (Boolean) -> Unit = {}
 ) {
     val cyanAccent = ElectricCyan
     val emeraldAccent = EmeraldBullish
@@ -387,6 +394,82 @@ fun OnboardingScreen(
                 }
 
                 if (isLastPage) {
+                    Surface(
+                        color = SlateSurface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("onboarding_quick_prefs_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Mode Tampilan",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ExperienceMode.entries.forEach { mode ->
+                                        val selected = experienceMode == mode
+                                        val accent = if (mode == ExperienceMode.PEMULA) EmeraldBullish else ElectricCyan
+                                        Surface(
+                                            onClick = { onExperienceModeSelected(mode) },
+                                            color = if (selected) accent.copy(alpha = 0.20f) else SubtleSurface,
+                                            shape = CircleShape,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (selected) accent else HairlineBorder.copy(alpha = 0.6f)
+                                            ),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("onboarding_mode_${mode.name}")
+                                        ) {
+                                            Text(
+                                                text = if (mode == ExperienceMode.PEMULA) "Pemula" else "Pro",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) accent else TextSecondary,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Filter Syariah (DES OJK)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                                Switch(
+                                    checked = syariahOnlyDefault,
+                                    onCheckedChange = onSyariahDefaultChanged,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        checkedTrackColor = EmeraldBullish
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("onboarding_syariah_switch")
+                                )
+                            }
+                        }
+                    }
+
                     TextButton(
                         onClick = { showComplianceSheet = true },
                         modifier = Modifier

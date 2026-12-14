@@ -83,6 +83,7 @@ import com.example.ui.components.StockbitBandarCard
 import com.example.ui.screens.MarketOverviewScreen
 import com.example.ui.screens.PortfolioSubTab
 import com.example.ui.screens.PortfolioTrackerScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ResearchHubScreen
 import com.example.ui.screens.ScreenerScreen
 import com.example.ui.screens.SettingsScreen
@@ -2565,5 +2566,36 @@ class ComposeUiSmokeTest {
         composeRule.onNodeWithTag("topbar_experience_mode_toggle").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(ExperienceMode.PRO), toggled)
+    }
+
+    @Test
+    fun onboardingScreen_lastSlide_allowsQuickModeAndSyariahSelection() {
+        val modeEvents = mutableListOf<ExperienceMode>()
+        val syariahEvents = mutableListOf<Boolean>()
+        composeRule.setContent {
+            SahamBotTheme {
+                OnboardingScreen(
+                    onFinish = {},
+                    experienceMode = ExperienceMode.PEMULA,
+                    onExperienceModeSelected = { modeEvents += it },
+                    syariahOnlyDefault = false,
+                    onSyariahDefaultChanged = { syariahEvents += it }
+                )
+            }
+        }
+
+        // Advance to the last onboarding slide
+        composeRule.onNodeWithTag("onboarding_next_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("onboarding_next_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("onboarding_quick_prefs_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_mode_PRO").performClick()
+        composeRule.onNodeWithTag("onboarding_syariah_switch").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(ExperienceMode.PRO), modeEvents)
+        assertEquals(listOf(true), syariahEvents)
     }
 }

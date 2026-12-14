@@ -290,7 +290,11 @@ fun SahamBotApp(
                 onFinish = {
                     showOnboardingManual = false
                     portfolioSettingsViewModel.setOnboardingCompleted()
-                }
+                },
+                experienceMode = userSettings.experienceMode,
+                onExperienceModeSelected = sevenLayerViewModel::setExperienceMode,
+                syariahOnlyDefault = userSettings.syariahOnlyDefault,
+                onSyariahDefaultChanged = portfolioSettingsViewModel::onSyariahDefaultChanged
             )
         } else {
             val resolveHeaderPreview: (String) -> StockHeaderPreview = { rawTicker ->

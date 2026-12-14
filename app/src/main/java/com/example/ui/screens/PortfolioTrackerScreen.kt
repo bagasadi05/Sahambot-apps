@@ -139,6 +139,7 @@ import com.example.ui.components.ClosePositionDialog
 import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.EditPositionDialog
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ScreenerListSkeleton
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.OfflineCacheBanner
 import com.example.ui.components.PriceAlertCreateDialog
@@ -1921,14 +1922,10 @@ private fun AccuracyTrackerTabContent(
         when (val rState = trackerState.reportState) {
             UiLoadState.Idle, UiLoadState.Loading -> {
                 item(key = "tracker_loading", contentType = "loading") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 40.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = ElectricCyan)
-                    }
+                    ScreenerListSkeleton(
+                        itemCount = 3,
+                        modifier = Modifier.testTag("tracker_loading_skeleton")
+                    )
                 }
             }
             is UiLoadState.StandaloneNotice -> {

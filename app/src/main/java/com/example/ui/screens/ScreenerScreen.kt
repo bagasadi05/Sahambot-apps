@@ -1801,8 +1801,14 @@ private fun TacticalCandidateCard(
                         color = TextPrimary,
                         maxLines = 1
                     )
+                    val dirArrow = when {
+                        changePct == null -> ""
+                        changePct > 0.0 -> "▲ "
+                        changePct < 0.0 -> "▼ "
+                        else -> ""
+                    }
                     Text(
-                        text = BeiPricing.formatPercent(changePct),
+                        text = "$dirArrow${BeiPricing.formatPercent(changePct)}",
                         style = MonoLabelSmallStyle,
                         fontWeight = FontWeight.SemiBold,
                         color = changeColor,
