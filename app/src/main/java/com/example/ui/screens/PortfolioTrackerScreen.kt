@@ -21,9 +21,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,7 +99,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -136,6 +140,7 @@ import com.example.domain.SetupCalibrationEngine
 import com.example.domain.SetupCalibrationReport
 import com.example.ui.components.AiPortfolioAuditCard
 import com.example.ui.components.AddPortfolioPositionDialog
+import com.example.ui.components.AnimatedSpringDoubleCounter
 import com.example.ui.components.ClosePositionDialog
 import com.example.ui.components.CollapsibleSectionCard
 import com.example.ui.components.EditPositionDialog
@@ -148,6 +153,7 @@ import com.example.ui.components.PriceAlertsTabContent
 import com.example.ui.components.RealizedTradeCard
 import com.example.ui.components.ServerSetupPromptCard
 import com.example.ui.components.StockMotionKeys
+import com.example.ui.components.bentoPressScale
 import com.example.ui.components.SyariahBadge
 import com.example.ui.components.VerdictChip
 import com.example.ui.components.materialSharedAxisXTransition
@@ -632,14 +638,12 @@ private fun WatchlistTabContent(
                     chg < 0.0 -> CoralBearish
                     else -> TextSecondary
                 }
+                val priceFormatted = remember(item.lastPrice) { BeiPricing.formatPriceIdr(item.lastPrice) }
+                val chgFormatted = remember(chg) { BeiPricing.formatPercent(chg) }
                 Card(
                     onClick = { onOpenTicker(item.ticker) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .stockSharedBounds(
-                            key = StockMotionKeys.card(item.ticker),
-                            shape = MaterialTheme.shapes.large
-                        )
                         .testTag("watchlist_card_${item.ticker}"),
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -667,8 +671,7 @@ private fun WatchlistTabContent(
                                     text = item.ticker,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = TextPrimary,
-                                    modifier = Modifier.stockSharedElement(StockMotionKeys.ticker(item.ticker))
+                                    color = TextPrimary
                                 )
                                 SyariahBadge(isSyariah = item.isSyariah)
                                 if (!item.verdict.isNullOrBlank()) {
@@ -682,13 +685,15 @@ private fun WatchlistTabContent(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            val metaParts = buildList {
-                                item.powerScore?.let { add("Power $it") }
-                                item.asOf?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            val metaText = remember(item.powerScore, item.asOf) {
+                                buildList {
+                                    item.powerScore?.let { add("PS $it") }
+                                    item.asOf?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                }.joinToString(" • ")
                             }
-                            if (metaParts.isNotEmpty()) {
+                            if (metaText.isNotEmpty()) {
                                 Text(
-                                    text = metaParts.joinToString(" • "),
+                                    text = metaText,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextMuted,
                                     maxLines = 1,
@@ -706,17 +711,16 @@ private fun WatchlistTabContent(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = BeiPricing.formatPriceIdr(item.lastPrice),
+                                    text = priceFormatted,
                                     style = PriceLargeStyle,
-                                    color = TextPrimary,
-                                    modifier = Modifier.stockSharedElement(StockMotionKeys.price(item.ticker))
+                                    color = TextPrimary
                                 )
                                 Surface(
                                     color = chgColor.copy(alpha = 0.14f),
                                     shape = CircleShape
                                 ) {
                                     Text(
-                                        text = BeiPricing.formatPercent(chg),
+                                        text = chgFormatted,
                                         style = MonoLabelSmallStyle,
                                         fontWeight = FontWeight.Bold,
                                         color = chgColor,
@@ -820,26 +824,21 @@ private fun PortfolioTabContent(
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         alpha = if (isDark) 0.28f else 0.45f,
-                        modifier = Modifier.matchParentSize()
-                    )
-                    val heroGradientBrush = remember(
-                        isDark,
-                        palette.portfolioHeroStart,
-                        palette.portfolioHeroMid,
-                        palette.portfolioHeroEnd
-                    ) {
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                palette.portfolioHeroStart.copy(alpha = 0.90f),
-                                palette.portfolioHeroMid.copy(alpha = if (isDark) 0.65f else 0.78f),
-                                palette.portfolioHeroEnd.copy(alpha = if (isDark) 0.42f else 0.70f)
-                            )
-                        )
-                    }
-                    Box(
                         modifier = Modifier
                             .matchParentSize()
-                            .background(heroGradientBrush)
+                            .drawWithCache {
+                                val heroBrush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        palette.portfolioHeroStart.copy(alpha = 0.90f),
+                                        palette.portfolioHeroMid.copy(alpha = if (isDark) 0.65f else 0.78f),
+                                        palette.portfolioHeroEnd.copy(alpha = if (isDark) 0.42f else 0.70f)
+                                    )
+                                )
+                                onDrawWithContent {
+                                    drawContent()
+                                    drawRect(heroBrush)
+                                }
+                            }
                     )
                     Column(
                         modifier = Modifier
@@ -912,15 +911,26 @@ private fun PortfolioTabContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = maskIdr(marketValueIdr),
-                            style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (hideBalance) {
+                            Text(
+                                text = maskIdr(marketValueIdr),
+                                style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            AnimatedSpringDoubleCounter(
+                                targetValue = marketValueIdr,
+                                formatter = { BeiPricing.formatIdr(it) },
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         if (matchedCount > 0) {
                             Surface(
                                 color = pnlColor.copy(alpha = 0.16f),
@@ -947,13 +957,13 @@ private fun PortfolioTabContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         PortfolioKpiTile(
-                            label = "Modal Terpakai",
+                            label = "Modal",
                             value = maskIdr(summary.totalInvestedIdr),
                             valueColor = TextPrimary,
                             modifier = Modifier.weight(1f)
                         )
                         PortfolioKpiTile(
-                            label = "Floating P/L",
+                            label = "Untung/Rugi",
                             value = maskIdr(summary.totalNetPnlIdr),
                             valueColor = pnlColor,
                             modifier = Modifier.weight(1f)
@@ -984,45 +994,91 @@ private fun PortfolioTabContent(
                                 .fillMaxWidth()
                                 .padding(end = 4.dp)
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (summary.realizedTrades.isNotEmpty()) {
+                                        Text(
+                                            text = "Realisasi (${summary.realizedWins}W/${summary.realizedLosses}L)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = maskIdr(summary.totalRealizedPnlIdr),
+                                            style = MonoLabelSmallStyle,
+                                            fontWeight = FontWeight.Bold,
+                                            color = realizedColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Antrean Order",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "$openCount Aktif",
+                                            style = MonoLabelSmallStyle,
+                                            fontWeight = FontWeight.Bold,
+                                            color = WarmAmber,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                                 if (summary.realizedTrades.isNotEmpty()) {
-                                    Text(
-                                        text = "Realisasi (${summary.realizedWins}W/${summary.realizedLosses}L)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = maskIdr(summary.totalRealizedPnlIdr),
-                                        style = MonoLabelSmallStyle,
-                                        fontWeight = FontWeight.Bold,
-                                        color = realizedColor,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                } else {
-                                    Text(
-                                        text = "Antrean Order",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary,
-                                        maxLines = 1,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = "$openCount Aktif",
-                                        style = MonoLabelSmallStyle,
-                                        fontWeight = FontWeight.Bold,
-                                        color = WarmAmber,
-                                        maxLines = 1,
-                                        softWrap = false
+                                    val totalClosed = (summary.realizedWins + summary.realizedLosses).coerceAtLeast(1)
+                                    val winRatio = (summary.realizedWins.toFloat() / totalClosed.toFloat()).coerceIn(0f, 1f)
+                                    val winBarColor = EmeraldBullish
+                                    val lossBarColor = CoralBearish.copy(alpha = 0.78f)
+                                    val dividerBarColor = SlateSurface
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .drawWithCache {
+                                                val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                                                val winW = size.width * winRatio
+                                                val lossW = (size.width - winW).coerceAtLeast(0f)
+                                                onDrawBehind {
+                                                    drawRoundRect(
+                                                        color = lossBarColor,
+                                                        topLeft = Offset.Zero,
+                                                        size = size,
+                                                        cornerRadius = radius
+                                                    )
+                                                    if (winW > 0f) {
+                                                        drawRoundRect(
+                                                            color = winBarColor,
+                                                            topLeft = Offset.Zero,
+                                                            size = Size(winW, size.height),
+                                                            cornerRadius = radius
+                                                        )
+                                                    }
+                                                    if (winW > 0f && lossW > 0f) {
+                                                        drawLine(
+                                                            color = dividerBarColor,
+                                                            start = Offset(winW, 0f),
+                                                            end = Offset(winW, size.height),
+                                                            strokeWidth = 2.dp.toPx()
+                                                        )
+                                                    }
+                                                }
+                                            }
                                     )
                                 }
                             }
@@ -1067,8 +1123,7 @@ private fun PortfolioTabContent(
                     onMarkMatched = {},
                     onEdit = { onEdit(pos) },
                     onCloseSell = { onCloseSell(pos) },
-                    onDelete = { onRequestDelete(pos) },
-                    modifier = Modifier.animateItem()
+                    onDelete = { onRequestDelete(pos) }
                 )
             }
         }
@@ -1076,10 +1131,10 @@ private fun PortfolioTabContent(
         // Progressive Disclosure: Gemini AI Portfolio Audit & Behavior Coach (compact 1-line headers)
         item(key = "portfolio_ai_audit", contentType = "ai_audit") {
             com.example.ui.components.CollapsibleSectionCard(
-                title = "Audit AI Portofolio",
-                subtitle = "Evaluasi risiko konsentrasi & saran rebalancing",
+                title = "Audit AI",
+                subtitle = null,
                 icon = Icons.Rounded.AutoAwesome,
-                badgeText = if (aiAuditState is AiUiState.Success) "Siap" else "Ketuk Audit",
+                badgeText = if (aiAuditState is AiUiState.Success) "Siap" else "Audit",
                 badgeColor = ElectricCyan,
                 iconTint = ElectricCyan,
                 initiallyExpanded = aiAuditState is AiUiState.Success || aiAuditState is AiUiState.Loading,
@@ -1099,8 +1154,8 @@ private fun PortfolioTabContent(
 
         item(key = "behavior_coach_card", contentType = "behavior_coach") {
             com.example.ui.components.CollapsibleSectionCard(
-                title = "Coach Disiplin Trading",
-                subtitle = "Analisis konsistensi stop-loss & psikologi eksekusi",
+                title = "Disiplin",
+                subtitle = null,
                 icon = Icons.Rounded.Insights,
                 badgeText = "${summary.realizedTrades.size} Trade",
                 badgeColor = WarmAmber,
@@ -1139,8 +1194,7 @@ private fun PortfolioTabContent(
                     onMarkMatched = { onMarkMatched(pos) },
                     onEdit = { onEdit(pos) },
                     onCloseSell = {},
-                    onDelete = { onRequestDelete(pos) },
-                    modifier = Modifier.animateItem()
+                    onDelete = { onRequestDelete(pos) }
                 )
             }
         }
@@ -1168,8 +1222,7 @@ private fun PortfolioTabContent(
                     onMarkMatched = {},
                     onEdit = { onEdit(pos) },
                     onCloseSell = {},
-                    onDelete = { onRequestDelete(pos) },
-                    modifier = Modifier.animateItem()
+                    onDelete = { onRequestDelete(pos) }
                 )
             }
         }
@@ -1178,8 +1231,8 @@ private fun PortfolioTabContent(
             item(key = "portfolio_setup_calibration", contentType = "setup_calibration") {
                 if (experienceMode == ExperienceMode.PEMULA) {
                     CollapsibleSectionCard(
-                        title = "Kalibrasi Setup (Pro)",
-                        subtitle = "Win-rate & counterfactual lanjutan",
+                        title = "Kalibrasi",
+                        subtitle = null,
                         icon = Icons.Rounded.Assessment,
                         badgeText = if (effectiveCalibrationReport.isEnforcementReady) {
                             "Siap ${effectiveCalibrationReport.counterfactualObservedN}/${effectiveCalibrationReport.minCounterfactualN}"
@@ -1223,8 +1276,7 @@ private fun PortfolioTabContent(
                     trade = trade,
                     hideBalance = hideBalance,
                     onOpenTicker = { onOpenTicker(trade.ticker) },
-                    onDelete = { onDeleteRealized(trade.id) },
-                    modifier = Modifier.animateItem()
+                    onDelete = { onDeleteRealized(trade.id) }
                 )
             }
         }
@@ -1291,9 +1343,8 @@ private fun PortfolioBenchmarkDownsideStrip(
                             tint = if (isOutperforming) EmeraldBullish else ElectricCyan,
                             modifier = Modifier.size(16.dp)
                         )
-                        val ihsgLabel = remember(ihsgChangePct) { "Vs IHSG (${BeiPricing.formatPercent(ihsgChangePct)})" }
                         Text(
-                            text = ihsgLabel,
+                            text = "Vs IHSG (${BeiPricing.formatPercent(ihsgChangePct)})",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = TextPrimary,
@@ -1301,42 +1352,32 @@ private fun PortfolioBenchmarkDownsideStrip(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    val deltaBadgeText = remember(isOutperforming, relativeDelta) {
-                        if (isOutperforming) {
-                            "Unggul ${BeiPricing.formatPercent(relativeDelta)}"
-                        } else {
-                            "${BeiPricing.formatPercent(relativeDelta)} vs IHSG"
-                        }
+                    Surface(
+                        color = badgeBg,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = if (isOutperforming) {
+                                "Unggul ${BeiPricing.formatPercent(relativeDelta)}"
+                            } else {
+                                "${BeiPricing.formatPercent(relativeDelta)} vs IHSG"
+                            },
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
                     }
-                    Text(
-                        text = deltaBadgeText,
-                        style = MonoLabelSmallStyle,
-                        fontWeight = FontWeight.Bold,
-                        color = badgeColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .background(badgeBg, CircleShape)
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
                 }
             }
 
             if (isDownside) {
-                val calmNote = when {
-                    ihsgChangePct != null && ihsgChangePct < 0.0 && isOutperforming -> {
-                        if (experienceMode == ExperienceMode.PEMULA) {
-                            "Lebih tahan dari IHSG — tetap tenang & patuhi batas Stop Loss."
-                        } else {
-                            "Lebih defensif dari IHSG — patuhi batas Stop Loss sesuai rencana."
-                        }
-                    }
-                    experienceMode == ExperienceMode.PEMULA -> {
-                        "Fluktuasi sementara wajar — patuhi batas Stop Loss tiap posisi."
-                    }
-                    else -> {
-                        "Drawdown sementara normal — evaluasi tenang & patuhi batas Stop Loss."
-                    }
+                val calmNote = if (ihsgChangePct != null && ihsgChangePct < 0.0 && isOutperforming) {
+                    "Lebih tahan dari IHSG — patuhi batas Stop Loss."
+                } else {
+                    "Fluktuasi wajar — tetap patuhi batas Stop Loss."
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1419,24 +1460,22 @@ private fun PortfolioPositionCard(
         } else 0.0 to 0.0
     }
     val pnlColor = if (pnlIdr >= 0.0) EmeraldBullish else CoralBearish
-    val lotEntryText = remember(pos.lots, pos.entryPrice) {
-        "${pos.lots} lot • ${BeiPricing.formatPriceIdr(pos.entryPrice)}"
-    }
-    val pnlIdrText = remember(hideBalance, pnlIdr) {
-        if (hideBalance) "Rp ••••••" else BeiPricing.formatIdr(pnlIdr)
-    }
-    val pnlPctText = remember(pnlPct) { BeiPricing.formatPercent(pnlPct) }
-    val slFormatted = remember(pos.stopLoss) { BeiPricing.formatPriceIdr(pos.stopLoss) }
-    val tp1Formatted = remember(pos.takeProfit1) { BeiPricing.formatPriceIdr(pos.takeProfit1) }
-    val refFormatted = remember(refPrice) { BeiPricing.formatPriceIdr(refPrice) }
-    val isLargeFont = LocalDensity.current.fontScale >= 1.4f
 
-    Card(
-        onClick = onOpenTicker,
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = SlateSurface),
-        border = null
+    val posInteractionSource = remember { MutableInteractionSource() }
+    val posCardShape = RoundedCornerShape(20.dp)
+    Surface(
+        shape = posCardShape,
+        color = SlateSurface,
+        border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.55f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .bentoPressScale(posInteractionSource)
+            .clip(posCardShape)
+            .clickable(
+                interactionSource = posInteractionSource,
+                indication = LocalIndication.current,
+                onClick = onOpenTicker
+            )
     ) {
         Column(
             modifier = Modifier
@@ -1450,31 +1489,30 @@ private fun PortfolioPositionCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                FlowRow(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = pos.ticker,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        softWrap = false
+                        color = TextPrimary
                     )
                     SyariahBadge(isSyariah = pos.isSyariah)
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = badgeColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .background(badgeColor.copy(alpha = 0.16f), CircleShape)
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
+                    Surface(
+                        color = badgeColor.copy(alpha = 0.16f),
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(
@@ -1495,7 +1533,7 @@ private fun PortfolioPositionCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = lotEntryText,
+                    text = "${pos.lots} lot • ${BeiPricing.formatPriceIdr(pos.entryPrice)}",
                     style = MetricValueStyle,
                     color = TextPrimary,
                     maxLines = 1,
@@ -1508,24 +1546,27 @@ private fun PortfolioPositionCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = pnlIdrText,
+                            text = if (hideBalance) "Rp ••••••" else BeiPricing.formatIdr(pnlIdr),
                             style = MetricValueStyle,
                             color = pnlColor,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = pnlPctText,
-                            style = MonoLabelSmallStyle,
-                            fontWeight = FontWeight.Bold,
-                            color = pnlColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier
-                                .background(pnlColor.copy(alpha = 0.14f), CircleShape)
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
+                        Surface(
+                            color = pnlColor.copy(alpha = 0.14f),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = BeiPricing.formatPercent(pnlPct),
+                                style = MonoLabelSmallStyle,
+                                fontWeight = FontWeight.Bold,
+                                color = pnlColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 } else {
                     Text(
@@ -1536,37 +1577,40 @@ private fun PortfolioPositionCard(
                 }
             }
 
-            // Adaptive price levels strip (lightweight background instead of nested Surface)
-            if (isLargeFont) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 4.dp)
-                        .background(SubtleSurface, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            // Adaptive price levels strip
+            val isLargeFont = LocalDensity.current.fontScale >= 1.4f
+            Surface(
+                color = SubtleSurface,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.padding(end = 4.dp)
+            ) {
+                if (isLargeFont) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PositionLevelCell("Stop Loss", BeiPricing.formatPriceIdr(pos.stopLoss), CoralBearish, Modifier.weight(1f))
+                            PositionLevelCell("Target TP1", BeiPricing.formatPriceIdr(pos.takeProfit1), EmeraldBullish, Modifier.weight(1f))
+                        }
+                        PositionLevelCell("Harga", BeiPricing.formatPriceIdr(refPrice), TextSecondary, Modifier.fillMaxWidth())
+                    }
+                } else {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        PositionLevelCell("Stop Loss", slFormatted, CoralBearish, Modifier.weight(1f))
-                        PositionLevelCell("Target TP1", tp1Formatted, EmeraldBullish, Modifier.weight(1f))
+                        PositionLevelCell("Stop Loss", BeiPricing.formatPriceIdr(pos.stopLoss), CoralBearish, Modifier.weight(1f))
+                        PositionLevelCell("Target TP1", BeiPricing.formatPriceIdr(pos.takeProfit1), EmeraldBullish, Modifier.weight(1f))
+                        PositionLevelCell("Harga", BeiPricing.formatPriceIdr(refPrice), TextSecondary, Modifier.weight(1f))
                     }
-                    PositionLevelCell("Harga", refFormatted, TextSecondary, Modifier.fillMaxWidth())
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 4.dp)
-                        .background(SubtleSurface, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PositionLevelCell("Stop Loss", slFormatted, CoralBearish, Modifier.weight(1f))
-                    PositionLevelCell("Harga", refFormatted, TextSecondary, Modifier.weight(1f))
-                    PositionLevelCell("Target TP1", tp1Formatted, EmeraldBullish, Modifier.weight(1f))
                 }
             }
 
@@ -1585,44 +1629,38 @@ private fun PortfolioPositionCard(
 
             if (isMatched && pos.lots > 0 && pos.entryPrice > 0.0 && refPrice > 0.0) {
                 val partialTarget = remember(pos.takeProfit1, pos.entryPrice) {
-                    val rawPartialTarget = if (pos.takeProfit1 > 0.0) {
-                        minOf(pos.takeProfit1, pos.entryPrice * 1.04)
-                    } else {
-                        pos.entryPrice * 1.04
-                    }
-                    BeiPricing.roundToBeiFraction(rawPartialTarget)
+                    val raw = if (pos.takeProfit1 > 0.0) minOf(pos.takeProfit1, pos.entryPrice * 1.04) else pos.entryPrice * 1.04
+                    BeiPricing.roundToBeiFraction(raw)
                 }
-                val partialTargetFormatted = remember(partialTarget) { BeiPricing.formatPriceIdr(partialTarget) }
                 val partialHit = partialTarget > 0.0 && refPrice >= partialTarget
                 val heldTradingDays = remember(pos.orderDateWib, pos.createdAt) {
                     countBeiWeekdaysSince(pos.orderDateWib, pos.createdAt)
                 }
-                Column(
+                val targetPriceText = remember(partialTarget) { BeiPricing.formatPriceIdr(partialTarget) }
+                Surface(
+                    color = if (partialHit) EmeraldSurface.copy(alpha = 0.40f) else ElevatedNavy.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(end = 4.dp)
-                        .background(
-                            color = if (partialHit) EmeraldSurface.copy(alpha = 0.40f) else ElevatedNavy.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = when {
-                                partialHit && pos.lots == 1 -> "Target Exit Tercapai (1 lot)"
-                                partialHit -> "Exit Parsial 50% Tercapai"
-                                pos.lots == 1 -> "Rencana Exit (1 lot • 100%)"
-                                else -> "Exit 2-Segmen (50% + Trailing)"
+                                pos.lots == 1 && partialHit -> "Target 100% tercapai • $targetPriceText"
+                                partialHit -> "TP 50% tercapai • $targetPriceText + Trail"
+                                pos.lots == 1 -> "Exit 100%: $targetPriceText"
+                                else -> "TP 50%: $targetPriceText • Trail"
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (partialHit) EmeraldBullish else TextPrimary,
+                            style = MonoLabelSmallStyle,
+                            fontWeight = if (partialHit) FontWeight.Bold else FontWeight.Medium,
+                            color = if (partialHit) EmeraldBullish else TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
@@ -1630,30 +1668,20 @@ private fun PortfolioPositionCard(
                                 .padding(end = 8.dp)
                         )
                         if (heldTradingDays >= 5) {
-                            Text(
-                                text = "H-$heldTradingDays • Evaluasi",
-                                style = MonoLabelSmallStyle,
-                                color = WarmAmber,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier
-                                    .background(AmberSurface.copy(alpha = 0.75f), CircleShape)
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
+                            Surface(
+                                color = AmberSurface.copy(alpha = 0.75f),
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = "H$heldTradingDays • Cek",
+                                    style = MonoLabelSmallStyle,
+                                    color = WarmAmber,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
-                    Text(
-                        text = if (pos.lots == 1) {
-                            "Jual 100% di $partialTargetFormatted"
-                        } else {
-                            "50% di $partialTargetFormatted • 50% trailing Chandelier"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
 
@@ -2109,14 +2137,8 @@ private fun SlToTp1ProgressBar(
     val range = (takeProfit1 - stopLoss).coerceAtLeast(1.0)
     val progress = ((currentPrice - stopLoss) / range).toFloat().coerceIn(0f, 1f)
     val entryFraction = ((entryPrice - stopLoss) / range).toFloat().coerceIn(0f, 1f)
-    val distToSlLabel = remember(stopLoss, currentPrice) {
-        val pct = ((stopLoss - currentPrice) / currentPrice) * 100.0
-        "SL ${BeiPricing.formatPercent(pct)}"
-    }
-    val distToTp1Label = remember(takeProfit1, currentPrice) {
-        val pct = ((takeProfit1 - currentPrice) / currentPrice) * 100.0
-        "TP1 ${BeiPricing.formatPercent(pct)}"
-    }
+    val distToSlPct = ((stopLoss - currentPrice) / currentPrice) * 100.0
+    val distToTp1Pct = ((takeProfit1 - currentPrice) / currentPrice) * 100.0
 
     val fillColor = when {
         currentPrice <= stopLoss || progress < 0.25f -> CoralBearish
@@ -2144,7 +2166,7 @@ private fun SlToTp1ProgressBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = distToSlLabel,
+                text = "SL ${BeiPricing.formatPercent(distToSlPct)}",
                 style = MonoLabelSmallStyle,
                 fontWeight = FontWeight.SemiBold,
                 color = CoralBearish,
@@ -2160,7 +2182,7 @@ private fun SlToTp1ProgressBar(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = distToTp1Label,
+                text = "TP1 ${BeiPricing.formatPercent(distToTp1Pct)}",
                 style = MonoLabelSmallStyle,
                 fontWeight = FontWeight.SemiBold,
                 color = EmeraldBullish,
@@ -2177,40 +2199,44 @@ private fun SlToTp1ProgressBar(
                     val strokePx = 6.dp.toPx()
                     val pad = strokePx / 2f
                     val usableW = (size.width - strokePx).coerceAtLeast(1f)
+                    val trackStart = Offset(pad, cy)
+                    val trackEnd = Offset(pad + usableW, cy)
                     val fillEndX = pad + usableW * progress
+                    val fillEnd = Offset(fillEndX, cy)
                     val entryX = pad + usableW * entryFraction
-                    val tickTop = 1.dp.toPx()
-                    val tickBottom = size.height - 1.dp.toPx()
-                    val tickWidth = 1.5.dp.toPx()
+                    val tickStart = Offset(entryX, 1.dp.toPx())
+                    val tickEnd = Offset(entryX, size.height - 1.dp.toPx())
+                    val tickStroke = 1.5.dp.toPx()
                     val dotRadius = 4.dp.toPx()
+
                     onDrawBehind {
                         drawLine(
                             color = trackColor,
-                            start = Offset(pad, cy),
-                            end = Offset(pad + usableW, cy),
+                            start = trackStart,
+                            end = trackEnd,
                             strokeWidth = strokePx,
                             cap = StrokeCap.Round
                         )
                         if (progress > 0f) {
                             drawLine(
                                 color = fillColor,
-                                start = Offset(pad, cy),
-                                end = Offset(fillEndX, cy),
+                                start = trackStart,
+                                end = fillEnd,
                                 strokeWidth = strokePx,
                                 cap = StrokeCap.Round
                             )
                         }
                         drawLine(
                             color = entryTickColor,
-                            start = Offset(entryX, tickTop),
-                            end = Offset(entryX, tickBottom),
-                            strokeWidth = tickWidth,
+                            start = tickStart,
+                            end = tickEnd,
+                            strokeWidth = tickStroke,
                             cap = StrokeCap.Round
                         )
                         drawCircle(
                             color = fillColor,
                             radius = dotRadius,
-                            center = Offset(fillEndX, cy)
+                            center = fillEnd
                         )
                     }
                 }
@@ -2299,11 +2325,11 @@ private fun EditorialPortfolioEmptyCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Catat beli untuk pantau P&L dan target BEI.",
+                text = "Pantau P&L & target BEI.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Button(

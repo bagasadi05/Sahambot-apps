@@ -112,53 +112,54 @@ fun ScreenerListSkeleton(
         repeat(itemCount) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = SlateSurface)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ShimmerBox(modifier = Modifier.width(56.dp).height(18.dp), brush = brush)
-                                ShimmerBox(modifier = Modifier.width(64.dp).height(20.dp), shape = CircleShape, brush = brush)
-                            }
-                            ShimmerBox(modifier = Modifier.width(150.dp).height(12.dp), brush = brush)
-                        }
+                        ShimmerBox(modifier = Modifier.size(40.dp), shape = CircleShape, brush = brush)
                         Column(
-                            horizontalAlignment = Alignment.End,
+                            modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            ShimmerBox(modifier = Modifier.width(74.dp).height(18.dp), brush = brush)
-                            ShimmerBox(modifier = Modifier.width(52.dp).height(14.dp), shape = CircleShape, brush = brush)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ShimmerBox(modifier = Modifier.width(52.dp).height(16.dp), brush = brush)
+                                ShimmerBox(modifier = Modifier.width(46.dp).height(16.dp), shape = CircleShape, brush = brush)
+                            }
+                            ShimmerBox(modifier = Modifier.fillMaxWidth(0.8f).height(11.dp), brush = brush)
+                        }
+                        ShimmerBox(
+                            modifier = Modifier.width(58.dp).height(28.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            brush = brush
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            ShimmerBox(modifier = Modifier.width(66.dp).height(16.dp), brush = brush)
+                            ShimmerBox(modifier = Modifier.width(44.dp).height(12.dp), shape = CircleShape, brush = brush)
                         }
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        repeat(3) {
-                            ShimmerBox(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp),
-                                shape = MaterialTheme.shapes.small,
-                                brush = brush
-                            )
-                        }
-                    }
+                    ShimmerBox(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp),
+                        shape = CircleShape,
+                        brush = brush
+                    )
                 }
             }
         }

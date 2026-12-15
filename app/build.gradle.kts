@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.sahambot.kxmpzq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 54
-    versionName = "23.14"
+    versionCode = 55
+    versionName = "23.15"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -74,11 +74,12 @@ android {
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
 // to match the convention used in Web projects.
+// Android uses Firebase AI Logic (App Check) and zero custom .env BuildConfig secrets;
+// backend secrets live in backend/.env.example and must never be compiled into the APK.
 secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-  ignoreList.add("GEMINI_API_KEY")
+  ignoreList.add(".*")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

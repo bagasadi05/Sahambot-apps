@@ -66,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -97,6 +98,7 @@ import com.example.domain.GlossaryCategory
 import com.example.domain.GlossaryEntry
 import com.example.domain.LiveScorecardSummary
 import com.example.domain.WalkForwardBacktestResult
+import com.example.ui.components.MiniExposureArcGauge
 import com.example.ui.components.WalkForwardPortfolioBacktestSection
 import com.example.ui.theme.AmberSurface
 import com.example.ui.theme.CoralBearish
@@ -265,23 +267,15 @@ private fun ResearchEditorialHeroBanner(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Kamus & Rapor Pasar",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Istilah saham BEI & rekam jejak sinyal untuk pemula.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "Kamus & Rapor Pasar",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 if (maturedSignals > 0) {
                     Surface(
                         color = EmeraldSurface.copy(alpha = 0.55f),
@@ -311,42 +305,37 @@ private fun ResearchEditorialHeroBanner(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 140.dp)
+            .heightIn(min = 124.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 140.dp)
+                .heightIn(min = 124.dp)
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_research_lab_banner),
                 contentDescription = "Lab Riset Kuantitatif",
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize()
-            )
-            // Smooth dark editorial scrim for crisp text legibility in both Light & Dark modes
-            val heroScrim = remember(
-                ResearchHeroTokens.ScrimStart,
-                ResearchHeroTokens.ScrimMid,
-                ResearchHeroTokens.ScrimEnd
-            ) {
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        ResearchHeroTokens.ScrimStart,
-                        ResearchHeroTokens.ScrimMid,
-                        ResearchHeroTokens.ScrimEnd
-                    )
-                )
-            }
-            Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(heroScrim)
+                    .drawWithCache {
+                        val scrim = Brush.horizontalGradient(
+                            colors = listOf(
+                                ResearchHeroTokens.ScrimStart,
+                                ResearchHeroTokens.ScrimMid,
+                                ResearchHeroTokens.ScrimEnd
+                            )
+                        )
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(scrim)
+                        }
+                    }
             )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 140.dp)
+                    .heightIn(min = 124.dp)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -385,23 +374,14 @@ private fun ResearchEditorialHeroBanner(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "Riset & Validasi Strategi",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Backtest 2 tahun, scorecard live & kamus pasar.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ResearchHeroTokens.OnDarkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "Riset & Validasi Strategi",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -416,7 +396,6 @@ private fun LiveScorecardSubTab(
     onRefresh: () -> Unit
 ) {
     var alphaRefreshTick by remember { mutableIntStateOf(0) }
-    val recentHistory = remember(history) { history.take(30) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -532,40 +511,48 @@ private fun LiveScorecardSubTab(
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = ElectricCyan)
                     }
 
-                    val winRateText = remember(sc?.liveWinRatePct) {
-                        sc?.let { String.format(Locale.US, "%.1f%%", it.liveWinRatePct) } ?: "-"
-                    }
-                    val avgRetText = remember(sc?.avgReturn20dPct) {
-                        sc?.let { String.format(Locale.US, "%+.2f%%", it.avgReturn20dPct) } ?: "-"
-                    }
-                    val spreadText = remember(sc?.q5VsQ1SpreadPct) {
-                        sc?.let { String.format(Locale.US, "%+.2f%%", it.q5VsQ1SpreadPct) } ?: "-"
-                    }
-                    val icText = remember(sc?.spearmanRankIc) {
-                        sc?.let { String.format(Locale.US, "%+.3f", it.spearmanRankIc) } ?: "-"
-                    }
-                    val tHacText = remember(sc?.neweyWestTHac) {
-                        sc?.let { String.format(Locale.US, "%+.2f", it.neweyWestTHac) } ?: "-"
-                    }
-                    val maturedText = remember(sc?.maturedCount, sc?.totalLoggedSignals) {
-                        sc?.let { "${it.maturedCount}/${it.totalLoggedSignals}" } ?: "0/0"
-                    }
-
-                    // Row 1: Win Rate Live | Avg Ret 20H
+                    // Row 1: Visual Win Rate Arc Gauge Bento + Avg Ret 20H
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        BentoKpiTile(
-                            label = "Win Rate Live",
-                            value = winRateText,
-                            badge = "20H",
-                            accentColor = winRateAccent,
+                        Surface(
+                            color = ElevatedNavy.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, winRateAccent.copy(alpha = 0.25f)),
                             modifier = Modifier.weight(1f)
-                        )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MiniExposureArcGauge(
+                                    exposurePct = sc?.liveWinRatePct?.toInt() ?: 0,
+                                    accentColor = winRateAccent
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Win Rate",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "20H Live",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextMuted,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                         BentoKpiTile(
                             label = "Avg Ret 20H",
-                            value = avgRetText,
+                            value = sc?.let { String.format(Locale.US, "%+.2f%%", it.avgReturn20dPct) } ?: "-",
                             badge = "XIDX",
                             accentColor = retAccent,
                             modifier = Modifier.weight(1f)
@@ -579,14 +566,14 @@ private fun LiveScorecardSubTab(
                     ) {
                         BentoKpiTile(
                             label = "Spread Q5 − Q1",
-                            value = spreadText,
+                            value = sc?.let { String.format(Locale.US, "%+.2f%%", it.q5VsQ1SpreadPct) } ?: "-",
                             badge = "ALPHA",
                             accentColor = spreadAccent,
                             modifier = Modifier.weight(1f)
                         )
                         BentoKpiTile(
                             label = "Live IC (Rank)",
-                            value = icText,
+                            value = sc?.let { String.format(Locale.US, "%+.3f", it.spearmanRankIc) } ?: "-",
                             badge = "SPEARMAN",
                             accentColor = VioletPoc,
                             modifier = Modifier.weight(1f)
@@ -600,14 +587,14 @@ private fun LiveScorecardSubTab(
                     ) {
                         BentoKpiTile(
                             label = "t_hac (NW)",
-                            value = tHacText,
+                            value = sc?.let { String.format(Locale.US, "%+.2f", it.neweyWestTHac) } ?: "-",
                             badge = "UJI-T",
                             accentColor = WarmAmber,
                             modifier = Modifier.weight(1f)
                         )
                         BentoKpiTile(
                             label = "Matang / Total",
-                            value = maturedText,
+                            value = sc?.let { "${it.maturedCount}/${it.totalLoggedSignals}" } ?: "0/0",
                             badge = "SINYAL",
                             accentColor = ElectricCyan,
                             modifier = Modifier.weight(1f)
@@ -665,7 +652,7 @@ private fun LiveScorecardSubTab(
                             }
                         }
                         Text(
-                            text = "Belum ada sinyal. Pindai Screener dulu.",
+                            text = "Belum ada sinyal. Pindai Screener untuk mencatat otomatis.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextMuted,
                             maxLines = 2,
@@ -676,19 +663,13 @@ private fun LiveScorecardSubTab(
                 }
             }
         } else {
-            items(recentHistory, key = { it.signalKey }, contentType = { "signal_history_row" }) { sig ->
+            items(history.take(30), key = { it.signalKey }, contentType = { "signal_history_row" }) { sig ->
                 val isEval = sig.evaluatedAfter20d
                 val ret = sig.return20dPct
                 val (badgeColor, badgeBg) = when {
                     !isEval -> WarmAmber to AmberSurface
                     (ret ?: 0.0) >= 0.0 -> EmeraldBullish to EmeraldSurface
                     else -> CoralBearish to CoralSurface
-                }
-                val signalMetaText = remember(sig.signalDateWib, sig.entryPrice, sig.zScore12) {
-                    "${sig.signalDateWib} • ${BeiPricing.formatPriceIdr(sig.entryPrice)} • Z=${String.format(Locale.US, "%+.2f", sig.zScore12)}"
-                }
-                val returnBadgeText = remember(isEval, ret) {
-                    if (isEval && ret != null) String.format(Locale.US, "%+.1f%%", ret) else "PENDING"
                 }
                 Card(
                     colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -736,7 +717,7 @@ private fun LiveScorecardSubTab(
                                 )
                             }
                             Text(
-                                text = signalMetaText,
+                                text = "${sig.signalDateWib} • ${BeiPricing.formatPriceIdr(sig.entryPrice)} • Z=${String.format(Locale.US, "%+.2f", sig.zScore12)}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = TextMuted,
                                 maxLines = 1,
@@ -746,7 +727,7 @@ private fun LiveScorecardSubTab(
                         Spacer(Modifier.width(8.dp))
                         Surface(color = badgeBg, shape = RoundedCornerShape(999.dp)) {
                             Text(
-                                text = returnBadgeText,
+                                text = if (isEval && ret != null) String.format(Locale.US, "%+.1f%%", ret) else "PENDING",
                                 color = badgeColor,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Bold,
@@ -825,14 +806,12 @@ private fun EducationGlossarySubTab(onNavigateTab: (Int) -> Unit) {
     var selectedCategory by rememberSaveable { mutableStateOf(GlossaryCategory.ALL) }
     val expandedMap = remember { mutableStateMapOf<String, Boolean>() }
 
-    val filtered = remember(selectedCategory, query) {
-        BeginnerEducationCatalog.glossaryEntries.filter { entry ->
-            val catOk = selectedCategory == GlossaryCategory.ALL || entry.category == selectedCategory
-            val qOk = query.isBlank() ||
-                entry.term.contains(query, ignoreCase = true) ||
-                entry.plainMeaning.contains(query, ignoreCase = true)
-            catOk && qOk
-        }
+    val filtered = BeginnerEducationCatalog.glossaryEntries.filter { entry ->
+        val catOk = selectedCategory == GlossaryCategory.ALL || entry.category == selectedCategory
+        val qOk = query.isBlank() ||
+            entry.term.contains(query, ignoreCase = true) ||
+            entry.plainMeaning.contains(query, ignoreCase = true)
+        catOk && qOk
     }
 
     LazyColumn(
@@ -1058,7 +1037,7 @@ private fun AlphaEngineLiveEvaluationCard(
                 }
                 if (settings == null || settings.dataSourceMode != DataSourceMode.SAHAM_BOT_SERVER || settings.baseUrl.isBlank()) {
                     AlphaDashboardBundle(
-                        statusNote = "Mode Standalone — hubungkan server untuk LIVE & ML Shadow."
+                        statusNote = "Mode Standalone aktif — hubungkan server SahamBot untuk memantau ujian LIVE, Warehouse v2 & ML Shadow v2.1."
                     )
                 } else {
                     val api = try {
@@ -1197,7 +1176,7 @@ private fun AlphaEngineLiveEvaluationCard(
                             }
                         }
                         Text(
-                            text = "Engine v1 beku • Evaluasi jujur",
+                            text = "Engine v1 dibekukan • Evaluasi jujur tanpa optimasi ulang",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -1418,7 +1397,7 @@ private fun AlphaEngineLiveEvaluationCard(
                 }
 
                 Text(
-                    text = "Exit 50%: median rugi -4,62% → -0,93% • MC DD ~12,4% (0,5%) / ~23,0% (1%).",
+                    text = "Baseline jujur: Strategi Exit Parsial 50% memangkas median rugi (-4,62% → -0,93%). Simulasi Monte Carlo: risiko 0,5% (~12,4% DD) • 1,0% (~23,0% DD). Tunggu vonis LIVE sebelum modal besar.",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextMuted
                 )
@@ -1460,7 +1439,7 @@ private fun StockbitCronHealthBanner(session: StockbitCronSessionStatusDto) {
                 TextSecondary,
                 Icons.Rounded.Shield,
                 "Stockbit Server Belum Terpasang",
-                "Fallback IPOT aktif. Pasang STOCKBIT_REFRESH_TOKEN di Fly Secrets."
+                "Capture broker otomatis berjalan dengan fallback IPOT. Pasang STOCKBIT_REFRESH_TOKEN di Fly Secrets untuk full bandarmologi."
             )
         }
         !session.refreshValid -> {
@@ -1470,7 +1449,7 @@ private fun StockbitCronHealthBanner(session: StockbitCronSessionStatusDto) {
                 CoralBearish,
                 Icons.Rounded.WarningAmber,
                 "Token Refresh Stockbit Server Kedaluwarsa",
-                "Perbarui token Stockbit di Fly Secrets agar cron lanjut."
+                "Sesi Stockbit cron perlu diperbarui di Fly Secrets (STOCKBIT_ACCESS_TOKEN & STOCKBIT_REFRESH_TOKEN) agar capture broker harian lanjut."
             )
         }
         session.needsRenewalSoon -> {
@@ -1482,7 +1461,7 @@ private fun StockbitCronHealthBanner(session: StockbitCronSessionStatusDto) {
                 WarmAmber,
                 Icons.Rounded.WarningAmber,
                 "Peringatan H-2: Token Stockbit Server Sisa ${remHours}j",
-                "Perbarui STOCKBIT_REFRESH_TOKEN sebelum $expShort UTC."
+                "Perbarui STOCKBIT_REFRESH_TOKEN di Fly Secrets sebelum $expShort UTC agar capture broker tidak terputus."
             )
         }
         else -> {
@@ -1611,17 +1590,10 @@ private fun MlShadowLiveEvaluationCard(report: MlShadowReportDto) {
                 }
             }
 
-            val modelLine = remember(
-                report.modelVersion,
-                report.latestSignalDate,
-                report.totalPredictionsLogged,
-                report.distinctTradingDays
-            ) {
-                buildString {
-                    append(report.modelVersion ?: "shadow_mono_lgb_v2.1")
-                    report.latestSignalDate?.let { append(" • Sesi $it") }
-                    append(" • ${report.totalPredictionsLogged} prediksi (${report.distinctTradingDays} hari)")
-                }
+            val modelLine = buildString {
+                append(report.modelVersion ?: "shadow_mono_lgb_v2.1")
+                report.latestSignalDate?.let { append(" • Sesi $it") }
+                append(" • ${report.totalPredictionsLogged} prediksi (${report.distinctTradingDays} hari)")
             }
             Text(
                 text = modelLine,
@@ -1662,9 +1634,6 @@ private fun MlShadowLiveEvaluationCard(report: MlShadowReportDto) {
             val oosIc = meta?.oosRankIc?.meanIc
             val oosIcir = meta?.oosRankIc?.icir
             val oosEce = meta?.calibrationOosTopHalf?.ece
-            val oosIcText = remember(oosIc) { oosIc?.let { String.format(Locale.US, "%+.3f", it) } ?: "—" }
-            val oosIcirText = remember(oosIcir) { oosIcir?.let { String.format(Locale.US, "%.2f", it) } ?: "—" }
-            val oosEceText = remember(oosEce) { oosEce?.let { String.format(Locale.US, "%.4f", it) } ?: "—" }
             Surface(
                 color = ElevatedNavy.copy(alpha = 0.65f),
                 shape = RoundedCornerShape(12.dp),
@@ -1678,19 +1647,19 @@ private fun MlShadowLiveEvaluationCard(report: MlShadowReportDto) {
                 ) {
                     WarehouseMetricCell(
                         label = "5Y OOS RankIC",
-                        value = oosIcText,
+                        value = oosIc?.let { String.format(Locale.US, "%+.3f", it) } ?: "—",
                         valueColor = EmeraldBullish,
                         alignment = Alignment.Start
                     )
                     WarehouseMetricCell(
                         label = "OOS ICIR",
-                        value = oosIcirText,
+                        value = oosIcir?.let { String.format(Locale.US, "%.2f", it) } ?: "—",
                         valueColor = ElectricCyan,
                         alignment = Alignment.CenterHorizontally
                     )
                     WarehouseMetricCell(
                         label = "Kalibrasi ECE",
-                        value = oosEceText,
+                        value = oosEce?.let { String.format(Locale.US, "%.4f", it) } ?: "—",
                         valueColor = VioletPoc,
                         alignment = Alignment.End
                     )
@@ -1699,15 +1668,6 @@ private fun MlShadowLiveEvaluationCard(report: MlShadowReportDto) {
 
             // Live Matured Trade Metrics (shown once 20-day forward returns mature)
             if (matureTop > 0 && live != null) {
-                val liveWinRateText = remember(live.topAlphaWinRatePct) {
-                    live.topAlphaWinRatePct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—"
-                }
-                val livePfText = remember(live.topAlphaProfitFactor) {
-                    live.topAlphaProfitFactor?.let { String.format(Locale.US, "%.2f", it) } ?: "—"
-                }
-                val liveBrierText = remember(live.topAlphaBrierScore) {
-                    live.topAlphaBrierScore?.let { String.format(Locale.US, "%.4f", it) } ?: "—"
-                }
                 Surface(
                     color = EmeraldSurface.copy(alpha = 0.30f),
                     shape = RoundedCornerShape(12.dp),
@@ -1722,19 +1682,19 @@ private fun MlShadowLiveEvaluationCard(report: MlShadowReportDto) {
                     ) {
                         WarehouseMetricCell(
                             label = "Live WinRate",
-                            value = liveWinRateText,
+                            value = live.topAlphaWinRatePct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—",
                             valueColor = EmeraldBullish,
                             alignment = Alignment.Start
                         )
                         WarehouseMetricCell(
                             label = "Live PF",
-                            value = livePfText,
+                            value = live.topAlphaProfitFactor?.let { String.format(Locale.US, "%.2f", it) } ?: "—",
                             valueColor = ElectricCyan,
                             alignment = Alignment.CenterHorizontally
                         )
                         WarehouseMetricCell(
                             label = "Live Brier",
-                            value = liveBrierText,
+                            value = live.topAlphaBrierScore?.let { String.format(Locale.US, "%.4f", it) } ?: "—",
                             valueColor = TextPrimary,
                             alignment = Alignment.End
                         )
@@ -1742,7 +1702,7 @@ private fun MlShadowLiveEvaluationCard(report: MlShadowReportDto) {
                 }
             } else {
                 Text(
-                    text = "Evaluasi live 20H berjalan • Engine v1 beku s/d N ≥ $minGate.",
+                    text = "Evaluasi live horizon 20 hari perdagangan sedang berjalan. Engine v1 tetap tidak disentuh hingga gate promosi N ≥ $minGate terpenuhi.",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextMuted
                 )

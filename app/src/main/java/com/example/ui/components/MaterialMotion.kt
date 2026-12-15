@@ -6,6 +6,10 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,11 +18,23 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import java.util.Locale
 
 /**
  * Lightweight header snapshot passed from stock list cards (Screener / Watchlist)
@@ -75,8 +91,10 @@ object StockMotionKeys {
 fun Modifier.stockSharedBounds(
     key: String,
     shape: Shape = MaterialTheme.shapes.large,
-    zIndexInOverlay: Float = 0f
+    zIndexInOverlay: Float = 0f,
+    enabled: Boolean = true
 ): Modifier {
+    if (!enabled) return this
     val sharedTransitionScope = LocalSharedTransitionScope.current ?: return this
     val animatedVisibilityScope = LocalAnimatedVisibilityScope.current ?: return this
     return with(sharedTransitionScope) {
@@ -111,8 +129,10 @@ fun Modifier.stockSharedBounds(
 @Composable
 fun Modifier.stockSharedElement(
     key: String,
-    zIndexInOverlay: Float = 1f
+    zIndexInOverlay: Float = 1f,
+    enabled: Boolean = true
 ): Modifier {
+    if (!enabled) return this
     val sharedTransitionScope = LocalSharedTransitionScope.current ?: return this
     val animatedVisibilityScope = LocalAnimatedVisibilityScope.current ?: return this
     return with(sharedTransitionScope) {
@@ -137,17 +157,22 @@ fun materialScreenTransition(
     enteringDetail: Boolean,
     exitingDetail: Boolean,
     enteringSettings: Boolean,
-    exitingSettings: Boolean
+    exitingSettings: Boolean,
+    tabDirection: Int = 0
 ): ContentTransform {
+    val springSlide = spring<IntOffset>(
+        dampingRatio = 0.88f,
+        stiffness = Spring.StiffnessMediumLow
+    )
     return when {
         enteringSettings -> {
             (slideInHorizontally(
-                animationSpec = tween(MOTION_SHARED_AXIS_DURATION_MS, easing = MaterialEmphasizedDecelerate),
-                initialOffsetX = { fullWidth -> (fullWidth * 0.22f).toInt() }
+                animationSpec = springSlide,
+                initialOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() }
             ) + fadeIn(
-                animationSpec = tween(220, delayMillis = 50, easing = MaterialEmphasizedDecelerate)
+                animationSpec = tween(220, delayMillis = 30, easing = MaterialEmphasizedDecelerate)
             )) togetherWith (slideOutHorizontally(
-                animationSpec = tween(MOTION_SHARED_AXIS_DURATION_MS, easing = MaterialEmphasizedAccelerate),
+                animationSpec = springSlide,
                 targetOffsetX = { fullWidth -> -(fullWidth * 0.12f).toInt() }
             ) + fadeOut(
                 animationSpec = tween(140, easing = MaterialEmphasizedAccelerate)
@@ -155,13 +180,13 @@ fun materialScreenTransition(
         }
         exitingSettings -> {
             (slideInHorizontally(
-                animationSpec = tween(MOTION_SHARED_AXIS_DURATION_MS, easing = MaterialEmphasizedDecelerate),
+                animationSpec = springSlide,
                 initialOffsetX = { fullWidth -> -(fullWidth * 0.12f).toInt() }
             ) + fadeIn(
-                animationSpec = tween(220, delayMillis = 50, easing = MaterialEmphasizedDecelerate)
+                animationSpec = tween(220, delayMillis = 30, easing = MaterialEmphasizedDecelerate)
             )) togetherWith (slideOutHorizontally(
-                animationSpec = tween(MOTION_SHARED_AXIS_DURATION_MS, easing = MaterialEmphasizedAccelerate),
-                targetOffsetX = { fullWidth -> (fullWidth * 0.22f).toInt() }
+                animationSpec = springSlide,
+                targetOffsetX = { fullWidth -> (fullWidth * 0.24f).toInt() }
             ) + fadeOut(
                 animationSpec = tween(140, easing = MaterialEmphasizedAccelerate)
             ))
@@ -171,12 +196,12 @@ fun materialScreenTransition(
                 animationSpec = tween(MOTION_CONTAINER_DURATION_MS, easing = MaterialEmphasizedDecelerate)
             ) + scaleIn(
                 initialScale = 0.96f,
-                animationSpec = tween(MOTION_CONTAINER_DURATION_MS, easing = MaterialEmphasizedEasing)
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
             )) togetherWith (fadeOut(
-                animationSpec = tween(180, easing = MaterialEmphasizedAccelerate)
+                animationSpec = tween(160, easing = MaterialEmphasizedAccelerate)
             ) + scaleOut(
                 targetScale = 0.98f,
-                animationSpec = tween(240, easing = MaterialEmphasizedEasing)
+                animationSpec = tween(220, easing = MaterialEmphasizedEasing)
             ))
         }
         exitingDetail -> {
@@ -184,29 +209,39 @@ fun materialScreenTransition(
                 animationSpec = tween(MOTION_CONTAINER_DURATION_MS, easing = MaterialEmphasizedDecelerate)
             ) + scaleIn(
                 initialScale = 0.98f,
-                animationSpec = tween(MOTION_CONTAINER_DURATION_MS, easing = MaterialEmphasizedEasing)
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
             )) togetherWith (fadeOut(
-                animationSpec = tween(180, easing = MaterialEmphasizedAccelerate)
+                animationSpec = tween(160, easing = MaterialEmphasizedAccelerate)
             ) + scaleOut(
                 targetScale = 0.96f,
-                animationSpec = tween(240, easing = MaterialEmphasizedEasing)
+                animationSpec = tween(220, easing = MaterialEmphasizedEasing)
+            ))
+        }
+        tabDirection != 0 -> {
+            // Flutter-style directional spring slide between peer bottom navigation tabs
+            val dir = if (tabDirection > 0) 1 else -1
+            (slideInHorizontally(
+                animationSpec = springSlide,
+                initialOffsetX = { fullWidth -> (fullWidth * 0.16f * dir).toInt() }
+            ) + fadeIn(
+                animationSpec = tween(200, easing = MaterialEmphasizedDecelerate)
+            )) togetherWith (slideOutHorizontally(
+                animationSpec = springSlide,
+                targetOffsetX = { fullWidth -> -(fullWidth * 0.10f * dir).toInt() }
+            ) + fadeOut(
+                animationSpec = tween(130, easing = MaterialEmphasizedAccelerate)
             ))
         }
         else -> {
-            // Material 3 Fade-Through for peer top-level tabs
             (fadeIn(
                 animationSpec = tween(
                     durationMillis = MOTION_FADE_THROUGH_ENTER_MS,
-                    delayMillis = 70,
+                    delayMillis = 50,
                     easing = MaterialEmphasizedDecelerate
                 )
             ) + scaleIn(
-                initialScale = 0.96f,
-                animationSpec = tween(
-                    durationMillis = MOTION_FADE_THROUGH_ENTER_MS,
-                    delayMillis = 70,
-                    easing = MaterialEmphasizedDecelerate
-                )
+                initialScale = 0.97f,
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
             )) togetherWith fadeOut(
                 animationSpec = tween(
                     durationMillis = MOTION_FADE_THROUGH_EXIT_MS,
@@ -218,19 +253,112 @@ fun materialScreenTransition(
 }
 
 /**
- * Material 3 Shared Axis X transition for peer sub-tabs (e.g. StockDetail & Portfolio sub-tabs).
+ * Material 3 / Flutter-style Spring Shared Axis X transition for peer sub-tabs.
  */
 fun materialSharedAxisXTransition(forward: Boolean): ContentTransform {
     val direction = if (forward) 1 else -1
+    val springSlide = spring<IntOffset>(
+        dampingRatio = 0.88f,
+        stiffness = Spring.StiffnessMediumLow
+    )
     return (slideInHorizontally(
-        animationSpec = tween(MOTION_SHARED_AXIS_DURATION_MS, easing = MaterialEmphasizedDecelerate),
+        animationSpec = springSlide,
         initialOffsetX = { fullWidth -> (fullWidth * 0.14f * direction).toInt() }
     ) + fadeIn(
-        animationSpec = tween(210, delayMillis = 60, easing = MaterialEmphasizedDecelerate)
+        animationSpec = tween(200, delayMillis = 35, easing = MaterialEmphasizedDecelerate)
     )) togetherWith (slideOutHorizontally(
-        animationSpec = tween(200, easing = MaterialEmphasizedAccelerate),
-        targetOffsetX = { fullWidth -> -(fullWidth * 0.14f * direction).toInt() }
+        animationSpec = springSlide,
+        targetOffsetX = { fullWidth -> -(fullWidth * 0.12f * direction).toInt() }
     ) + fadeOut(
-        animationSpec = tween(120, easing = MaterialEmphasizedAccelerate)
+        animationSpec = tween(110, easing = MaterialEmphasizedAccelerate)
     ))
+}
+
+/**
+ * GPU-accelerated Flutter-style tactile spring press scale for Bento cards & interactive pills.
+ * Applies scaling exclusively in graphicsLayer so layout and list scrolling stay 60fps.
+ */
+fun Modifier.bentoPressScale(
+    interactionSource: InteractionSource,
+    pressedScale: Float = 0.97f
+): Modifier = composed {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = 620f
+        ),
+        label = "bento_press_scale"
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
+ * Smooth spring-animated tabular integer counter (e.g. Power Score 0-100, Exposure %, Counts).
+ */
+@Composable
+fun AnimatedSpringIntCounter(
+    targetValue: Int,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null,
+    prefix: String = "",
+    suffix: String = ""
+) {
+    val animatedValue by animateIntAsState(
+        targetValue = targetValue,
+        animationSpec = spring(
+            dampingRatio = 0.86f,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "spring_int_counter"
+    )
+    Text(
+        text = "$prefix$animatedValue$suffix",
+        style = style.copy(fontFeatureSettings = "tnum"),
+        fontWeight = fontWeight ?: style.fontWeight,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
+}
+
+/**
+ * Smooth spring-animated tabular decimal counter (e.g. IHSG index level, Expected R).
+ */
+@Composable
+fun AnimatedSpringDoubleCounter(
+    targetValue: Double,
+    formatter: (Double) -> String = { String.format(Locale.US, "%,.1f", it) },
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null
+) {
+    val safeTarget = if (targetValue.isFinite()) targetValue.toFloat() else 0f
+    val animatedValue by animateFloatAsState(
+        targetValue = safeTarget,
+        animationSpec = spring(
+            dampingRatio = 0.88f,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "spring_double_counter"
+    )
+    Text(
+        text = formatter(animatedValue.toDouble()),
+        style = style.copy(fontFeatureSettings = "tnum"),
+        fontWeight = fontWeight ?: style.fontWeight,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
 }

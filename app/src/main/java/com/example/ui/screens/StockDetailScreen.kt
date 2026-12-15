@@ -99,9 +99,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -112,6 +110,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -157,8 +156,11 @@ import com.example.ui.components.BacktestSummaryCard
 import com.example.ui.components.BandarmologiProxyCard
 import com.example.ui.components.BeiLotCalculatorSheet
 import com.example.ui.components.BoardBadge
+import com.example.ui.components.CircularScoreGauge
 import com.example.ui.components.DataSourceInfoCard
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.FivePillarVisualBars
+import com.example.ui.components.SignalZoneMeter
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.FivePillarScoreCard
 import com.example.ui.components.FourPanelProChart
@@ -176,6 +178,7 @@ import com.example.ui.components.SyariahBadge
 import com.example.ui.components.TickerActiveAlertsStrip
 import com.example.ui.components.VerdictChip
 import com.example.ui.components.WarningBanner
+import com.example.ui.components.formatVerdictLabel
 import com.example.ui.components.materialSharedAxisXTransition
 import com.example.ui.components.stockSharedBounds
 import com.example.ui.components.stockSharedElement
@@ -598,21 +601,16 @@ fun StockDetailScreen(
                     ) {
                         if (headerPreview != null) {
                             item(key = "compact_hero_header", contentType = "hero_header") {
-                                val liveBandarPill = remember(uiState.stockbitEnrichment, detail.bandarmologi) {
-                                    uiState.stockbitEnrichment
-                                        ?.takeIf { it.available }
-                                        ?.bandar
-                                        ?.brokerAccDist
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?: detail.bandarmologi?.phase?.takeIf { it.isNotBlank() }
-                                }
-                                val activeAlertCount = remember(tickerAlerts) {
-                                    tickerAlerts.count { it.isActive }
-                                }
+                                val liveBandarPill = uiState.stockbitEnrichment
+                                    ?.takeIf { it.available }
+                                    ?.bandar
+                                    ?.brokerAccDist
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: detail.bandarmologi?.phase?.takeIf { it.isNotBlank() }
                                 StockDetailHeaderCard(
                                     header = headerPreview,
                                     isWatchlisted = isWatchlisted,
-                                    activeAlertCount = activeAlertCount,
+                                    activeAlertCount = tickerAlerts.count { it.isActive },
                                     powerScorePct = detail.powerScore?.pct,
                                     hasDecisionData = true,
                                     verdict = detail.cek?.verdict,
@@ -621,6 +619,7 @@ fun StockDetailScreen(
                                     canCalculateLot = true,
                                     canShare = true,
                                     isSearchOpen = showQuickSearch,
+                                    compactMode = true,
                                     onToggleSearch = { showQuickSearch = !showQuickSearch },
                                     onOpenLotCalculator = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -835,7 +834,7 @@ fun StockDetailScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Entry ${BeiPricing.formatPriceIdr(entryPrice)}",
+                            text = "Beli ${BeiPricing.formatPriceIdr(entryPrice)}",
                             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold,
@@ -844,9 +843,9 @@ fun StockDetailScreen(
                         )
                         Text(
                             text = if (rrRatio != null && rrRatio > 0.0) {
-                                "Net R:R %.2fx".format(rrRatio)
+                                "R:R %.1fx".format(rrRatio)
                             } else {
-                                activeDetail.cek?.verdict ?: "Pantau"
+                                formatVerdictLabel(activeDetail.cek?.verdict)
                             },
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = if (isBuyVerdict) EmeraldBullish else TextSecondary,
@@ -857,9 +856,14 @@ fun StockDetailScreen(
                     FilledTonalButton(
                         onClick = { showPriceAlertDialog = true },
                         shape = CircleShape,
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Text("Alert", style = MaterialTheme.typography.labelLarge)
+                        Icon(
+                            imageVector = Icons.Rounded.AddAlert,
+                            contentDescription = "Pasang alert harga",
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                     Button(
                         onClick = {
@@ -874,7 +878,7 @@ fun StockDetailScreen(
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = if (isBuyVerdict) "Hitung Lot Beli" else "Simulasi Lot",
+                            text = "Hitung Lot",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -1203,27 +1207,25 @@ private fun PersonalAssistantDirectiveCard(
                 val vwapPct = directive.priceVsVwap20Pct?.takeIf { it.isFinite() }
                 val rs60Ihsg = directive.rs60dVsIhsgPct?.takeIf { it.isFinite() }
                 val rsSector = (directive.rs20dVsSectorPct ?: directive.rs60dVsSectorPct)?.takeIf { it.isFinite() }
-                val refinementChips = remember(entryZoneLow, entryZoneHigh, invIdr, vwapPct, rs60Ihsg, rsSector) {
-                    buildList {
-                        if (entryZoneLow != null && entryZoneHigh != null) {
-                            add("Zona Entry (MA20–VWAP20) ${BeiPricing.formatPriceIdr(entryZoneLow)}–${BeiPricing.formatPriceIdr(entryZoneHigh)}")
-                        } else if (entryZoneLow != null) {
-                            add("Zona Entry ${BeiPricing.formatPriceIdr(entryZoneLow)}")
-                        } else if (entryZoneHigh != null) {
-                            add("Zona Entry ${BeiPricing.formatPriceIdr(entryZoneHigh)}")
-                        }
-                        if (invIdr != null) {
-                            add("Invalidasi ${BeiPricing.formatPriceIdr(invIdr)}")
-                        }
-                        if (vwapPct != null) {
-                            add("vs VWAP20 ${String.format(Locale.US, "%+.1f%%", vwapPct)}")
-                        }
-                        if (rs60Ihsg != null) {
-                            add("RS 60D vs IHSG ${String.format(Locale.US, "%+.1f%%", rs60Ihsg)}")
-                        }
-                        if (rsSector != null) {
-                            add("RS vs Sektor ${String.format(Locale.US, "%+.1f%%", rsSector)}")
-                        }
+                val refinementChips = buildList {
+                    if (entryZoneLow != null && entryZoneHigh != null) {
+                        add("Zona Entry (MA20–VWAP20) ${BeiPricing.formatPriceIdr(entryZoneLow)}–${BeiPricing.formatPriceIdr(entryZoneHigh)}")
+                    } else if (entryZoneLow != null) {
+                        add("Zona Entry ${BeiPricing.formatPriceIdr(entryZoneLow)}")
+                    } else if (entryZoneHigh != null) {
+                        add("Zona Entry ${BeiPricing.formatPriceIdr(entryZoneHigh)}")
+                    }
+                    if (invIdr != null) {
+                        add("Invalidasi ${BeiPricing.formatPriceIdr(invIdr)}")
+                    }
+                    if (vwapPct != null) {
+                        add("vs VWAP20 ${String.format(Locale.US, "%+.1f%%", vwapPct)}")
+                    }
+                    if (rs60Ihsg != null) {
+                        add("RS 60D vs IHSG ${String.format(Locale.US, "%+.1f%%", rs60Ihsg)}")
+                    }
+                    if (rsSector != null) {
+                        add("RS vs Sektor ${String.format(Locale.US, "%+.1f%%", rsSector)}")
                     }
                 }
                 HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.7f))
@@ -1714,7 +1716,7 @@ private fun DetailTacticalBanner(
             }
 
             Text(
-                text = "Bukan sinyal BUY reguler — pakai 25–50% lot & SL ketat (IHSG Risk-Off).",
+                text = "Bukan sinyal BUY reguler — disiplin ukuran lot defensif (25–50% lot normal) dan Stop Loss ketat selama rezim IHSG Risk-Off.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
@@ -2153,20 +2155,12 @@ private fun SummaryAndAiSubTab(
             val allVetos = detail.powerScore?.vetoReasons.orEmpty()
             val hasHardVeto = hasArbRisk || allVetos.any(::isHardVetoReason)
             val hasSoftVeto = !hasHardVeto && (allVetos.isNotEmpty() || isNonSyariahWarn || hasCacheNotice)
-            val statusChipsText = remember(
-                userSettings.dataSourceMode,
-                detail.isIntradayBar,
-                hasCacheNotice,
-                isNonSyariahWarn,
-                hasArbRisk
-            ) {
-                buildList {
-                    add(if (userSettings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) "Server" else "Standalone")
-                    if (detail.isIntradayBar) add("Intraday")
-                    if (hasCacheNotice) add("Cache")
-                    if (isNonSyariahWarn) add("Non-Syariah")
-                    if (hasArbRisk) add("Risiko ARB")
-                }.joinToString(" • ")
+            val statusChips = buildList {
+                add(if (userSettings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) "Server" else "Standalone")
+                if (detail.isIntradayBar) add("Intraday")
+                if (hasCacheNotice) add("Cache")
+                if (isNonSyariahWarn) add("Non-Syariah")
+                if (hasArbRisk) add("Risiko ARB")
             }
             val stripTint = when {
                 hasHardVeto -> CoralSurface.copy(alpha = 0.45f)
@@ -2205,7 +2199,7 @@ private fun SummaryAndAiSubTab(
                                     .background(accentDot)
                             )
                             Text(
-                                text = statusChipsText,
+                                text = statusChips.joinToString(" • "),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextPrimary,
                                 maxLines = 1,
@@ -2848,8 +2842,7 @@ private fun QuantAndSevenLayerSubTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val quantSections = remember { listOf("7-Lapisan & Quant", "Indikator & Backtest") }
-            quantSections.forEachIndexed { idx, label ->
+            listOf("7-Lapisan & Quant", "Indikator & Backtest").forEachIndexed { idx, label ->
                 val selected = selectedSection == idx
                 FilterChip(
                     selected = selected,
@@ -3323,6 +3316,7 @@ private fun StockDetailHeaderCard(
     canCalculateLot: Boolean = false,
     canShare: Boolean = false,
     isSearchOpen: Boolean = false,
+    compactMode: Boolean = false,
     onToggleSearch: () -> Unit = {},
     onOpenLotCalculator: () -> Unit = {},
     onShare: () -> Unit = {},
@@ -3342,9 +3336,6 @@ private fun StockDetailHeaderCard(
         chg < 0.0 -> CoralBearish.copy(alpha = 0.16f)
         else -> ElevatedNavy
     }
-    val formattedPrice = remember(header.price) { BeiPricing.formatPriceIdr(header.price) }
-    val formattedChg = remember(chg) { BeiPricing.formatPercent(chg) }
-    val sectorAsOf = remember(header.sector, header.asOf) { "${header.sector ?: "BEI"} • ${header.asOf ?: "—"}" }
 
     val isDark = LocalTerminalColors.current.isDark
     Card(
@@ -3397,7 +3388,7 @@ private fun StockDetailHeaderCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = formattedPrice,
+                                text = BeiPricing.formatPriceIdr(header.price),
                                 style = PriceHeadlineStyle.copy(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold),
                                 color = TextPrimary,
                                 maxLines = 1,
@@ -3408,7 +3399,7 @@ private fun StockDetailHeaderCard(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (powerScorePct != null) {
+                                if (powerScorePct != null && !compactMode) {
                                     val psColor = when {
                                         powerScorePct >= 75 -> EmeraldBullish
                                         powerScorePct >= 55 -> ElectricCyan
@@ -3434,7 +3425,7 @@ private fun StockDetailHeaderCard(
                                     shape = CircleShape
                                 ) {
                                     Text(
-                                        text = formattedChg,
+                                        text = BeiPricing.formatPercent(chg),
                                         style = MonoLabelSmallStyle,
                                         fontWeight = FontWeight.Bold,
                                         color = chgColor,
@@ -3446,7 +3437,7 @@ private fun StockDetailHeaderCard(
                             }
                         }
                         Text(
-                            text = sectorAsOf,
+                            text = "${header.sector ?: "BEI"} • ${header.asOf ?: "—"}",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextMuted,
                             maxLines = 1,
@@ -3489,7 +3480,7 @@ private fun StockDetailHeaderCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = sectorAsOf,
+                                text = "${header.sector ?: "BEI"} • ${header.asOf ?: "—"}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextMuted,
                                 maxLines = 1,
@@ -3502,7 +3493,7 @@ private fun StockDetailHeaderCard(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = formattedPrice,
+                                text = BeiPricing.formatPriceIdr(header.price),
                                 style = PriceHeadlineStyle.copy(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold),
                                 color = TextPrimary,
                                 maxLines = 1,
@@ -3513,7 +3504,7 @@ private fun StockDetailHeaderCard(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (powerScorePct != null) {
+                                if (powerScorePct != null && !compactMode) {
                                     val psColor = when {
                                         powerScorePct >= 75 -> EmeraldBullish
                                         powerScorePct >= 55 -> ElectricCyan
@@ -3539,7 +3530,7 @@ private fun StockDetailHeaderCard(
                                     shape = CircleShape
                                 ) {
                                     Text(
-                                        text = formattedChg,
+                                        text = BeiPricing.formatPercent(chg),
                                         style = MonoLabelSmallStyle,
                                         fontWeight = FontWeight.Bold,
                                         color = chgColor,
@@ -3553,7 +3544,7 @@ private fun StockDetailHeaderCard(
                     }
                 }
 
-            if (hasDecisionData) {
+            if (hasDecisionData && !compactMode) {
                 val rrSafe = (netRiskReward ?: 0.0).coerceAtLeast(0.0)
                 val (rrFg, rrBg) = when {
                     rrSafe >= 1.5 -> EmeraldBullish to EmeraldSurface.copy(alpha = 0.80f)
@@ -3630,6 +3621,7 @@ private fun StockDetailHeaderCard(
                     label = if (isWatchlisted) "Dipantau" else "Pantau",
                     tint = if (isWatchlisted) ElectricCyan else TextSecondary,
                     isActive = isWatchlisted,
+                    iconOnly = compactMode,
                     onClick = onToggleWatchlist,
                     modifier = Modifier.weight(1f)
                 )
@@ -3638,6 +3630,7 @@ private fun StockDetailHeaderCard(
                     label = if (hasActiveAlert) "Alert ($activeAlertCount)" else "Alert",
                     tint = if (hasActiveAlert) WarmAmber else TextSecondary,
                     isActive = hasActiveAlert,
+                    iconOnly = compactMode,
                     onClick = onOpenPriceAlert,
                     modifier = Modifier
                         .weight(1f)
@@ -3649,6 +3642,7 @@ private fun StockDetailHeaderCard(
                         label = "Lot",
                         tint = ElectricCyan,
                         isActive = true,
+                        iconOnly = compactMode,
                         onClick = onOpenLotCalculator,
                         modifier = Modifier
                             .weight(1f)
@@ -3661,6 +3655,7 @@ private fun StockDetailHeaderCard(
                         label = "Bagikan",
                         tint = TextSecondary,
                         isActive = false,
+                        iconOnly = compactMode,
                         onClick = onShare,
                         modifier = Modifier
                             .weight(1f)
@@ -3672,6 +3667,7 @@ private fun StockDetailHeaderCard(
                     label = "Cari",
                     tint = if (isSearchOpen) ElectricCyan else TextSecondary,
                     isActive = isSearchOpen,
+                    iconOnly = compactMode,
                     onClick = onToggleSearch,
                     modifier = Modifier
                         .weight(1f)
@@ -3689,6 +3685,7 @@ private fun HeaderQuickActionButton(
     label: String,
     tint: Color,
     isActive: Boolean,
+    iconOnly: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -3711,19 +3708,21 @@ private fun HeaderQuickActionButton(
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = null,
+                contentDescription = if (iconOnly) label else null,
                 tint = tint,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(if (iconOnly) 20.dp else 18.dp)
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                color = tint,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (!iconOnly) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                    color = tint,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -4002,7 +4001,7 @@ private fun EligibilityAndLevelsCard(
                     },
                     text = {
                         Text(
-                            text = "Entry adalah harga beli ideal; SL batas rugi; TP1 target profit; Net R:R rasio untung vs risiko bersih setelah fee BEI (0,40%).",
+                            text = "Entry adalah harga beli ideal, Stop Loss (SL) batas jual untuk membatasi rugi, Take Profit (TP1) target ambil untung, dan Net R:R adalah rasio potensi untung bersih terhadap risiko rugi setelah biaya transaksi BEI (0,40%).",
                             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
                             color = TextSecondary
                         )
@@ -4109,30 +4108,28 @@ private fun BeginnerPlanAndBandarSummary(
     val slPrice = levels?.sl1xAtr
     val tp1Price = levels?.tp1
 
-    val bandarText = remember(stockbitBandarLabel, detail.bandarmologi) {
-        when {
-            !stockbitBandarLabel.isNullOrBlank() -> {
-                val lower = stockbitBandarLabel.lowercase(Locale.US)
-                when {
-                    lower.contains("big acc") -> "Bandar ($stockbitBandarLabel): Akumulasi kuat broker besar."
-                    lower.contains("acc") -> "Bandar ($stockbitBandarLabel): Dana broker cenderung masuk."
-                    lower.contains("big dist") -> "Bandar ($stockbitBandarLabel): Jualan besar top broker — jangan kejar."
-                    lower.contains("dist") -> "Bandar ($stockbitBandarLabel): Tekanan jual dominan — tunggu stabil."
-                    else -> "Bandar ($stockbitBandarLabel): Aliran dana netral."
-                }
+    val bandarText = when {
+        !stockbitBandarLabel.isNullOrBlank() -> {
+            val lower = stockbitBandarLabel.lowercase(Locale.US)
+            when {
+                lower.contains("big acc") -> "Bandar ($stockbitBandarLabel): Broker besar terpantau aktif mengakumulasi."
+                lower.contains("acc") -> "Bandar ($stockbitBandarLabel): Aliran dana broker cenderung masuk (akumulasi)."
+                lower.contains("big dist") -> "Bandar ($stockbitBandarLabel): Waspada jualan besar dari top broker, hindari kejar harga."
+                lower.contains("dist") -> "Bandar ($stockbitBandarLabel): Tekanan jual broker dominan, tunggu stabil."
+                else -> "Bandar ($stockbitBandarLabel): Aliran dana broker masih seimbang/netral."
             }
-            detail.bandarmologi != null -> {
-                val phase = detail.bandarmologi.phase ?: "NETRAL"
-                val note = detail.bandarmologi.summaryNote?.takeIf { it.isNotBlank() }
-                if (note != null) "Aliran Dana ($phase): $note"
-                else when (phase.uppercase(Locale.US)) {
-                    "AKUMULASI" -> "Aliran Dana (AKUMULASI): Volume beli lebih dominan."
-                    "DISTRIBUSI" -> "Aliran Dana (DISTRIBUSI): Tekanan jual dominan."
-                    else -> "Aliran Dana (NETRAL): Belum ada dorongan volume besar."
-                }
-            }
-            else -> "Aliran Dana: Data bandarmologi belum tersedia."
         }
+        detail.bandarmologi != null -> {
+            val phase = detail.bandarmologi.phase ?: "NETRAL"
+            val note = detail.bandarmologi.summaryNote?.takeIf { it.isNotBlank() }
+            if (note != null) "Aliran Dana ($phase): $note"
+            else when (phase.uppercase(Locale.US)) {
+                "AKUMULASI" -> "Aliran Dana (AKUMULASI): Volume beli lebih kuat dari tekanan jual."
+                "DISTRIBUSI" -> "Aliran Dana (DISTRIBUSI): Tekanan jual dominan, waspada lanjut turun."
+                else -> "Aliran Dana (NETRAL): Belum ada dorongan volume besar yang jelas."
+            }
+        }
+        else -> "Aliran Dana: Data bandarmologi belum tersedia untuk sesi ini."
     }
 
     Column(
@@ -4758,7 +4755,7 @@ private fun DetailCompactSignalCard(
     onExpandFullAnalysis: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val verdictUpper = remember(detail.cek?.verdict) { detail.cek?.verdict?.uppercase().orEmpty() }
+    val verdictUpper = detail.cek?.verdict?.uppercase().orEmpty()
     val allVetos = detail.powerScore?.vetoReasons.orEmpty()
     val hasArbRisk = detail.levels?.arbGapRisk == true
     val isNonSyariahWarn = !detail.isSyariah && userSettings.syariahOnlyDefault
@@ -4770,48 +4767,54 @@ private fun DetailCompactSignalCard(
     val simpleSignalDesc: String
     when (assistantDirective?.action) {
         AssistantAction.BELI -> {
-            simpleSignalLabel = "BELI"
+            simpleSignalLabel = if (verdictUpper.contains("ACCUM")) "CICIL BELI" else "BELI"
             simpleSignalColor = EmeraldBullish
             simpleSignalBg = EmeraldSurface.copy(alpha = 0.65f)
             simpleSignalDesc = assistantDirective.headline
         }
         AssistantAction.JUAL_CUT_LOSS, AssistantAction.JUAL_AMBIL_PROFIT, AssistantAction.HINDARI -> {
-            simpleSignalLabel = if (assistantDirective.action == AssistantAction.HINDARI) "JUAL / HINDARI" else "JUAL"
+            simpleSignalLabel = if (assistantDirective.action == AssistantAction.HINDARI) "HINDARI" else "JUAL"
             simpleSignalColor = CoralBearish
             simpleSignalBg = CoralSurface.copy(alpha = 0.65f)
             simpleSignalDesc = assistantDirective.headline
         }
         AssistantAction.BELI_TAKTIS -> {
-            simpleSignalLabel = "TAHAN (ADA OPSI BUY BERISIKO)"
+            simpleSignalLabel = "BELI BERISIKO"
             simpleSignalColor = WarmAmber
             simpleSignalBg = AmberSurface.copy(alpha = 0.65f)
             simpleSignalDesc = assistantDirective.headline
         }
         AssistantAction.TAHAN_NAIKKAN_SL, AssistantAction.TAHAN_PANTAU, AssistantAction.TAHAN_TUNGGU -> {
-            simpleSignalLabel = "TAHAN"
+            simpleSignalLabel = "TUNGGU"
             simpleSignalColor = ElectricCyan
             simpleSignalBg = ElevatedNavy.copy(alpha = 0.85f)
             simpleSignalDesc = assistantDirective.headline
         }
         null -> {
             when {
-                verdictUpper.contains("BUY") || verdictUpper.contains("ACCUM") || verdictUpper.contains("LAYAK") -> {
+                verdictUpper.contains("ACCUM") -> {
+                    simpleSignalLabel = "CICIL BELI"
+                    simpleSignalColor = EmeraldBullish
+                    simpleSignalBg = EmeraldSurface.copy(alpha = 0.65f)
+                    simpleSignalDesc = "Cicil bertahap"
+                }
+                verdictUpper.contains("BUY") || verdictUpper.contains("LAYAK") -> {
                     simpleSignalLabel = "BELI"
                     simpleSignalColor = EmeraldBullish
                     simpleSignalBg = EmeraldSurface.copy(alpha = 0.65f)
-                    simpleSignalDesc = "Sinyal utama valid • jaga risiko."
+                    simpleSignalDesc = "Tren & volume kuat"
                 }
                 verdictUpper.contains("SELL") || verdictUpper.contains("AVOID") || verdictUpper.contains("HINDARI") -> {
-                    simpleSignalLabel = "JUAL / HINDARI"
+                    simpleSignalLabel = "HINDARI"
                     simpleSignalColor = CoralBearish
                     simpleSignalBg = CoralSurface.copy(alpha = 0.65f)
-                    simpleSignalDesc = "Risiko tinggi • hindari atau kurangi."
+                    simpleSignalDesc = "Risiko tinggi"
                 }
                 else -> {
-                    simpleSignalLabel = "TAHAN"
+                    simpleSignalLabel = "TUNGGU"
                     simpleSignalColor = ElectricCyan
                     simpleSignalBg = ElevatedNavy.copy(alpha = 0.85f)
-                    simpleSignalDesc = "Belum terkonfirmasi • pantau level ideal."
+                    simpleSignalDesc = "Tunggu area beli"
                 }
             }
         }
@@ -4823,60 +4826,31 @@ private fun DetailCompactSignalCard(
         ((verdictUpper.contains("BUY") || verdictUpper.contains("ACCUM") || verdictUpper.contains("LAYAK")) &&
             (hasArbRisk || allVetos.isNotEmpty() || isNonSyariahWarn))
 
-    val riskyBuySummary = remember(
-        tacticalCandidate,
-        assistantDirective,
-        hasRiskyBuySignal,
-        hasArbRisk,
-        isNonSyariahWarn,
-        allVetos
-    ) {
-        when {
-            tacticalCandidate != null -> {
-                "Beli Taktis (${tacticalCandidate.lotScaleLabel}) — ${tacticalCandidate.regimeVetoReason.ifBlank { tacticalCandidate.tightStopLossNote }}"
-            }
-            assistantDirective?.action == AssistantAction.BELI_TAKTIS -> {
-                assistantDirective.reasons.firstOrNull() ?: "Porsi kecil + SL ketat."
-            }
-            hasRiskyBuySignal -> {
-                buildList {
-                    if (hasArbRisk) add("Risiko gap ARB")
-                    if (isNonSyariahWarn) add("Non-Syariah")
-                    addAll(allVetos.take(2))
-                }.joinToString(" • ").ifBlank { "Ada peringatan risiko pada setup ini." }
-            }
-            else -> "Aman — tidak ada sinyal beli berisiko."
+    val riskyBuySummary: String = when {
+        tacticalCandidate != null -> {
+            "Beli Berisiko (${tacticalCandidate.lotScaleLabel}) • ${tacticalCandidate.regimeVetoReason.ifBlank { "Pakai batas rugi ketat." }}"
         }
+        assistantDirective?.action == AssistantAction.BELI_TAKTIS -> {
+            assistantDirective.reasons.firstOrNull() ?: "Porsi kecil & batas rugi ketat."
+        }
+        hasRiskyBuySignal -> {
+            buildList {
+                if (hasArbRisk) add("Risiko gap ARB")
+                if (isNonSyariahWarn) add("Non-Syariah")
+                addAll(allVetos.take(2))
+            }.joinToString(" • ").ifBlank { "Ada catatan risiko pada sinyal ini." }
+        }
+        else -> "Risiko Terjaga"
     }
 
     val entryPrice = assistantDirective?.entryPriceIdr ?: detail.levels?.entryPullbackMa20 ?: detail.price
     val slPrice = assistantDirective?.stopLossIdr ?: detail.levels?.sl1xAtr
     val tp1Price = assistantDirective?.takeProfit1Idr ?: detail.levels?.tp1
-    val currentPrice = detail.price
 
-    val entryFormatted = remember(entryPrice) { BeiPricing.formatPriceIdr(entryPrice) }
-    val slFormatted = remember(slPrice) { slPrice?.let { BeiPricing.formatPriceIdr(it) } ?: "-" }
-    val tp1Formatted = remember(tp1Price) { tp1Price?.let { BeiPricing.formatPriceIdr(it) } ?: "-" }
-    val rrLabel = remember(detail.levels?.netRiskRewardRatio) {
-        detail.levels?.netRiskRewardRatio
-            ?.takeIf { it.isFinite() && it > 0.0 }
-            ?.let { String.format(Locale.US, "R:R %.1fx", it) }
-    }
-
-    val hasValidRange = slPrice != null && tp1Price != null && slPrice > 0.0 && tp1Price > slPrice
-    val entryFraction = remember(hasValidRange, slPrice, entryPrice, tp1Price) {
-        if (hasValidRange && entryPrice != null) {
-            ((entryPrice - slPrice) / (tp1Price - slPrice)).toFloat().coerceIn(0.05f, 0.95f)
-        } else 0.5f
-    }
-    val priceFraction = remember(hasValidRange, slPrice, currentPrice, tp1Price) {
-        if (hasValidRange && currentPrice != null && currentPrice > 0.0) {
-            ((currentPrice - slPrice) / (tp1Price - slPrice)).toFloat().coerceIn(0f, 1f)
-        } else null
-    }
+    val scoreValue = detail.powerScore?.pct ?: detail.cek?.points ?: 0
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = SlateSurface),
         border = BorderStroke(1.dp, simpleSignalColor.copy(alpha = 0.42f)),
         modifier = modifier
@@ -4889,107 +4863,127 @@ private fun DetailCompactSignalCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Section 1: Sinyal yang Disarankan
+            // Section 1: Flutter Bento Visual Hero — Animated 0-100 Gauge + Bold Verdict + 4-Zone Meter
             Surface(
                 color = simpleSignalBg,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, simpleSignalColor.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, simpleSignalColor.copy(alpha = 0.42f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Text(
-                            text = "SINYAL YANG DISARANKAN",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = TextSecondary
+                        CircularScoreGauge(
+                            score = scoreValue,
+                            maxScore = 100,
+                            label = "",
+                            accentColor = simpleSignalColor,
+                            diameter = 84.dp
                         )
-                        if (rrLabel != null) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Text(
-                                text = rrLabel,
-                                style = MonoLabelSmallStyle,
-                                fontWeight = FontWeight.Bold,
+                                text = simpleSignalLabel,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
                                 color = simpleSignalColor,
                                 maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier
-                                    .background(simpleSignalColor.copy(alpha = 0.16f), CircleShape)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("detail_compact_signal_verdict")
+                            )
+                            Text(
+                                text = simpleSignalDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Text(
-                        text = simpleSignalLabel,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = simpleSignalColor,
-                        modifier = Modifier.testTag("detail_compact_signal_verdict")
-                    )
-                    Text(
-                        text = simpleSignalDesc,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    SignalZoneMeter(
+                        score = scoreValue,
+                        accentColor = simpleSignalColor
                     )
                 }
             }
 
-            // Compact 3-key-level strip (Stop Loss / Entry / Target) + visual SL -> Entry -> Target bar
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Visual 5-Pillar Animated Bars (Tren, Momentum, Volume, Fundamental, Untung-Rugi)
+            detail.pillarScores?.let { pillars ->
+                Surface(
+                    color = SubtleSurface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FivePillarVisualBars(
+                        pillars = pillars,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            // Compact 3-key-level strip (Entry / Stop Loss / Target)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    color = SubtleSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .background(SubtleSurface, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text("Stop Loss", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text("Area Beli", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         Text(
-                            text = slFormatted,
-                            style = MetricValueStyle,
-                            color = CoralBearish,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .background(SubtleSurface, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text("Entry", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                        Text(
-                            text = entryFormatted,
+                            text = BeiPricing.formatPriceIdr(entryPrice),
                             style = MetricValueStyle,
                             color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+                Surface(
+                    color = SubtleSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .background(SubtleSurface, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text("Batas Rugi", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text(
+                            text = slPrice?.let { BeiPricing.formatPriceIdr(it) } ?: "-",
+                            style = MetricValueStyle,
+                            color = CoralBearish,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    color = SubtleSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text("Target", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         Text(
-                            text = tp1Formatted,
+                            text = tp1Price?.let { BeiPricing.formatPriceIdr(it) } ?: "-",
                             style = MetricValueStyle,
                             color = EmeraldBullish,
                             maxLines = 1,
@@ -4997,108 +4991,203 @@ private fun DetailCompactSignalCard(
                         )
                     }
                 }
+            }
 
-                if (hasValidRange) {
-                    val trackColor = ElevatedNavy
-                    val riskColor = CoralBearish.copy(alpha = 0.60f)
-                    val rewardColor = EmeraldBullish.copy(alpha = 0.72f)
-                    val entryTickColor = ElectricCyan
-                    val priceDotColor = TextPrimary
-                    val priceDotStroke = SlateSurface
-                    Spacer(
+            // Visual Risk/Reward range bar (SL -> Entry -> Target)
+            val currentPriceVal = detail.price
+            if (slPrice != null && tp1Price != null && entryPrice != null && currentPriceVal != null && tp1Price > slPrice) {
+                val entryFrac = ((entryPrice - slPrice) / (tp1Price - slPrice)).toFloat().coerceIn(0.05f, 0.95f)
+                val currentFrac = ((currentPriceVal - slPrice) / (tp1Price - slPrice)).toFloat().coerceIn(0f, 1f)
+                val riskColor = CoralBearish
+                val rewardColor = EmeraldBullish
+                val markerColor = TextPrimary
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .drawWithCache {
+                            val cy = size.height / 2f
+                            val strokePx = 6.dp.toPx()
+                            val pad = strokePx / 2f
+                            val usableW = (size.width - strokePx).coerceAtLeast(1f)
+                            val entryX = pad + usableW * entryFrac
+                            val currentX = pad + usableW * currentFrac
+                            val dotRadius = 4.dp.toPx()
+                            onDrawBehind {
+                                drawLine(
+                                    color = riskColor.copy(alpha = 0.65f),
+                                    start = androidx.compose.ui.geometry.Offset(pad, cy),
+                                    end = androidx.compose.ui.geometry.Offset(entryX, cy),
+                                    strokeWidth = strokePx,
+                                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = rewardColor.copy(alpha = 0.75f),
+                                    start = androidx.compose.ui.geometry.Offset(entryX, cy),
+                                    end = androidx.compose.ui.geometry.Offset(pad + usableW, cy),
+                                    strokeWidth = strokePx,
+                                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                )
+                                drawCircle(
+                                    color = markerColor,
+                                    radius = dotRadius,
+                                    center = androidx.compose.ui.geometry.Offset(currentX, cy)
+                                )
+                            }
+                        }
+                )
+            }
+
+            // Compact Triple-Barrier Probability (TP vs SL) & Expected Value (E[R]) strip
+            detail.levels?.tripleBarrier?.let { tb ->
+                val evColor = when {
+                    tb.expectedR >= 0.15 -> EmeraldBullish
+                    tb.expectedR <= -0.10 -> CoralBearish
+                    else -> WarmAmber
+                }
+                val evBg = when {
+                    tb.expectedR >= 0.15 -> EmeraldSurface.copy(alpha = 0.55f)
+                    tb.expectedR <= -0.10 -> CoralSurface.copy(alpha = 0.55f)
+                    else -> AmberSurface.copy(alpha = 0.55f)
+                }
+                val isLowSample = tb.confidenceTier.equals("SAMPEL_MINIM", ignoreCase = true)
+                val tpFrac = (tb.probTpPct / 100f).coerceIn(0f, 1f)
+                val slFrac = (tb.probSlPct / 100f).coerceIn(0f, 1f - tpFrac)
+                val tpColor = EmeraldBullish
+                val timeoutColor = TextMuted.copy(alpha = 0.40f)
+                val slColor = CoralBearish
+
+                Surface(
+                    color = SubtleSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Peluang ${tb.horizonDays} hari bursa: TP ${tb.probTpPct} persen, SL ${tb.probSlPct} persen, Expected Value ${String.format(Locale.US, "%+.2f", tb.expectedR)} R"
+                        }
+                        .testTag("detail_triple_barrier_strip")
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(12.dp)
-                            .drawWithCache {
-                                val cy = size.height / 2f
-                                val strokePx = 6.dp.toPx()
-                                val pad = strokePx / 2f
-                                val usableW = (size.width - strokePx).coerceAtLeast(1f)
-                                val entryX = pad + usableW * entryFraction
-                                val priceX = priceFraction?.let { pad + usableW * it }
-                                val tickTop = 1.dp.toPx()
-                                val tickBottom = size.height - 1.dp.toPx()
-                                val tickWidth = 2.dp.toPx()
-                                val outerRadius = 4.5.dp.toPx()
-                                val innerRadius = 3.dp.toPx()
-                                onDrawBehind {
-                                    // Base track
-                                    drawLine(
-                                        color = trackColor,
-                                        start = Offset(pad, cy),
-                                        end = Offset(pad + usableW, cy),
-                                        strokeWidth = strokePx,
-                                        cap = StrokeCap.Round
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "TP ${tb.probTpPct}% · SL ${tb.probSlPct}%",
+                                    style = MonoLabelSmallStyle,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (isLowSample) {
+                                    Text(
+                                        text = "• Data minim",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    // Risk segment (SL -> Entry)
-                                    drawLine(
-                                        color = riskColor,
-                                        start = Offset(pad, cy),
-                                        end = Offset(entryX, cy),
-                                        strokeWidth = strokePx,
-                                        cap = StrokeCap.Round
-                                    )
-                                    // Reward segment (Entry -> Target)
-                                    drawLine(
-                                        color = rewardColor,
-                                        start = Offset(entryX, cy),
-                                        end = Offset(pad + usableW, cy),
-                                        strokeWidth = strokePx,
-                                        cap = StrokeCap.Round
-                                    )
-                                    // Entry tick
-                                    drawLine(
-                                        color = entryTickColor,
-                                        start = Offset(entryX, tickTop),
-                                        end = Offset(entryX, tickBottom),
-                                        strokeWidth = tickWidth,
-                                        cap = StrokeCap.Round
-                                    )
-                                    // Current price marker dot
-                                    if (priceX != null) {
-                                        drawCircle(
-                                            color = priceDotStroke,
-                                            radius = outerRadius,
-                                            center = Offset(priceX, cy)
-                                        )
-                                        drawCircle(
-                                            color = priceDotColor,
-                                            radius = innerRadius,
-                                            center = Offset(priceX, cy)
-                                        )
-                                    }
                                 }
                             }
-                    )
+                            Surface(
+                                color = evBg,
+                                shape = CircleShape,
+                                modifier = Modifier.testTag("detail_triple_barrier_ev")
+                            ) {
+                                Text(
+                                    text = "E[R] ${String.format(Locale.US, "%+.2fR", tb.expectedR)}",
+                                    style = MonoLabelSmallStyle,
+                                    fontWeight = FontWeight.Bold,
+                                    color = evColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .drawWithCache {
+                                    val totalW = size.width.coerceAtLeast(1f)
+                                    val h = size.height
+                                    val tpW = totalW * tpFrac
+                                    val slW = totalW * slFrac
+                                    val timeoutW = (totalW - tpW - slW).coerceAtLeast(0f)
+                                    onDrawBehind {
+                                        if (tpW > 0f) {
+                                            drawRect(
+                                                color = tpColor,
+                                                topLeft = androidx.compose.ui.geometry.Offset.Zero,
+                                                size = androidx.compose.ui.geometry.Size(tpW, h)
+                                            )
+                                        }
+                                        if (timeoutW > 0f) {
+                                            drawRect(
+                                                color = timeoutColor,
+                                                topLeft = androidx.compose.ui.geometry.Offset(tpW, 0f),
+                                                size = androidx.compose.ui.geometry.Size(timeoutW, h)
+                                            )
+                                        }
+                                        if (slW > 0f) {
+                                            drawRect(
+                                                color = slColor,
+                                                topLeft = androidx.compose.ui.geometry.Offset(tpW + timeoutW, 0f),
+                                                size = androidx.compose.ui.geometry.Size(slW, h)
+                                            )
+                                        }
+                                    }
+                                }
+                        )
+                    }
                 }
             }
 
-            // Section 2: Sinyal Buy Berisiko
-            val riskyAccent = if (hasRiskyBuySignal) WarmAmber else TextSecondary
+            // Section 2: Minimal 1-line Risk status strip
+            val riskyAccent = if (hasRiskyBuySignal) WarmAmber else EmeraldBullish
             val riskyBg = if (hasRiskyBuySignal) AmberSurface.copy(alpha = 0.55f) else SubtleSurface
             Surface(
                 color = riskyBg,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, riskyAccent.copy(alpha = if (hasRiskyBuySignal) 0.55f else 0.25f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("detail_compact_risky_buy_card")
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = if (hasRiskyBuySignal) "SINYAL BUY BERISIKO" else "CEK RISIKO BELI",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = riskyAccent
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(riskyAccent)
                     )
                     Text(
                         text = riskyBuySummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextPrimary,
-                        maxLines = 2,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (hasRiskyBuySignal) riskyAccent else TextPrimary,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -5115,7 +5204,7 @@ private fun DetailCompactSignalCard(
                     .testTag("detail_toggle_full_analysis_button")
             ) {
                 Text(
-                    text = "Lihat Analisis Lengkap",
+                    text = "Detail Lengkap",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = ElectricCyan

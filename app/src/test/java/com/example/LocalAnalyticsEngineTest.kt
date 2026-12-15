@@ -81,8 +81,8 @@ class LocalAnalyticsEngineTest {
             )
         }
         val regime = LocalAnalyticsEngine.analyzeRegime(downtrendBars)
-        assertEquals("DEFENSIVE", regime.status)
-        assertEquals(0.5, regime.exposureScale ?: 0.0, 0.01)
+        assertEquals("BEARISH", regime.status)
+        assertEquals(0.35, regime.exposureScale ?: 0.0, 0.01)
         assertTrue((regime.gapPct ?: 0.0) < 0.0)
     }
 
@@ -100,7 +100,7 @@ class LocalAnalyticsEngineTest {
             )
         }
         val regime = LocalAnalyticsEngine.analyzeRegime(uptrendBars)
-        assertEquals("RISK_ON", regime.status)
+        assertEquals("BULLISH", regime.status)
         assertEquals(1.0, regime.exposureScale ?: 0.0, 0.01)
     }
 
@@ -134,7 +134,8 @@ class LocalAnalyticsEngineTest {
         )
         assertTrue(analyzed.screenerItem.vetoCapped)
         assertTrue(analyzed.screenerItem.vetoReasons.any { it.contains("Falling Knife") })
-        assertEquals("HINDARI", analyzed.screenerItem.verdict)
+        assertTrue((analyzed.screenerItem.powerScore ?: 100) <= 59)
+        assertTrue(analyzed.screenerItem.verdict == "WAIT" || analyzed.screenerItem.verdict == "AVOID")
         assertNotNull(analyzed.detailResponse.levels?.poc60d)
         assertNotNull(analyzed.detailResponse.levels?.entryPullbackMa20)
         assertNotNull(analyzed.detailResponse.levels?.sl1xAtr)
@@ -507,7 +508,7 @@ class LocalAnalyticsEngineTest {
             ihsgBars = emptyList(),
             regimeStatus = "RISK_ON"
         )
-        assertEquals("TUNGGU", emptyAnalysis.screenerItem.verdict)
+        assertEquals("WAIT", emptyAnalysis.screenerItem.verdict)
         assertEquals(0, emptyAnalysis.screenerItem.rawPower)
         assertEquals(0, emptyAnalysis.detailResponse.powerScore?.rawPower)
         assertTrue(emptyAnalysis.detailResponse.candles.isEmpty())

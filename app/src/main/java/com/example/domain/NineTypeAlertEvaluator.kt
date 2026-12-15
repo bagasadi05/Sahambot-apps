@@ -187,11 +187,15 @@ object NineTypeAlertEvaluator {
         val cleanTicker = normalizeTicker(ticker)
         val normalized = when (verdict?.trim()?.uppercase(Locale.US)) {
             "LAYAK" -> "LAYAK"
+            "BUY" -> "BUY"
+            "ACCUMULATE" -> "ACCUMULATE"
             "TUNGGU" -> "TUNGGU"
+            "WAIT" -> "WAIT"
             "HINDARI" -> "HINDARI"
+            "AVOID" -> "AVOID"
             else -> "UNKNOWN"
         }
-        val scoreSuffix = powerScore?.let { " (PowerScore $it)" } ?: ""
+        val scoreSuffix = powerScore?.let { " (Skor $it)" } ?: ""
         return EvaluatedAlertSignal(
             statusKey = "VERDICT_$cleanTicker",
             alertType = NineTypeAlertType.VERDICT_CHANGE,
@@ -199,8 +203,8 @@ object NineTypeAlertEvaluator {
             state = normalized,
             isActionable = normalized != "UNKNOWN",
             notifyOnInitialBaseline = false,
-            title = "Perubahan Putusan $cleanTicker: $normalized",
-            body = "Status putusan $cleanTicker kini $normalized$scoreSuffix."
+            title = "Status $cleanTicker: $normalized",
+            body = "Sinyal $cleanTicker kini $normalized$scoreSuffix."
         )
     }
 
@@ -499,19 +503,21 @@ object NineTypeAlertEvaluator {
     ): EvaluatedAlertSignal {
         val raw = regimeStatus?.trim()?.uppercase(Locale.US).orEmpty()
         val state = when (raw) {
-            "DEFENSIVE" -> "DEFENSIVE"
+            "DEFENSIVE", "BEARISH", "RISK_OFF", "RISK-OFF" -> "DEFENSIVE"
             "RISK_ON", "RISK-ON", "BULLISH" -> "RISK_ON"
+            "NEUTRAL", "NETRAL" -> "NEUTRAL"
             else -> "UNKNOWN"
         }
         val label = regimeLabel?.takeIf { it.isNotBlank() } ?: when (state) {
-            "DEFENSIVE" -> "Defensif"
-            "RISK_ON" -> "Risk-On"
+            "DEFENSIVE" -> "Pasar Turun"
+            "RISK_ON" -> "Pasar Aman"
+            "NEUTRAL" -> "Hati-hati"
             else -> "Netral"
         }
-        val riskRule = if (state == "DEFENSIVE") {
-            "Risiko 0,5% • Alokasi maks 45%"
-        } else {
-            "Risiko 1,0% • Alokasi maks 90%"
+        val riskRule = when (state) {
+            "DEFENSIVE" -> "Porsi kecil • Hati-hati"
+            "NEUTRAL" -> "Pilih selektif (65%)"
+            else -> "Porsi normal (100%)"
         }
         val ihsgNote = ihsgClose?.takeIf { it.isFinite() && it > 0.0 }
             ?.let { " (IHSG ${String.format(Locale.US, "%.0f", it)})" }
@@ -522,10 +528,10 @@ object NineTypeAlertEvaluator {
             alertType = NineTypeAlertType.REGIME_SHIFT,
             ticker = "IHSG",
             state = state,
-            isActionable = state == "RISK_ON" || state == "DEFENSIVE",
+            isActionable = state == "RISK_ON" || state == "DEFENSIVE" || state == "NEUTRAL",
             notifyOnInitialBaseline = false,
-            title = "Perubahan Rezim IHSG: $label",
-            body = "Rezim pasar berubah menjadi $label$ihsgNote ($riskRule)."
+            title = "Kondisi IHSG: $label",
+            body = "Pasar kini $label$ihsgNote • $riskRule."
         )
     }
 

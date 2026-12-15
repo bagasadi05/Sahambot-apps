@@ -48,6 +48,7 @@ import com.example.data.remote.StockbitEnrichmentDto
 import com.example.data.remote.StockbitKeystatsDto
 import com.example.data.remote.StockbitOrderbookDto
 import com.example.data.remote.StockbitStatusDto
+import com.example.data.remote.TripleBarrierForecastDto
 import com.example.domain.AssistantAction
 import com.example.domain.AssistantOverlayWarning
 import com.example.domain.AssistantStockDirective
@@ -2676,5 +2677,71 @@ class ComposeUiSmokeTest {
         composeRule.onNodeWithTag("detail_collapse_full_analysis_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_compact_signal_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun stockDetailScreen_rendersTripleBarrierProbabilityAndExpectedRStrip() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk",
+            price = 9500.0,
+            changePercent = 1.6,
+            isSyariah = false,
+            cek = CekDto(verdict = "BUY"),
+            levels = LevelsDto(
+                entryPullbackMa20 = 9400.0,
+                sl1xAtr = 8900.0,
+                tp1 = 10400.0,
+                netRiskRewardRatio = 2.0,
+                tripleBarrier = TripleBarrierForecastDto(
+                    horizonDays = 20,
+                    probTpPct = 58,
+                    probSlPct = 26,
+                    probTimeoutPct = 16,
+                    expectedR = 0.54,
+                    rawSampleCount = 19,
+                    medianResolveDays = 8,
+                    matchTier = "STRICT",
+                    confidenceTier = "TERKALIBRASI"
+                )
+            )
+        )
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "BBCA",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(experienceMode = ExperienceMode.PEMULA),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_compact_list")
+            .performTouchInput { swipeUp(startY = bottom * 0.8f, endY = top * 0.2f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_triple_barrier_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_triple_barrier_ev", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("TP 58% · SL 26%", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("E[R] +0.54R", useUnmergedTree = true).assertIsDisplayed()
     }
 }

@@ -101,21 +101,52 @@ object CryptoHelper {
         return storedValue.startsWith(PREFIX_ENC)
     }
 
-    fun decrypt(storedValue: String): String {
+    @Volatile
+    var lastDecryptFailureReason: String? = null
+        private set
+
+    fun decryptOrNull(storedValue: String): String? {
         if (storedValue.isEmpty()) return ""
         if (!storedValue.startsWith(PREFIX_ENC)) return storedValue
-        val key = getOrCreateKey() ?: return ""
+        val key = getOrCreateKey()
+        if (key == null) {
+            lastDecryptFailureReason = "AndroidKeyStore tidak tersedia saat dekripsi."
+            runCatching {
+                com.example.security.ProductionDiagnostics.recordNonFatal(
+                    TAG,
+                    lastDecryptFailureReason!!,
+                    null
+                )
+            }
+            return null
+        }
         return runCatching {
             val raw = Base64.decode(storedValue.removePrefix(PREFIX_ENC), Base64.NO_WRAP)
-            if (raw.size <= 12) return@runCatching ""
+            if (raw.size <= 12) {
+                throw IllegalArgumentException("Payload terenkripsi tidak lengkap.")
+            }
             val iv = raw.copyOfRange(0, 12)
             val cipherBytes = raw.copyOfRange(12, raw.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
-            String(cipher.doFinal(cipherBytes), StandardCharsets.UTF_8)
+            String(cipher.doFinal(cipherBytes), StandardCharsets.UTF_8).also {
+                lastDecryptFailureReason = null
+            }
         }.onFailure { err ->
             cachedSecretKey = null
+            lastDecryptFailureReason = err.message ?: err.javaClass.simpleName
             runCatching { Log.e(TAG, "Decryption failed.", err) }
-        }.getOrDefault("")
+            runCatching {
+                com.example.security.ProductionDiagnostics.recordNonFatal(
+                    TAG,
+                    "Dekripsi kredensial gagal: ${lastDecryptFailureReason}",
+                    err
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun decrypt(storedValue: String): String {
+        return decryptOrNull(storedValue) ?: ""
     }
 }

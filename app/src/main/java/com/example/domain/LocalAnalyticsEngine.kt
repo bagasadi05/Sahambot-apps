@@ -23,6 +23,7 @@ import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 data class RawBar(
@@ -1098,47 +1099,81 @@ object LocalAnalyticsEngine {
             )
         }
         val closes = ihsgBars.map { it.close }
-        val sma50List = computeSma(closes, 50)
-        val sma200List = computeSma(closes, 200)
+        val sma50 = computeSma(closes, 50).lastOrNull()
+        val sma200 = computeSma(closes, 200).lastOrNull()
         val lastClose = closes.last()
-        val sma50 = sma50List.lastOrNull() ?: lastClose
-        val sma200 = sma200List.lastOrNull() ?: sma50
-        val gapPct = if (sma200 > 0.0) ((sma50 - sma200) / sma200) * 100.0 else 0.0
+        val gapPct = if (sma50 != null && sma50 > 0.0) {
+            ((((lastClose - sma50) / sma50) * 100.0) * 100.0).roundToInt() / 100.0
+        } else null
 
-        val returns = mutableListOf<Double>()
-        val startIdx = max(1, closes.size - 20)
-        for (i in startIdx until closes.size) {
-            val prev = closes[i - 1]
-            if (prev > 0.0) returns.add((closes[i] - prev) / prev)
+        // LIVE_EVAL_V1.1: 20-day annualized volatility % (population variance over last 20 daily returns)
+        var vol20Pct: Double? = null
+        if (closes.size >= 21) {
+            val rets = mutableListOf<Double>()
+            for (i in (closes.size - 20) until closes.size) {
+                val prev = closes[i - 1]
+                if (prev > 0.0) rets.add((closes[i] - prev) / prev)
+            }
+            if (rets.isNotEmpty()) {
+                val meanR = rets.average()
+                val varR = rets.sumOf { (it - meanR) * (it - meanR) } / rets.size.toDouble()
+                val rawVol = sqrt(varR) * sqrt(252.0) * 100.0
+                if (rawVol.isFinite()) {
+                    vol20Pct = (rawVol * 100.0).roundToInt() / 100.0
+                }
+            }
         }
-        val vol20Pct = if (returns.size >= 2) {
-            val mean = returns.average()
-            val variance = returns.sumOf { (it - mean) * (it - mean) } / (returns.size - 1)
-            sqrt(variance) * sqrt(252.0) * 100.0
-        } else 0.0
 
-        val isDefensive = sma50 < sma200 || vol20Pct > 22.0
-        val status = if (isDefensive) "DEFENSIVE" else "RISK_ON"
-        val exposureScale = if (isDefensive) 0.5 else 1.0
-        val label = if (isDefensive) {
-            when {
-                sma50 < sma200 && vol20Pct > 22.0 -> "defensif (SMA50 < SMA200 + volatilitas > 22%)"
-                sma50 < sma200 -> "defensif (SMA50 < SMA200)"
-                else -> "defensif (volatilitas 20H > 22%)"
+        var status: String
+        var label: String
+        var scale: Double
+        var reason: String
+
+        if (sma50 != null && sma200 != null) {
+            if (lastClose > sma50 && sma50 > sma200) {
+                status = "BULLISH"
+                label = "Pasar Aman"
+                scale = 1.0
+                reason = "IHSG tren naik (di atas SMA50 & SMA200)."
+            } else if (lastClose < sma50 && sma50 < sma200) {
+                status = "BEARISH"
+                label = "Pasar Turun"
+                scale = 0.35
+                reason = "IHSG tren turun — batasi belanja saham."
+            } else {
+                status = "NEUTRAL"
+                label = "Hati-hati"
+                scale = 0.65
+                reason = "IHSG fase transisi — pilih selektif."
+            }
+        } else if (sma50 != null) {
+            if (lastClose >= sma50) {
+                status = "BULLISH"
+                label = "Pasar Aman"
+                scale = 0.85
+                reason = "IHSG di atas SMA50."
+            } else {
+                status = "BEARISH"
+                label = "Pasar Turun"
+                scale = 0.45
+                reason = "IHSG di bawah SMA50."
             }
         } else {
-            "risk-on (SMA50 >= SMA200 & volatilitas terkendali)"
+            status = "NEUTRAL"
+            label = "Data Terbatas"
+            scale = 0.50
+            reason = "Data IHSG belum cukup."
         }
-        val reason = if (isDefensive) {
-            "IHSG dalam mode defensif — ukuran posisi & risiko dipangkas ke 50%"
-        } else {
-            "Tren IHSG kondusif — alokasi risiko normal 100% diperbolehkan"
+
+        if (vol20Pct != null && vol20Pct > 25.0) {
+            scale = (max(0.25, scale * 0.75) * 100.0).roundToInt() / 100.0
+            reason += " Gejolak tinggi (${String.format(Locale.US, "%.1f", vol20Pct)}%)."
         }
 
         return RegimeResponse(
             status = status,
             label = label,
-            exposureScale = exposureScale,
+            exposureScale = scale,
             close = lastClose,
             sma50 = sma50,
             sma200 = sma200,
@@ -1218,7 +1253,7 @@ object LocalAnalyticsEngine {
                 isSyariah = isSyariah,
                 price = null,
                 changePercent = 0.0,
-                verdict = "TUNGGU",
+                verdict = "WAIT",
                 powerScore = 0,
                 rawPower = 0,
                 vetoCapped = false,
@@ -1232,11 +1267,11 @@ object LocalAnalyticsEngine {
                 isSyariah = isSyariah,
                 price = null,
                 changePercent = 0.0,
-                powerScore = PowerScoreDto(pct = 0, rawPower = 0, rating = "NETRAL"),
+                powerScore = PowerScoreDto(pct = 0, rawPower = 0, rating = "NEUTRAL"),
                 cek = CekDto(
-                    verdict = "TUNGGU",
+                    verdict = "WAIT",
                     points = 0,
-                    warnings = listOf("Data histori OHLCV belum tersedia.")
+                    warnings = listOf("Data harga belum tersedia.")
                 ),
                 fundamental = fundamental,
                 candles = emptyList()
@@ -1367,440 +1402,327 @@ object LocalAnalyticsEngine {
         val swingSupport = BeiPricing.roundToBeiFraction(recent20.minOf { it.low }, BeiRoundingMode.FLOOR)
         val swingResistance = BeiPricing.roundToBeiFraction(recent20.maxOf { it.high }, BeiRoundingMode.CEIL)
 
-        val rawEntry = if (lastSma20 != null && lastBar.close > lastSma20) {
-            max(lastSma20, lastBar.close - 0.35 * lastAtr)
-        } else {
-            lastBar.close
-        }
-        val entryPrice = BeiPricing.roundToBeiFraction(rawEntry, BeiRoundingMode.NEAREST)
-        val slPrice = BeiPricing.roundToBeiFraction(
-            (entryPrice - lastAtr).coerceAtLeast(entryPrice * 0.85),
-            BeiRoundingMode.FLOOR
+        // --- STAGE 2: LIVE_EVAL_V1.1 Levels & Net Risk:Reward (Fraksi Tick BEI) ---
+        val liveAtr = atr14.lastOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+            ?: max(lastBar.close * 0.02, 1.0)
+        val entryMa20 = BeiPricing.roundToBeiFraction(lastSma20 ?: lastBar.close, BeiRoundingMode.NEAREST)
+        val entryPrice = BeiPricing.roundToBeiFraction(
+            min(lastBar.close, entryMa20),
+            BeiRoundingMode.NEAREST
         )
-        val tp1Multiplier = when (tradingProfile) {
-            TradingProfile.DEFENSIVE -> 2.3
-            TradingProfile.SWING -> 2.0
-            TradingProfile.AGGRESSIVE -> 1.7
-        }
-        val buyCostAtEntry = entryPrice * (1.0 + BeiPricing.BUY_FEE_RATE)
-        val slProceedsAtSl = slPrice * (1.0 - BeiPricing.SELL_FEE_RATE)
-        val riskAtEntry = (buyCostAtEntry - slProceedsAtSl).coerceAtLeast(0.0)
-        val minTp1ForProfileNetRr = if (riskAtEntry > 0.0) {
-            (buyCostAtEntry + tradingProfile.minNetRiskReward * riskAtEntry) / (1.0 - BeiPricing.SELL_FEE_RATE)
-        } else {
-            entryPrice + tp1Multiplier * lastAtr
-        }
+        val slPrice = BeiPricing.roundToBeiFraction(
+            max(entryPrice - 1.5 * liveAtr, 1.0),
+            BeiRoundingMode.NEAREST
+        )
+        val riskPerShare = max(entryPrice - slPrice, 1.0)
         val tp1Price = BeiPricing.roundToBeiFraction(
-            max(entryPrice + tp1Multiplier * lastAtr, minTp1ForProfileNetRr),
-            BeiRoundingMode.CEIL
+            entryPrice + 2.0 * riskPerShare,
+            BeiRoundingMode.NEAREST
         )
         val tp2Price = BeiPricing.roundToBeiFraction(
-            max(tp1Price + 0.7 * lastAtr, entryPrice + (tp1Multiplier + 0.8) * lastAtr),
-            BeiRoundingMode.CEIL
+            entryPrice + 3.2 * riskPerShare,
+            BeiRoundingMode.NEAREST
         )
-        val bepPrice = BeiPricing.calculateBepPrice(entryPrice)
-        val chandelierStop = computeChandelierExit(bars, lastAtr)
+        val bepPrice = BeiPricing.roundToBeiFraction(
+            entryPrice * 1.005,
+            BeiRoundingMode.NEAREST
+        )
+        val chandelierStop = computeChandelierExit(bars, liveAtr)
         val isFca = BeiPricing.isFcaBoard(board)
         val arbLimitPct = BeiPricing.arbLimitPctForPrice(entryPrice, isFca)
         val arbGapRisk = BeiPricing.isArbGapRisk(entryPrice, slPrice, isFca)
-        val netRrAtEntry = computeNetRrNow(entryPrice, slPrice, tp1Price)
-        val netRrNow = computeNetRrNow(lastBar.close, slPrice, tp1Price)
 
-        val distAtr = abs(lastBar.close - entryPrice) / lastAtr
+        // Net Risk:Reward aktual dengan biaya transaksi BEI all-in 0.40% dari harga sekarang C
+        val netRrNow = if (lastBar.close >= tp1Price || lastBar.close <= slPrice) {
+            0.0
+        } else {
+            val feeAllIn = lastBar.close * 0.004
+            val netReward = (tp1Price - lastBar.close) - feeAllIn
+            val netRisk = (lastBar.close - slPrice) + feeAllIn
+            val rawRr = max(0.0, netReward / max(netRisk, 1e-6))
+            if (rawRr.isFinite()) (rawRr * 100.0).roundToInt() / 100.0 else 0.0
+        }
+
+        val distAtr = abs(lastBar.close - entryMa20) / max(liveAtr, 1e-6)
         val fillProb = when {
-            distAtr <= 0.35 -> "TINGGI"
-            distAtr <= 0.85 -> "SEDANG"
+            distAtr <= 0.75 -> "TINGGI"
+            distAtr <= 1.50 -> "SEDANG"
             else -> "RENDAH"
         }
 
-        val avgValue20d = recent20.map { it.close * it.volume }.average()
+        // --- STAGE 3: LIVE_EVAL_V1.1 Raw Power Score (5 Pilar, Skala 0-100) ---
+        // 3.1 Pilar Tren (MTF) — 25%
+        val weeklyCloses = mutableListOf<Double>()
+        var wi = 0
+        while (wi < closes.size) {
+            weeklyCloses.add(closes[wi])
+            wi += 5
+        }
+        if (weeklyCloses.isEmpty() || weeklyCloses.last() != closes.last()) {
+            weeklyCloses.add(closes.last())
+        }
+        val wSma10 = computeSma(weeklyCloses, 10).lastOrNull()
+        val wTrendUp = wSma10 != null && weeklyCloses.last() > wSma10
+        val dTrendUp = lastSma50 != null && lastBar.close > lastSma50
+        val mtfAlignmentCode = when {
+            wTrendUp && dTrendUp -> "ALIGNED_BULL"
+            !wTrendUp && !dTrendUp -> "ALIGNED_BEAR"
+            else -> "MIXED"
+        }
+        val mtfAlignmentLabel = when (mtfAlignmentCode) {
+            "ALIGNED_BULL" -> "Tren mingguan & harian naik"
+            "ALIGNED_BEAR" -> "Tren mingguan & harian turun"
+            else -> "Tren belum searah"
+        }
+        val liveMultiTimeframe = multiTimeframe.copy(
+            weeklyTrend = if (wTrendUp) "UPTREND" else "DOWNTREND",
+            dailyTrend = if (dTrendUp) "UPTREND" else "DOWNTREND",
+            alignment = mtfAlignmentCode,
+            alignmentLabel = mtfAlignmentLabel
+        )
 
-        // --- Confluence PowerScore + 5-Pillar Engine (0..100 each) ---
-        var score = 0
-        var pillarTrend = 50
-        var pillarMomentum = 50
-        var pillarBandar = 50
-        var pillarFund = fundamental?.scorePct?.coerceIn(0, 100) ?: 50
-        var pillarRisk = 50
-
-        val bullPoints = mutableListOf<String>()
-        val bearPoints = mutableListOf<String>()
-        val vetoReasons = mutableListOf<String>()
-        val warnings = mutableListOf<String>()
-
-        if (lastSma20 != null) {
-            if (lastBar.close >= lastSma20) {
-                score += 14
-                pillarTrend += 14
-                bullPoints.add("Harga di atas SMA20 (${lastSma20.toInt()})")
-            } else {
-                score -= 14
-                pillarTrend -= 16
-                bearPoints.add("Harga masih di bawah SMA20 (${lastSma20.toInt()})")
-            }
+        var trendPillar = when (mtfAlignmentCode) {
+            "ALIGNED_BULL" -> 75
+            "MIXED" -> 50
+            else -> 25
+        }
+        if (lastSma20 != null && lastBar.close > lastSma20) {
+            trendPillar = min(100, trendPillar + 15)
         }
 
-        if (lastSma50 != null && lastSma200 != null) {
-            if (lastBar.close > lastSma50 && lastSma50 > lastSma200) {
-                score += 18
-                pillarTrend += 20
-                bullPoints.add("Uptrend kuat (Close > MA50 > MA200)")
-            } else if (lastBar.close < lastSma50 && lastSma50 < lastSma200) {
-                score -= 30
-                pillarTrend -= 32
-                vetoReasons.add("Falling Knife (Close < MA50 < MA200)")
-                bearPoints.add("Struktur downtrend primer (Close < MA50 < MA200)")
-            }
+        // 3.2 Pilar Momentum — 20%
+        val rsiVal = lastRsi ?: 50.0
+        var momentumPillar = when {
+            rsiVal in 45.0..68.0 -> 75
+            rsiVal >= 35.0 && rsiVal < 45.0 -> 55
+            else -> 40
+        }
+        if ((lastMacdHist ?: 0.0) > 0.0) {
+            momentumPillar = min(100, momentumPillar + 15)
         }
 
-        when (multiTimeframe.alignment) {
-            "BULLISH_ALIGNED" -> {
-                score += 12
-                pillarTrend += 16
-                bullPoints.add("Konfirmasi Multi-Timeframe 1W + 1D searah naik")
-            }
-            "PULLBACK_UPTREND" -> {
-                pillarTrend += 6
-            }
-            "COUNTER_TREND" -> {
-                score -= 8
-                pillarTrend -= 10
-                warnings.add("Rebound 1D masih melawan tren turun mingguan (1W)")
-            }
-            "BEARISH_ALIGNED" -> {
-                score -= 12
-                pillarTrend -= 18
-                bearPoints.add("Tren mingguan (1W) dan harian (1D) searah turun")
-            }
+        // 3.3 Pilar Bandar / Volume — 20% (CMF20 & Up/Down Vol Ratio)
+        var mfvSum20 = 0.0
+        var vSum20 = 0.0
+        var upVol20 = 0.0
+        var downVol20 = 0.0
+        recent20.forEach { b ->
+            val rng = b.high - b.low
+            val mfm = if (rng > 0.0) ((b.close - b.low) - (b.high - b.close)) / rng else 0.0
+            mfvSum20 += mfm * b.volume.toDouble()
+            vSum20 += b.volume.toDouble()
+            if (b.close >= b.open) upVol20 += b.volume.toDouble() else downVol20 += b.volume.toDouble()
         }
-
-        if (multiTimeframe.divergence == "BULLISH_DIVERGENCE") {
-            score += 8
-            pillarMomentum += 14
-            bullPoints.add("Terdeteksi Bullish RSI Divergence (konfirmasi 2-bar)")
-        } else if (multiTimeframe.divergence == "BEARISH_DIVERGENCE") {
-            score -= 8
-            pillarMomentum -= 14
-            warnings.add("Terdeteksi Bearish RSI Divergence (waspada pembalikan)")
+        val cmf20Live = if (vSum20 > 0.0) mfvSum20 / vSum20 else 0.0
+        val udRatioLive = upVol20 / max(downVol20, 1.0)
+        val (bandarPhaseLive, bandarPillar, bandarNoteLive) = when {
+            cmf20Live > 0.05 && udRatioLive >= 1.15 ->
+                Triple("AKUMULASI", 80, "Dana masuk dominan (akumulasi).")
+            cmf20Live < -0.05 && udRatioLive < 0.90 ->
+                Triple("DISTRIBUSI", 30, "Tekanan jual dominan (distribusi).")
+            else ->
+                Triple("NETRAL", 55, "Volume beli dan jual seimbang.")
         }
+        val liveBandarmologi = bandarmologi.copy(
+            phase = bandarPhaseLive,
+            cmf20 = cmf20Live,
+            upDownVolRatio = udRatioLive,
+            summaryNote = bandarNoteLive
+        )
 
-        if (lastAdx != null && lastPlusDi != null && lastMinusDi != null) {
-            if (lastAdx >= 25.0 && lastPlusDi > lastMinusDi) {
-                score += 8
-                pillarTrend += 10
-                bullPoints.add("ADX14 kuat di ${String.format(Locale.US, "%.1f", lastAdx)} (+DI > -DI)")
-            } else if (lastAdx >= 25.0 && lastMinusDi > lastPlusDi) {
-                score -= 8
-                pillarTrend -= 12
-                bearPoints.add("ADX14 downtrend dominan (-DI > +DI)")
-            }
-        }
+        // 3.4 Pilar Fundamental — 15% (skala 20-100; jika kosong dinormalisasi / 0.85)
+        val hasFundData = fundamental != null && listOf(
+            fundamental.roePct,
+            fundamental.per,
+            fundamental.pbv,
+            fundamental.dividendYieldPct,
+            fundamental.npmPct,
+            fundamental.derRatio,
+            fundamental.fcfYieldPct
+        ).any { it != null && it.isFinite() }
 
-        val rsiOverbought = lastRsi != null && lastRsi >= 70.0
-        if (lastRsi != null) {
-            when {
-                lastRsi in 45.0..65.0 -> {
-                    score += 12
-                    pillarMomentum += 14
-                    bullPoints.add("RSI14 sehat di ${String.format(Locale.US, "%.1f", lastRsi)}")
-                }
-                lastRsi >= 70.0 -> {
-                    val isExtreme = lastRsi > 78.0
-                    score -= if (isExtreme) 15 else 10
-                    pillarMomentum -= if (isExtreme) 20 else 14
-                    val label = if (isExtreme) "Overbought Ekstrem" else "Overbought"
-                    vetoReasons.add("$label (RSI14 ${String.format(Locale.US, "%.1f", lastRsi)})")
-                    warnings.add("RSI sudah jenuh beli (>=70), rawan koreksi jangka pendek")
-                }
-                lastRsi < 32.0 -> {
-                    score -= 8
-                    pillarMomentum -= 12
-                    bearPoints.add("Momentum lemah (RSI14 ${String.format(Locale.US, "%.1f", lastRsi)})")
+        val fundPillarOpt: Int? = if (hasFundData) {
+            var scoreF = 50
+            fundamental.roePct?.takeIf { it.isFinite() }?.let { roe ->
+                scoreF += when {
+                    roe < 0.0 -> -18
+                    roe < 5.0 -> -5
+                    roe >= 20.0 -> 18
+                    roe >= 12.0 -> 12
+                    else -> 0
                 }
             }
-        }
-
-        val stochOverbought = lastStochK != null && lastStochK >= 80.0
-        if (stochOverbought) {
-            pillarMomentum -= 10
-            warnings.add("Stochastic jenuh beli (%K >= 80), rawan koreksi jangka pendek")
-        }
-
-        if (lastMacdHist != null) {
-            if (lastMacdHist > 0.0 && (prevMacdHist == null || lastMacdHist >= prevMacdHist)) {
-                score += 12
-                pillarMomentum += 14
-                bullPoints.add("MACD Histogram positif & menguat")
-            } else if (lastMacdHist < 0.0) {
-                score -= 10
-                pillarMomentum -= 12
-                bearPoints.add("MACD Histogram masih negatif")
-            }
-        }
-
-        if (candlePattern != null) {
-            if (candleBias == "BULLISH") {
-                score += 6
-                pillarMomentum += 10
-                bullPoints.add("Pola candlestick: $candlePattern")
-            } else if (candleBias == "BEARISH") {
-                score -= 6
-                pillarMomentum -= 10
-                bearPoints.add("Pola candlestick bearish: $candlePattern")
-            }
-        }
-
-        if (isBbSqueeze) {
-            bullPoints.add("Bollinger Squeeze terdeteksi (volatilitas menyempit, siap ekspansi)")
-        }
-
-        when (bandarmologi.phase) {
-            "AKUMULASI" -> {
-                score += 10
-                pillarBandar += 24
-                bullPoints.add("Bandarmologi Proxy: Fase Akumulasi (CMF ${BeiPricing.formatDecimal(bandarmologi.cmf20)})")
-            }
-            "DISTRIBUSI" -> {
-                score -= 10
-                pillarBandar -= 24
-                bearPoints.add("Bandarmologi Proxy: Fase Distribusi (di bawah VWAP / CMF negatif)")
-            }
-        }
-
-        if (volRatio >= 1.2 && changePct > 0.0) {
-            score += 8
-            pillarBandar += 12
-            bullPoints.add("Lonjakan volume ${String.format(Locale.US, "%.1fx", volRatio)} rata-rata 20H")
-        }
-
-        if (rsIhsg20d != null) {
-            if (rsIhsg20d > 2.0) {
-                score += 10
-                pillarMomentum += 12
-                bullPoints.add("Outperform IHSG 20H (${BeiPricing.formatPercent(rsIhsg20d)})")
-            } else if (rsIhsg20d < -5.0) {
-                score -= 8
-                pillarMomentum -= 10
-                bearPoints.add("Underperform IHSG 20H (${BeiPricing.formatPercent(rsIhsg20d)})")
-            }
-        }
-
-        if (poc60d != null && lastBar.close >= poc60d) {
-            score += 6
-            pillarBandar += 10
-            bullPoints.add("Bertahan di atas POC 60H (${poc60d.toInt()})")
-        } else if (poc60d != null) {
-            pillarBandar -= 8
-        }
-
-        // Fundamental & Value-Trap forensic check
-        var valueTrapDetected = false
-        fundamental?.let { f ->
-            if (f.per != null && f.per in 0.1..8.0 &&
-                ((f.roePct != null && f.roePct < 3.0) || (f.fcfYieldPct != null && f.fcfYieldPct < 0.0))
-            ) {
-                valueTrapDetected = true
-                pillarFund -= 18
-                warnings.add("Indikasi Value Trap (PER rendah ${BeiPricing.formatDecimal(f.per, "x")} dengan ROE/FCF lemah)")
-            }
-            f.scorePct?.let { fScore ->
-                val fundWeightBonus = when (tradingProfile) {
-                    TradingProfile.DEFENSIVE -> 12
-                    TradingProfile.SWING -> 8
-                    TradingProfile.AGGRESSIVE -> 4
-                }
-                if (fScore >= 65 && !valueTrapDetected) {
-                    score += fundWeightBonus
-                    bullPoints.add("Skor fundamental kuat ($fScore/100)")
-                } else if (fScore < 30 || valueTrapDetected) {
-                    score -= 6
-                    bearPoints.add("Skor fundamental lemah ($fScore/100)")
+            fundamental.per?.takeIf { it.isFinite() }?.let { per ->
+                scoreF += when {
+                    per < 0.0 -> -15
+                    per > 40.0 -> -12
+                    per > 25.0 -> -5
+                    per > 0.0 && per <= 15.0 -> 14
+                    per > 15.0 && per <= 20.0 -> 5
+                    else -> 0
                 }
             }
-        }
-
-        val idxSector = IdxIcSector.fromRawSector(sector)
-        val piotroskiInputCount = countPiotroskiCriteriaWithInputs(fundamental, idxSector)
-        val qualityReport = if (piotroskiInputCount >= 4) {
-            runCatching {
-                InstitutionalQuantEngine.evaluateFundamentalQuality(
-                    fundamental,
-                    idxSector
-                )
-            }.getOrNull()
+            fundamental.pbv?.takeIf { it.isFinite() }?.let { pbv ->
+                scoreF += when {
+                    pbv > 5.0 -> -10
+                    pbv > 0.0 && pbv <= 1.5 -> 10
+                    pbv > 1.5 && pbv <= 2.5 -> 4
+                    else -> 0
+                }
+            }
+            fundamental.derRatio?.takeIf { it.isFinite() }?.let { der ->
+                scoreF += when {
+                    der > 2.0 -> -10
+                    der >= 0.0 && der <= 0.8 -> 8
+                    else -> 0
+                }
+            }
+            fundamental.dividendYieldPct?.takeIf { it.isFinite() }?.let { dy ->
+                scoreF += when {
+                    dy >= 5.0 -> 10
+                    dy >= 3.0 -> 7
+                    else -> 0
+                }
+            }
+            scoreF.coerceIn(20, 100)
         } else null
-        val weakPiotroskiScore = qualityReport
-            ?.takeIf { it.piotroskiCriteria.isNotEmpty() && it.piotroskiFScore <= 2 }
-            ?.piotroskiFScore
-        val weakPiotroski = weakPiotroskiScore != null
-        if (weakPiotroskiScore != null) {
-            score -= 12
-            pillarFund -= 20
-            vetoReasons.add("Fundamental Lemah (Piotroski F-Score $weakPiotroskiScore/9)")
-            bearPoints.add("Kualitas fundamental lemah (Piotroski F-Score $weakPiotroskiScore/9)")
+
+        // 3.5 Pilar Risk:Reward — 20%
+        val rrPillar = when {
+            netRrNow >= 2.0 -> 85
+            netRrNow >= 1.5 -> 65
+            else -> 40
         }
 
-        // Strict price-vs-zone gate: evaluate setup net R:R at entryPrice while enforcing chase/TP1/SL bounds at current close
-        val priceAboveEntryZone = entryPrice > 0.0 && lastBar.close > entryPrice * 1.02
-        val priceAtOrAboveTp1 = tp1Price > 0.0 && lastBar.close >= tp1Price
-        val priceAtOrBelowSl = slPrice > 0.0 && lastBar.close <= slPrice
-        val rrSetupInsufficient = netRrAtEntry < tradingProfile.minNetRiskReward
-        val rrNowBroken = netRrNow <= 0.0
-        val priceVsZoneViolated = priceAboveEntryZone || priceAtOrAboveTp1 || priceAtOrBelowSl || rrSetupInsufficient || rrNowBroken
-        val effectiveNetRr = when {
-            priceAtOrAboveTp1 || priceAtOrBelowSl -> 0.0
-            priceAboveEntryZone -> netRrNow
-            else -> netRrAtEntry
-        }
-
-        // Risk/Reward & Backtest Expectancy pillar
-        if (!rrSetupInsufficient && !rrNowBroken && !priceAboveEntryZone && !priceAtOrAboveTp1 && !priceAtOrBelowSl) {
-            pillarRisk += 22
-            bullPoints.add("R:R rencana bersih layak (${BeiPricing.formatDecimal(effectiveNetRr)}x net fee BEI)")
-        } else if (effectiveNetRr > 0.0) {
-            pillarRisk -= 16
-            warnings.add("R:R aktual bersih (${BeiPricing.formatDecimal(effectiveNetRr)}x) di bawah standar profil ${tradingProfile.label} (${tradingProfile.minNetRiskReward}x)")
+        val rawPowerScore = if (fundPillarOpt != null) {
+            (0.25 * trendPillar +
+                0.20 * momentumPillar +
+                0.20 * bandarPillar +
+                0.15 * fundPillarOpt +
+                0.20 * rrPillar).roundToInt().coerceIn(0, 100)
         } else {
-            pillarRisk -= 25
+            ((0.25 * trendPillar +
+                0.20 * momentumPillar +
+                0.20 * bandarPillar +
+                0.20 * rrPillar) / 0.85).roundToInt().coerceIn(0, 100)
         }
 
-        if (priceVsZoneViolated) {
-            vetoReasons.add("Harga di atas zona beli / R:R aktual kurang dari batas profil")
-            if (priceAtOrAboveTp1) {
-                warnings.add("Harga saat ini (${BeiPricing.formatPriceIdr(lastBar.close)}) sudah menyentuh/melewati TP1 (${BeiPricing.formatPriceIdr(tp1Price)})")
-            } else if (priceAtOrBelowSl) {
-                warnings.add("Harga saat ini (${BeiPricing.formatPriceIdr(lastBar.close)}) sudah menyentuh/di bawah Stop Loss (${BeiPricing.formatPriceIdr(slPrice)})")
-            } else if (priceAboveEntryZone) {
-                warnings.add("Harga saat ini (${BeiPricing.formatPriceIdr(lastBar.close)}) >2% di atas zona beli (${BeiPricing.formatPriceIdr(entryPrice)})")
-            }
-        }
-
-        backtest.expectancyPct?.let { exp ->
-            if (backtest.totalTrades >= 3) {
-                if (exp > 0.5) pillarRisk += 14
-                else if (exp < -0.5) {
-                    pillarRisk -= 12
-                    warnings.add("Expectancy backtest historis negatif (${BeiPricing.formatPercent(exp)}/trade)")
-                }
-            }
-        }
-
-        if (avgValue20d < 500_000_000.0) {
-            pillarRisk -= 25
-            vetoReasons.add("Likuiditas Rendah (<Rp500 Jt/hari)")
-            warnings.add("Rata-rata nilai transaksi 20H tipis (<Rp500 juta/hari)")
-        } else if (avgValue20d >= 5_000_000_000.0) {
-            pillarRisk += 10
-        }
-
-        if (arbGapRisk) {
-            pillarRisk -= 14
-            val boardLabel = if (isFca) "FCA ${arbLimitPct.toInt()}%" else "ARB BEI ${arbLimitPct.toInt()}%"
-            warnings.add("Jarak Entry ke SL mendekati batas $boardLabel — risiko gap lock tinggi")
-        }
-
-        if (!isSyariah) {
-            warnings.add("Non-Syariah (di luar daftar DES OJK yang dibundel)")
-        }
-
-        val finalTrendPillar = pillarTrend.coerceIn(0, 100)
-        val finalMomentumPillar = pillarMomentum.coerceIn(0, 100)
-        val finalBandarPillar = pillarBandar.coerceIn(0, 100)
-        val finalFundPillar = pillarFund.coerceIn(0, 100)
-        val finalRiskPillar = pillarRisk.coerceIn(0, 100)
-
-        val weightedPillarAvg = when (tradingProfile) {
-            TradingProfile.DEFENSIVE -> (finalTrendPillar * 0.30 + finalFundPillar * 0.25 + finalRiskPillar * 0.25 + finalBandarPillar * 0.12 + finalMomentumPillar * 0.08)
-            TradingProfile.SWING -> (finalTrendPillar * 0.25 + finalMomentumPillar * 0.20 + finalBandarPillar * 0.20 + finalRiskPillar * 0.20 + finalFundPillar * 0.15)
-            TradingProfile.AGGRESSIVE -> (finalMomentumPillar * 0.30 + finalBandarPillar * 0.25 + finalTrendPillar * 0.20 + finalRiskPillar * 0.15 + finalFundPillar * 0.10)
-        }
-        // Shift composite score gently toward the active trading profile's weighted 5-pillar view
-        val profileAdjustedScore = (score * 0.70 + ((weightedPillarAvg - 50.0) * 2.0) * 0.30).toInt()
-
+        val finalFundPillar = fundPillarOpt ?: 50
         val dominantPillar = listOf(
-            "Tren & MTF" to finalTrendPillar,
-            "Momentum" to finalMomentumPillar,
-            "Bandarmologi" to finalBandarPillar,
+            "Tren" to trendPillar,
+            "Momentum" to momentumPillar,
+            "Volume" to bandarPillar,
             "Fundamental" to finalFundPillar,
-            "Risk/Reward" to finalRiskPillar
+            "Untung-Rugi" to rrPillar
         ).maxByOrNull { it.second }?.first
 
         val pillarScoresDto = PillarScoresDto(
-            trendMtf = finalTrendPillar,
-            momentum = finalMomentumPillar,
-            bandarmologi = finalBandarPillar,
+            trendMtf = trendPillar,
+            momentum = momentumPillar,
+            bandarmologi = bandarPillar,
             fundamental = finalFundPillar,
-            riskReward = finalRiskPillar,
+            riskReward = rrPillar,
             profileName = tradingProfile.name,
             dominantSignal = dominantPillar
         )
 
-        val rawPowerScore = profileAdjustedScore.coerceIn(-100, 100)
-        val hasHardVeto = vetoReasons.isNotEmpty()
+        // --- STAGE 4: 7 Filter Veto Keras & Penentuan Sinyal Akhir (LIVE_EVAL_V1.1) ---
+        val vetoReasons = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
+        val bullPoints = mutableListOf<String>()
+        val bearPoints = mutableListOf<String>()
 
-        val isDefensiveOrBearishRegime = regimeStatus.equals("DEFENSIVE", ignoreCase = true) ||
-            regimeStatus.equals("BEARISH", ignoreCase = true) ||
-            regimeStatus.equals("RISK_OFF", ignoreCase = true) ||
-            regimeStatus.equals("RISK-OFF", ignoreCase = true)
-        val minBuyScore = if (isDefensiveOrBearishRegime) {
-            tradingProfile.minPowerScoreDefensive
-        } else {
-            tradingProfile.minPowerScoreRiskOn
+        // Veto 1 & 2: Harga vs Target / Zona Beli
+        if (lastBar.close >= tp1Price) {
+            vetoReasons.add("Sudah capai target (TP1)")
+        } else if (lastBar.close > entryPrice * 1.02) {
+            vetoReasons.add("Harga kelewat jauh (>2%)")
         }
-        val defensiveCounterTrendBlocked = isDefensiveOrBearishRegime &&
-            (multiTimeframe.weeklyTrend.equals("BEARISH", ignoreCase = true) ||
-                multiTimeframe.weeklyTrend.equals("DOWNTREND", ignoreCase = true) ||
-                multiTimeframe.alignment.equals("BEARISH_ALIGNED", ignoreCase = true) ||
-                multiTimeframe.alignment.equals("ALIGNED_BEAR", ignoreCase = true) ||
-                multiTimeframe.alignment.equals("COUNTER_TREND", ignoreCase = true))
-        if (defensiveCounterTrendBlocked) {
-            warnings.add("Rezim pasar ${regimeStatus.uppercase(Locale.US)} — sinyal beli counter-trend ditahan")
+        // Veto 3: Net R:R aktual < 1.2
+        if (netRrNow < 1.2) {
+            vetoReasons.add("Rasio untung-rugi kecil (<1.2x)")
         }
-        val rrOkForProfile = !rrSetupInsufficient && !rrNowBroken
-        val wouldQualifyInRiskOn = !hasHardVeto &&
-            !priceVsZoneViolated &&
-            !rsiOverbought &&
-            !stochOverbought &&
-            !weakPiotroski &&
-            rrOkForProfile &&
-            rawPowerScore >= tradingProfile.minPowerScoreRiskOn
-        val blockedByRegime = isDefensiveOrBearishRegime &&
-            wouldQualifyInRiskOn &&
-            (defensiveCounterTrendBlocked || rawPowerScore < minBuyScore)
-        if (blockedByRegime) {
-            vetoReasons.add(buildRegimeVetoReason(regimeStatus))
+        // Veto 4: RSI14 >= 70 (overbought)
+        if (rsiVal >= 70.0) {
+            vetoReasons.add("Harga terlalu panas (RSI ${String.format(Locale.US, "%.0f", rsiVal)})")
+        }
+        // Veto 5: Falling Knife (Close < SMA50 < SMA200)
+        val isFallingKnife = lastSma50 != null && lastSma200 != null &&
+            lastBar.close < lastSma50 && lastSma50 < lastSma200
+        if (isFallingKnife) {
+            vetoReasons.add("Tren turun tajam (Falling Knife)")
+        }
+        // Veto 6: Likuiditas rendah (< Rp500 juta/hari)
+        val avgValue20d = if (recent20.isNotEmpty()) {
+            recent20.sumOf { it.close * it.volume.toDouble() } / recent20.size.toDouble()
+        } else 0.0
+        val isLowLiquidity = vSum20 > 0.0 && avgValue20d < 500_000_000.0
+        if (isLowLiquidity) {
+            vetoReasons.add("Transaksi sepi (<Rp500 jt/hari)")
+        }
+        // Veto 7: Rezim IHSG Defensif (BEARISH / DEFENSIVE / RISK_OFF)
+        val regNorm = regimeStatus.trim().uppercase(Locale.US)
+        val isDefensiveOrBearishRegime = regNorm == "BEARISH" ||
+            regNorm == "DEFENSIVE" ||
+            regNorm == "RISK_OFF" ||
+            regNorm == "RISK-OFF"
+        if (isDefensiveOrBearishRegime) {
+            vetoReasons.add("Pasar IHSG sedang turun — tahan beli")
         }
 
         val vetoCapped = vetoReasons.isNotEmpty()
-        val finalPowerScore = when {
-            hasHardVeto -> rawPowerScore.coerceIn(-100, 35)
-            blockedByRegime -> rawPowerScore.coerceIn(-100, 59)
-            else -> rawPowerScore
+        val finalPowerScore = if (vetoCapped) min(rawPowerScore, 59) else rawPowerScore
+
+        var (verdict, rating) = when {
+            finalPowerScore >= 75 -> "BUY" to "STRONG"
+            finalPowerScore >= 60 -> "ACCUMULATE" to "GOOD"
+            finalPowerScore >= 45 -> "WAIT" to "NEUTRAL"
+            else -> "AVOID" to "WEAK"
+        }
+        if (vetoCapped && (verdict == "BUY" || verdict == "ACCUMULATE")) {
+            verdict = "WAIT"
+            rating = "NEUTRAL"
+        }
+        if (syariahOnly && !isSyariah && (verdict == "BUY" || verdict == "ACCUMULATE")) {
+            verdict = "WAIT"
+            rating = "NEUTRAL"
         }
 
-        val rating = when {
-            finalPowerScore >= 60 -> "KUAT"
-            finalPowerScore >= 25 -> "MODERAT"
-            finalPowerScore >= -10 -> "NETRAL"
-            else -> "LEMAH"
+        // --- STAGE 6: Lapisan Kalibrasi Triple-Barrier (20H, non-veto) ---
+        val tripleBarrier = TripleBarrierForecastEngine.evaluate(
+            bars = bars,
+            entryPrice = entryPrice,
+            stopLoss = slPrice,
+            takeProfit1 = tp1Price,
+            currentAtr = liveAtr
+        )
+
+        // Concise beginner-friendly points & soft warnings
+        warnings.addAll(vetoReasons)
+        if (tripleBarrier.rawSampleCount >= 10 && tripleBarrier.expectedR < -0.10) {
+            warnings.add(
+                "Peluang historis 20H negatif (${String.format(Locale.US, "%+.2fR", tripleBarrier.expectedR)})"
+            )
+        }
+        if (lastStochK != null && lastStochK >= 80.0) {
+            warnings.add("Stochastic jenuh beli (%K >= 80)")
+        }
+        if (arbGapRisk) {
+            warnings.add("Jarak batas rugi dekat batas ARB")
+        }
+        if (!isSyariah) {
+            warnings.add("Non-Syariah")
         }
 
-        val canEmitLayak = !vetoCapped &&
-            !priceVsZoneViolated &&
-            !rsiOverbought &&
-            !stochOverbought &&
-            !weakPiotroski &&
-            !defensiveCounterTrendBlocked &&
-            rrOkForProfile &&
-            finalPowerScore >= minBuyScore
+        if (mtfAlignmentCode == "ALIGNED_BULL") bullPoints.add("Tren mingguan & harian naik")
+        if (bandarPhaseLive == "AKUMULASI") bullPoints.add("Dana masuk dominan (akumulasi)")
+        if ((lastMacdHist ?: 0.0) > 0.0) bullPoints.add("Momentum mulai menguat")
+        if (netRrNow >= 1.5) bullPoints.add("Untung-rugi sepadan (${BeiPricing.formatDecimal(netRrNow)}x)")
+        if (rsIhsg20d != null && rsIhsg20d > 2.0) bullPoints.add("Lebih kuat dari IHSG (${BeiPricing.formatPercent(rsIhsg20d)})")
 
-        val verdict = when {
-            syariahOnly && !isSyariah -> if (finalPowerScore < 0 || hasHardVeto) "HINDARI" else "TUNGGU"
-            vetoReasons.any { it.contains("Falling Knife", ignoreCase = true) || it.contains("Likuiditas", ignoreCase = true) } -> "HINDARI"
-            finalPowerScore <= -15 -> "HINDARI"
-            canEmitLayak -> "LAYAK"
-            else -> "TUNGGU"
-        }
+        if (!dTrendUp) bearPoints.add("Harga masih di bawah SMA50")
+        if (bandarPhaseLive == "DISTRIBUSI") bearPoints.add("Tekanan jual dominan")
+        if (isFallingKnife) bearPoints.add("Tren turun tajam")
 
         val isIntraday = detectIsIntradayBar(lastBar.timestamp, nowMillis)
         val asOf = lastBar.timestamp
@@ -1824,8 +1746,12 @@ object LocalAnalyticsEngine {
             stopLoss = slPrice,
             takeProfit1 = tp1Price,
             rsIhsg20d = rsIhsg20d,
-            netRiskReward = effectiveNetRr,
-            candlePattern = candlePattern
+            netRiskReward = netRrNow,
+            candlePattern = candlePattern,
+            probTpPct = tripleBarrier.probTpPct,
+            probSlPct = tripleBarrier.probSlPct,
+            expectedR = tripleBarrier.expectedR,
+            sparklinePrices = closes.takeLast(20)
         )
 
         val detailResponse = StockDetailResponse(
@@ -1851,7 +1777,7 @@ object LocalAnalyticsEngine {
             distFrom52wHighPct = distFrom52wHighPct,
             cek = CekDto(
                 verdict = verdict,
-                points = (bullPoints.size - bearPoints.size),
+                points = finalPowerScore,
                 bullPoints = bullPoints,
                 bearPoints = bearPoints,
                 warnings = warnings
@@ -1866,7 +1792,7 @@ object LocalAnalyticsEngine {
                 tp2 = tp2Price,
                 bepAfterTp1 = bepPrice,
                 trailingStopChandelier = chandelierStop,
-                netRiskRewardRatio = effectiveNetRr,
+                netRiskRewardRatio = netRrNow,
                 arbLimitPct = arbLimitPct,
                 arbGapRisk = arbGapRisk,
                 entryFillOdds = EntryFillOddsDto(
@@ -1874,12 +1800,13 @@ object LocalAnalyticsEngine {
                     distAtr = distAtr,
                     probability = fillProb,
                     expiryDays = 5
-                )
+                ),
+                tripleBarrier = tripleBarrier.toDto()
             ),
             fundamental = fundamental,
-            multiTimeframe = multiTimeframe,
+            multiTimeframe = liveMultiTimeframe,
             oscillators = oscillatorsDto,
-            bandarmologi = bandarmologi,
+            bandarmologi = liveBandarmologi,
             backtest = backtest,
             candles = candleDtos
         )

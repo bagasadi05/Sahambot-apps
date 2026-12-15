@@ -1,8 +1,8 @@
 # SahamBot Pro — Project Handoff & Engineering Rules (Antigravity Cloud)
 
 ## 1. Overview
-- **Android App**: Native Kotlin + Jetpack Compose (Material 3, Obsidian Dark theme), `applicationId = "com.aistudio.sahambot.kxmpzq"`, currently **v20.3 (`versionCode = 27`)**.
-- **Backend**: FastAPI IDX/BEI proxy & Alpha Research Engine (`backend/`, Docker image `sahambot-backend:2.0.0`) deployed live on `rambutan:~/code/sahambot/backend` with persistent SQLite volume (`/app/data/alpha.db`).
+- **Android App**: Native Kotlin + Jetpack Compose (Material 3, Obsidian Dark & Clean Light themes), `applicationId = "com.aistudio.sahambot.kxmpzq"`, currently **v23.14 (`versionCode = 54`)**. Zero root `.env` secrets required (cloud AI uses Firebase AI Logic + App Check).
+- **Backend**: FastAPI IDX/BEI proxy & Alpha Research Engine (`backend/`, Docker image `sahambot-backend:2.0.0`, env template in `backend/.env.example`) deployed live on `rambutan:~/code/sahambot/backend` with persistent SQLite volume (`/app/data/alpha.db`).
 
 ## 2. Hard Rule — Frozen `v1` Scoring Engine
 - **`backend/providers.py` is formally FROZEN (`LIVE_EVAL_V1.1`)** until ~22 January 2027 (Target 1: 300 effective mature signals; Target 2: 150 effective mature BUY/ACCUM signals).

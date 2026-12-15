@@ -32,7 +32,15 @@ import kotlinx.coroutines.withContext
 object GoogleAuthManager {
     private const val TAG = "Auth"
 
-    fun authStateFlow(auth: FirebaseAuth = Firebase.auth): Flow<FirebaseUser?> = callbackFlow {
+    private fun firebaseAuthOrNull(): FirebaseAuth? =
+        runCatching { Firebase.auth }.getOrNull()
+
+    fun authStateFlow(auth: FirebaseAuth? = firebaseAuthOrNull()): Flow<FirebaseUser?> = callbackFlow {
+        if (auth == null) {
+            trySend(null)
+            awaitClose { }
+            return@callbackFlow
+        }
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             trySend(firebaseAuth.currentUser)
         }
@@ -63,7 +71,11 @@ object GoogleAuthManager {
         onAuthSuccess: (FirebaseUser) -> Unit,
         onUnauthenticated: () -> Unit
     ) {
-        val existing = Firebase.auth.currentUser
+        val auth = firebaseAuthOrNull() ?: run {
+            onUnauthenticated()
+            return
+        }
+        val existing = auth.currentUser
         if (existing != null) {
             onAuthSuccess(existing)
             return
@@ -92,7 +104,7 @@ object GoogleAuthManager {
                 val cred = credentialManager.getCredential(activity, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    val authResult = Firebase.auth
+                    val authResult = auth
                         .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
                         .await()
                     val user = authResult.user
@@ -119,6 +131,11 @@ object GoogleAuthManager {
         onAuthError: (String) -> Unit,
         onAuthCancelled: () -> Unit = {}
     ) {
+        val auth = firebaseAuthOrNull()
+        if (auth == null) {
+            onAuthError("Konfigurasi Firebase belum aktif pada build ini.")
+            return
+        }
         val clientId = resolveDefaultWebClientId(context)
         if (clientId == null) {
             onAuthError("Konfigurasi Google Sign-In belum tersedia (default_web_client_id tidak ditemukan).")
@@ -144,7 +161,7 @@ object GoogleAuthManager {
                 val cred = credentialManager.getCredential(activity, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    val result = Firebase.auth
+                    val result = auth
                         .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
                         .await()
                     val user = result.user
@@ -185,7 +202,7 @@ object GoogleAuthManager {
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to clear credential state: ${e.message}")
                 } finally {
-                    Firebase.auth.signOut()
+                    runCatching { firebaseAuthOrNull()?.signOut() }
                     onSignOutComplete()
                 }
             }

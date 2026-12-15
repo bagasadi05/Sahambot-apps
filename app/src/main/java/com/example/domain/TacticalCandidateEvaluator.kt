@@ -33,7 +33,7 @@ data class TacticalEvaluationSummary(
 ) {
     companion object {
         const val DEFAULT_DISCLAIMER =
-            "Mode Taktis Risk-Off bukan sinyal BUY reguler. Verdict asli tetap WAIT. Gunakan ukuran 25-50% lot normal dan disiplin Stop Loss ketat."
+            "Beli Berisiko (Pasar Turun): pakai 25–50% lot normal dan disiplin batas rugi ketat."
         val EMPTY = TacticalEvaluationSummary()
     }
 }
@@ -63,6 +63,7 @@ object TacticalCandidateEvaluator {
                 upper.contains("RISK-OFF") ||
                 upper.contains("DEFENSIVE") ||
                 upper.contains("DEFENSIF") ||
+                upper.contains("PASAR TURUN") ||
                 upper.contains("CRASH")
         }
     }
@@ -78,7 +79,8 @@ object TacticalCandidateEvaluator {
             norm.contains("defensive") ||
             norm.contains("risk-off") ||
             norm.contains("risk_off") ||
-            norm.contains("tahan beli")
+            norm.contains("tahan beli") ||
+            norm.contains("turun")
         return mentionsRegime && mentionsRiskOff
     }
 

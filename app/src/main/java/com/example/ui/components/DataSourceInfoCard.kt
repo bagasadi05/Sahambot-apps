@@ -132,7 +132,7 @@ fun DataSourceInfoCard(
         append(if (showDelayBadge) "Jeda ±15 mnt" else beiSession.label)
     }
 
-    val chevronRotation by animateFloatAsState(
+    val chevronRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = spring(),
         label = "data_source_chevron"
@@ -241,7 +241,7 @@ fun DataSourceInfoCard(
                     modifier = Modifier
                         .padding(end = 6.dp)
                         .size(20.dp)
-                        .graphicsLayer { rotationZ = chevronRotation }
+                        .graphicsLayer { rotationZ = chevronRotationState.value }
                 )
             }
 

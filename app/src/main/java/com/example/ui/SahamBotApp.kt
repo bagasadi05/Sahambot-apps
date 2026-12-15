@@ -5,6 +5,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -88,6 +90,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -600,7 +603,8 @@ fun SahamBotApp(
                                             enteringDetail = !isSettings && nextTab == MainTab.ANALYSIS && prevTab != MainTab.ANALYSIS,
                                             exitingDetail = !wasSettings && prevTab == MainTab.ANALYSIS && nextTab != MainTab.ANALYSIS,
                                             enteringSettings = isSettings && !wasSettings,
-                                            exitingSettings = !isSettings && wasSettings
+                                            exitingSettings = !isSettings && wasSettings,
+                                            tabDirection = nextTab.ordinal.compareTo(prevTab.ordinal)
                                         )
                                     },
                                     label = "expanded_content_transition",
@@ -784,6 +788,16 @@ fun SahamBotApp(
                                     ) {
                                         MainTab.entries.forEach { tab ->
                                             val selected = currentTab == tab
+                                            val iconScale by animateFloatAsState(
+                                                targetValue = if (selected) 1.12f else 1f,
+                                                animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f),
+                                                label = "nav_icon_scale_${tab.name}"
+                                            )
+                                            val iconLiftPx by animateFloatAsState(
+                                                targetValue = if (selected) -2.5f else 0f,
+                                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                                                label = "nav_icon_lift_${tab.name}"
+                                            )
                                             NavigationBarItem(
                                                 selected = selected,
                                                 onClick = {
@@ -796,7 +810,13 @@ fun SahamBotApp(
                                                     Icon(
                                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                                         contentDescription = tab.label,
-                                                        modifier = Modifier.size(22.dp)
+                                                        modifier = Modifier
+                                                            .size(22.dp)
+                                                            .graphicsLayer {
+                                                                scaleX = iconScale
+                                                                scaleY = iconScale
+                                                                translationY = iconLiftPx
+                                                            }
                                                     )
                                                 },
                                                 label = {
@@ -856,7 +876,8 @@ fun SahamBotApp(
                                                 enteringDetail = !isSettings && nextTab == MainTab.ANALYSIS && prevTab != MainTab.ANALYSIS,
                                                 exitingDetail = !wasSettings && prevTab == MainTab.ANALYSIS && nextTab != MainTab.ANALYSIS,
                                                 enteringSettings = isSettings && !wasSettings,
-                                                exitingSettings = !isSettings && wasSettings
+                                                exitingSettings = !isSettings && wasSettings,
+                                                tabDirection = nextTab.ordinal.compareTo(prevTab.ordinal)
                                             )
                                         },
                                         label = "compact_content_transition",
@@ -1235,6 +1256,25 @@ private fun MarketTabSlot(
         )
     }
 
+    val signalCounts = remember(screenerItems) {
+        if (screenerItems.isEmpty()) {
+            null
+        } else {
+            var buy = 0
+            var wait = 0
+            var avoid = 0
+            screenerItems.forEach { item ->
+                val v = item.verdict?.uppercase().orEmpty()
+                when {
+                    v.contains("BUY") || v.contains("ACCUM") || v.contains("LAYAK") -> buy++
+                    v.contains("AVOID") || v.contains("HINDARI") || v.contains("SELL") -> avoid++
+                    else -> wait++
+                }
+            }
+            Triple(buy, wait, avoid)
+        }
+    }
+
     LaunchedEffect(canRunColdStartFetches) {
         if (canRunColdStartFetches && sevenLayerState.intermarketMacro == null && !sevenLayerState.isLoadingIntermarket) {
             sevenLayerViewModel.refreshIntermarketMacro(forceRefresh = false)
@@ -1264,7 +1304,8 @@ private fun MarketTabSlot(
         onDeleteDividend = portfolioSettingsViewModel::deleteDividend,
         dailyActionPlan = dailyActionPlan,
         sectorRegimeList = screenerState.sectorRegimeList,
-        showSectorRegime = userSettings.overlaySectorRegimeEnabled
+        showSectorRegime = userSettings.overlaySectorRegimeEnabled,
+        signalCounts = signalCounts
     )
 }
 

@@ -58,6 +58,11 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         if (FirebaseApp.getApps(context).isEmpty()) {
             FirebaseApp.initializeApp(context)
         }
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            Log.i(TAG, "Firebase belum terkonfigurasi di build ini; Quant-AI On-Device fallback aktif.")
+            markAppCheckCloudDegraded("Firebase belum terkonfigurasi")
+            return
+        }
 
         if (BuildConfig.DEBUG) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.trim()

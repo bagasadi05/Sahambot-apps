@@ -1668,7 +1668,36 @@ class StockRepository(
                 .filter { it.open != null && it.high != null && it.low != null && it.close != null }
                 .distinctBy { it.timestamp }
                 .sortedBy { it.timestamp }
-            val detail = rawDetail.copy(candles = sanitizedCandles)
+            val enrichedLevels = rawDetail.levels?.let { lvl ->
+                if (lvl.tripleBarrier != null || interval == "1wk") {
+                    lvl
+                } else {
+                    val rawBars = sanitizedCandles.map { c ->
+                        RawBar(
+                            timestamp = c.timestamp,
+                            open = c.open!!,
+                            high = c.high!!,
+                            low = c.low!!,
+                            close = c.close!!,
+                            volume = c.volume ?: 0L
+                        )
+                    }
+                    val entryPx = lvl.entryPullbackMa20 ?: rawDetail.price ?: rawBars.lastOrNull()?.close ?: 0.0
+                    val slPx = lvl.sl1xAtr ?: (entryPx * 0.94)
+                    val tp1Px = lvl.tp1 ?: (entryPx * 1.12)
+                    if (entryPx > 0.0 && rawBars.size >= com.example.domain.TripleBarrierForecastEngine.MIN_REQUIRED_BARS) {
+                        lvl.copy(
+                            tripleBarrier = com.example.domain.TripleBarrierForecastEngine.evaluate(
+                                bars = rawBars,
+                                entryPrice = entryPx,
+                                stopLoss = slPx,
+                                takeProfit1 = tp1Px
+                            ).toDto()
+                        )
+                    } else lvl
+                }
+            }
+            val detail = rawDetail.copy(candles = sanitizedCandles, levels = enrichedLevels)
 
             val fetchedAt = System.currentTimeMillis()
             cacheDao.saveStockDetail(

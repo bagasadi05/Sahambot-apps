@@ -66,13 +66,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "GeminiStockAnalyzer"
-private const val MODEL_ID = "gemini-3.8-flash"
+private const val MODEL_ID = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL_ID = "gemini-3.5-flash-lite"
 private const val ON_DEVICE_MODEL_NAME = "SahamBot Quant-AI Engine (On-Device)"
 private const val SERVER_PROXY_TIMEOUT_MS = 45_000L
-private const val PRIMARY_TIMEOUT_MS = 22_000L
-private const val FALLBACK_TIMEOUT_MS = 28_000L
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val AI_TIMEOUT_MS = 60_000L
+private const val STRUCTURED_MAX_OUTPUT_TOKENS = 4096
 
 private const val STOCK_PROXY_SYSTEM_PROMPT =
     "Anda adalah Senior Analis Kuantitatif saham BEI/IDX. " +
@@ -395,6 +396,7 @@ class GeminiStockAnalyzer {
                 responseMimeType = "application/json"
                 responseSchema = stockDecisionSchema
                 temperature = 0.2f
+                maxOutputTokens = STRUCTURED_MAX_OUTPUT_TOKENS
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
                 }
@@ -410,6 +412,10 @@ class GeminiStockAnalyzer {
                 responseMimeType = "application/json"
                 responseSchema = stockDecisionSchema
                 temperature = 0.2f
+                maxOutputTokens = STRUCTURED_MAX_OUTPUT_TOKENS
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
             },
             systemInstruction = stockSystemInstruction
         )
@@ -422,6 +428,7 @@ class GeminiStockAnalyzer {
                 responseMimeType = "application/json"
                 responseSchema = screenerBriefingSchema
                 temperature = 0.2f
+                maxOutputTokens = STRUCTURED_MAX_OUTPUT_TOKENS
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
                 }
@@ -437,6 +444,10 @@ class GeminiStockAnalyzer {
                 responseMimeType = "application/json"
                 responseSchema = screenerBriefingSchema
                 temperature = 0.2f
+                maxOutputTokens = STRUCTURED_MAX_OUTPUT_TOKENS
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
             },
             systemInstruction = screenerSystemInstruction
         )
@@ -449,6 +460,7 @@ class GeminiStockAnalyzer {
                 responseMimeType = "application/json"
                 responseSchema = portfolioAuditSchema
                 temperature = 0.2f
+                maxOutputTokens = STRUCTURED_MAX_OUTPUT_TOKENS
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
                 }
@@ -464,6 +476,10 @@ class GeminiStockAnalyzer {
                 responseMimeType = "application/json"
                 responseSchema = portfolioAuditSchema
                 temperature = 0.2f
+                maxOutputTokens = STRUCTURED_MAX_OUTPUT_TOKENS
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
             },
             systemInstruction = portfolioSystemInstruction
         )
@@ -487,6 +503,9 @@ class GeminiStockAnalyzer {
             modelName = FALLBACK_MODEL_ID,
             generationConfig = generationConfig {
                 temperature = 0.3f
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
             },
             systemInstruction = chatSystemInstruction
         )

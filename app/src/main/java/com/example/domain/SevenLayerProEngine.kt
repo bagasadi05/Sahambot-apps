@@ -125,6 +125,7 @@ data class SevenLayerStockReport(
     val sixPartChecklist: List<SixPartCheckSection>,
     val sixPillarMatrix: List<SixPillarMatrixItem>,
     val scenarios: List<PriceScenario>,
+    val scenariosCalibrated: Boolean = false,
     val killCriteria: List<String>,
     val relativeRank: RelativeTwelveFactorRank?
 )
@@ -671,17 +672,13 @@ object SevenLayerProEngine {
         val sl = detail.levels?.sl1xAtr ?: BeiPricing.roundToBeiFraction(price * 0.94)
         val tp1 = detail.levels?.tp1 ?: BeiPricing.roundToBeiFraction(price * 1.09)
         val tp2 = detail.levels?.tp2 ?: BeiPricing.roundToBeiFraction(price * 1.18)
-        val bearProb = when {
-            total3Pin >= 70 -> 20
-            total3Pin >= 55 -> 30
-            else -> 45
-        }
-        val bullProb = when {
-            total3Pin >= 70 -> 35
-            total3Pin >= 55 -> 25
-            else -> 15
-        }
-        val baseProb = 100 - bearProb - bullProb
+        val tbForecast = detail.levels?.tripleBarrier
+        val hasCalibratedTb = tbForecast != null &&
+            tbForecast.rawSampleCount >= TripleBarrierForecastEngine.MIN_MODEST_SAMPLES
+        val (bearProb, baseProb, bullProb) = TripleBarrierForecastEngine.toScenarioProbabilities(
+            forecast = tbForecast,
+            fallbackTotal3Pin = total3Pin
+        )
         val scenarios = listOf(
             PriceScenario(
                 name = "BEAR",
@@ -695,7 +692,11 @@ object SevenLayerProEngine {
                 probabilityPct = baseProb,
                 targetPrice = tp1,
                 expectedReturnPct = if (price > 0) (tp1 - price) / price * 100.0 else 0.0,
-                triggerNote = "Lanjut menuju TP1 ${BeiPricing.formatPriceIdr(tp1)} (scale-out 50% & naikkan SL ke BEP+0,40%)."
+                triggerNote = if (hasCalibratedTb) {
+                    "Konsolidasi positif / menuju TP1 ${BeiPricing.formatPriceIdr(tp1)} (scale-out 50% & naikkan SL ke BEP+0,40%)."
+                } else {
+                    "Lanjut menuju TP1 ${BeiPricing.formatPriceIdr(tp1)} (scale-out 50% & naikkan SL ke BEP+0,40%)."
+                }
             ),
             PriceScenario(
                 name = "BULL",
@@ -731,6 +732,7 @@ object SevenLayerProEngine {
             sixPartChecklist = sixChecklist,
             sixPillarMatrix = sixPillars,
             scenarios = scenarios,
+            scenariosCalibrated = hasCalibratedTb,
             killCriteria = killCriteria,
             relativeRank = relativeRank
         )

@@ -297,7 +297,7 @@ class NineTypeAlertEvaluatorTest {
         assertEquals("LAYAK", layak.state)
         assertTrue(layak.isActionable)
         assertFalse(layak.notifyOnInitialBaseline)
-        assertTrue(layak.body.contains("PowerScore 82"))
+        assertTrue(layak.body.contains("Skor 82"))
 
         // Baseline establish -> persist, no notify; transition TUNGGU -> LAYAK -> notify
         assertFalse(NineTypeAlertEvaluator.shouldNotify(null, layak))
@@ -526,10 +526,14 @@ class NineTypeAlertEvaluatorTest {
         assertTrue(riskOn.isActionable)
         assertFalse(riskOn.notifyOnInitialBaseline)
         assertTrue(riskOn.body.contains("IHSG 7350"))
-        assertTrue(riskOn.body.contains("1,0%"))
+        assertTrue(riskOn.body.contains("Porsi normal"))
 
         val bullishAlias = NineTypeAlertEvaluator.evaluateRegimeShift("BULLISH")
         assertEquals("RISK_ON", bullishAlias.state)
+
+        val neutralAlias = NineTypeAlertEvaluator.evaluateRegimeShift("NEUTRAL")
+        assertEquals("NEUTRAL", neutralAlias.state)
+        assertTrue(neutralAlias.isActionable)
 
         val defensive = NineTypeAlertEvaluator.evaluateRegimeShift(
             regimeStatus = "DEFENSIVE",
@@ -539,7 +543,7 @@ class NineTypeAlertEvaluatorTest {
         assertEquals("DEFENSIVE", defensive.state)
         assertTrue(defensive.isActionable)
         assertTrue(defensive.title.contains("Mode Defensif"))
-        assertTrue(defensive.body.contains("0,5%"))
+        assertTrue(defensive.body.contains("Porsi kecil"))
 
         // Baseline establish -> silent; transition RISK_ON -> DEFENSIVE -> notify
         assertFalse(NineTypeAlertEvaluator.shouldNotify(null, riskOn))

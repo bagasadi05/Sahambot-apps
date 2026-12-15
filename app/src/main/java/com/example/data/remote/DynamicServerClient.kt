@@ -271,6 +271,7 @@ object DynamicServerClient {
 
         val okHttpBuilder = baseOkHttpClient.newBuilder()
             .addInterceptor(authInterceptor)
+            .addInterceptor(coldStartRetryInterceptor)
         if (enableFailover) {
             val failoverInterceptor = buildFailoverInterceptor(
                 backupUrlProvider = { failoverBaseUrl },
@@ -280,7 +281,6 @@ object DynamicServerClient {
             okHttpBuilder.addInterceptor(failoverInterceptor)
         }
         val okHttp = okHttpBuilder
-            .addInterceptor(coldStartRetryInterceptor)
             .addInterceptor(ohlcvFallbackInterceptor)
             .addInterceptor(logging)
             .build()

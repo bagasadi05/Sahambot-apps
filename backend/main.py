@@ -16,10 +16,16 @@ import logging
 import os
 import queue
 import re
+import tempfile
 import threading
 import time
 import uuid
 from typing import Any, Dict, List, Optional
+
+try:
+    import fcntl  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - Windows fallback
+    fcntl = None  # type: ignore[assignment]
 
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -485,6 +491,35 @@ def _safe_close_resource(obj: Any) -> None:
             logger.debug("Ignoring close() error on %s: %s", type(obj).__name__, exc)
 
 
+def _acquire_scheduler_file_lock(lock_name: str) -> Any:
+    """Acquire a non-blocking OS-level advisory lock so multi-worker servers run one scheduler."""
+    if fcntl is None:
+        return True
+    lock_dir = os.getenv("SAHAMBOT_LOCK_DIR", tempfile.gettempdir())
+    lock_path = os.path.join(lock_dir, f"sahambot_{lock_name}.lock")
+    fh = None
+    try:
+        fh = open(lock_path, "a+", encoding="utf-8")
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fh
+    except OSError:
+        if fh is not None:
+            _safe_close_resource(fh)
+        return None
+
+
+def _release_scheduler_file_lock(handle: Any) -> None:
+    if handle is None or handle is True:
+        return
+    try:
+        if fcntl is not None:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    finally:
+        _safe_close_resource(handle)
+
+
 def create_app(
     service: Optional[IDXMarketDataService] = None,
     fcm_client: Optional[FcmPushClient] = None,
@@ -511,97 +546,108 @@ def create_app(
     tracker_evaluate_lock = threading.Lock()
     stop_event = threading.Event()
     bg_threads: List[threading.Thread] = []
+    scheduler_lock_handles: List[Any] = []
 
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI):
         stop_event.clear()
         if prewarm_enabled and service is None:
-            from datetime import datetime as _dt, timedelta as _td, timezone as _tz
-            _WIB_TZ = _tz(_td(hours=7))
+            prewarm_lock_handle = _acquire_scheduler_file_lock("prewarm")
+            if prewarm_lock_handle is None:
+                logger.info("Skipping sahambot-prewarm scheduler in worker %s (owned by another worker)", os.getpid())
+            else:
+                scheduler_lock_handles.append(prewarm_lock_handle)
+                from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+                _WIB_TZ = _tz(_td(hours=7))
 
-            def _prewarm_loop() -> None:
-                interval = _safe_int_env("PREWARM_INTERVAL_SECONDS", 600, minimum=120)
-                first_run = True
-                while not stop_event.is_set():
-                    try:
-                        now_wib = _dt.now(_WIB_TZ)
-                        in_market_window = (
-                            now_wib.weekday() < 5
-                            and ((now_wib.hour == 8 and now_wib.minute >= 30) or (9 <= now_wib.hour <= 16))
-                        )
-                        if first_run or in_market_window:
-                            t0 = time.monotonic()
-                            market_service.get_regime()
-                            scr = market_service.get_screener(
-                                syariah_only=True, signal="ALL", query="", bypass_cache=True
+                def _prewarm_loop() -> None:
+                    interval = _safe_int_env("PREWARM_INTERVAL_SECONDS", 600, minimum=120)
+                    first_run = True
+                    while not stop_event.is_set():
+                        try:
+                            now_wib = _dt.now(_WIB_TZ)
+                            in_market_window = (
+                                now_wib.weekday() < 5
+                                and ((now_wib.hour == 8 and now_wib.minute >= 30) or (9 <= now_wib.hour <= 16))
                             )
+                            if first_run or in_market_window:
+                                t0 = time.monotonic()
+                                market_service.get_regime()
+                                scr = market_service.get_screener(
+                                    syariah_only=True, signal="ALL", query="", bypass_cache=True
+                                )
+                                with prewarm_lock:
+                                    fastapi_app.state.prewarm_state.update({
+                                        "lastRunWib": now_wib_iso(),
+                                        "lastCount": len(scr.get("items") or []),
+                                        "lastDurationSec": round(time.monotonic() - t0, 2),
+                                        "lastError": None,
+                                    })
+                                first_run = False
+                        except Exception as exc:
                             with prewarm_lock:
-                                fastapi_app.state.prewarm_state.update({
-                                    "lastRunWib": now_wib_iso(),
-                                    "lastCount": len(scr.get("items") or []),
-                                    "lastDurationSec": round(time.monotonic() - t0, 2),
-                                    "lastError": None,
-                                })
-                            first_run = False
-                    except Exception as exc:
-                        with prewarm_lock:
-                            fastapi_app.state.prewarm_state["lastError"] = _sanitize_error_detail(exc)
-                    if stop_event.wait(interval):
-                        break
+                                fastapi_app.state.prewarm_state["lastError"] = _sanitize_error_detail(exc)
+                        if stop_event.wait(interval):
+                            break
 
-            t_prewarm = threading.Thread(target=_prewarm_loop, name="sahambot-prewarm", daemon=True)
-            t_prewarm.start()
-            bg_threads.append(t_prewarm)
+                t_prewarm = threading.Thread(target=_prewarm_loop, name="sahambot-prewarm", daemon=True)
+                t_prewarm.start()
+                bg_threads.append(t_prewarm)
 
         if live_scan_enabled and service is None:
-            from datetime import datetime as _dt_live, timedelta as _td_live, timezone as _tz_live
-            _WIB_LIVE = _tz_live(_td_live(hours=7))
+            live_scan_lock_handle = _acquire_scheduler_file_lock("live_scan")
+            if live_scan_lock_handle is None:
+                logger.info("Skipping sahambot-live-scan scheduler in worker %s (owned by another worker)", os.getpid())
+            else:
+                scheduler_lock_handles.append(live_scan_lock_handle)
+                from datetime import datetime as _dt_live, timedelta as _td_live, timezone as _tz_live
+                _WIB_LIVE = _tz_live(_td_live(hours=7))
 
-            def _live_scan_loop() -> None:
-                from alpha.daily_live_scan import get_live_scan_status, run_daily_live_scan
-                from alpha.paper_fill_job import process_pending_paper_fills
+                def _live_scan_loop() -> None:
+                    from alpha.daily_live_scan import get_live_scan_status, run_daily_live_scan
+                    from alpha.paper_fill_job import process_pending_paper_fills
 
-                scheduler = _LiveScanSchedulerState(max_daily_retries=3, base_backoff_sec=600.0)
+                    scheduler = _LiveScanSchedulerState(max_daily_retries=3, base_backoff_sec=600.0)
 
-                def _do_paper_fills():
-                    return _run_with_nonblocking_lock(
-                        admin_job_locks["paper-fills"],
-                        "PAPER_FILL",
-                        process_pending_paper_fills,
-                    )
-
-                def _do_scan():
-                    def _invoke_scan():
-                        scan_lim = _safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1, maximum=_MAX_ADMIN_TICKERS)
-                        tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:scan_lim]
-                        return run_daily_live_scan(
-                            tickers_live,
-                            market_service,
-                            engine_version="v1",
-                            refresh_first=True,
-                            stockbit_provider=sb_provider,
+                    def _do_paper_fills():
+                        return _run_with_nonblocking_lock(
+                            admin_job_locks["paper-fills"],
+                            "PAPER_FILL",
+                            process_pending_paper_fills,
                         )
 
-                    return _run_with_nonblocking_lock(
-                        admin_job_locks["live-scan"],
-                        "LIVE_SCAN",
-                        _invoke_scan,
-                    )
+                    def _do_scan():
+                        def _invoke_scan():
+                            scan_lim = _safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1, maximum=_MAX_ADMIN_TICKERS)
+                            tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:scan_lim]
+                            return run_daily_live_scan(
+                                tickers_live,
+                                market_service,
+                                engine_version="v1",
+                                refresh_first=True,
+                                stockbit_provider=sb_provider,
+                            )
 
-                while not stop_event.is_set():
-                    scheduler.step(
-                        _dt_live.now(_WIB_LIVE),
-                        time.monotonic(),
-                        run_paper_fills=_do_paper_fills,
-                        get_status_fn=get_live_scan_status,
-                        run_scan_fn=_do_scan,
-                    )
-                    if stop_event.wait(300):
-                        break
+                        return _run_with_nonblocking_lock(
+                            admin_job_locks["live-scan"],
+                            "LIVE_SCAN",
+                            _invoke_scan,
+                        )
 
-            t_live = threading.Thread(target=_live_scan_loop, name="sahambot-live-scan", daemon=True)
-            t_live.start()
-            bg_threads.append(t_live)
+                    while not stop_event.is_set():
+                        scheduler.step(
+                            _dt_live.now(_WIB_LIVE),
+                            time.monotonic(),
+                            run_paper_fills=_do_paper_fills,
+                            get_status_fn=get_live_scan_status,
+                            run_scan_fn=_do_scan,
+                        )
+                        if stop_event.wait(300):
+                            break
+
+                t_live = threading.Thread(target=_live_scan_loop, name="sahambot-live-scan", daemon=True)
+                t_live.start()
+                bg_threads.append(t_live)
 
         try:
             yield
@@ -610,6 +656,9 @@ def create_app(
             for t in bg_threads:
                 t.join(timeout=2.0)
             bg_threads.clear()
+            for handle in scheduler_lock_handles:
+                _release_scheduler_file_lock(handle)
+            scheduler_lock_handles.clear()
 
             # Cleanly close HTTP & SQLite resources owned by app services
             for sub_name in ("goapi", "sectors", "eodhd", "yahoo"):
@@ -651,14 +700,23 @@ def create_app(
         app.router.lifespan_context = lifespan
 
     cors_origins = [
-        o.strip() for o in os.getenv("CORS_ALLOW_ORIGINS", "").split(",") if o.strip()
+        o.strip()
+        for o in os.getenv("CORS_ALLOW_ORIGINS", "").split(",")
+        if o.strip() and o.strip() != "*"
     ]
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
         allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"],
+        allow_headers=[
+            "Accept",
+            "Content-Type",
+            "X-API-Key",
+            "X-Admin-Key",
+            "X-Stockbit-Token",
+            "X-Stockbit-Refresh-Token",
+        ],
     )
 
     @app.middleware("http")
@@ -741,7 +799,7 @@ def create_app(
         x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
         x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
     ) -> None:
-        """Require SAHAMBOT_ADMIN_API_KEY when configured; fall back to verify_api_key otherwise."""
+        """Require SAHAMBOT_ADMIN_API_KEY; never allow public unauthenticated access to admin routes."""
         admin_expected = os.getenv("SAHAMBOT_ADMIN_API_KEY", "").strip()
         if admin_expected:
             provided = (x_admin_key or x_api_key or "").strip()
@@ -756,6 +814,20 @@ def create_app(
                     detail="Forbidden: valid admin API key required",
                 )
             return
+        if explicit_unauth_allowed:
+            verify_api_key(x_api_key=x_api_key)
+            return
+        regular_expected = (
+            api_key.strip()
+            if (api_key is not None and api_key.strip())
+            else os.getenv("SAHAMBOT_API_KEY", "").strip()
+        )
+        if not regular_expected:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Admin endpoint dinonaktifkan: SAHAMBOT_ADMIN_API_KEY wajib diisi di environment server",
+            )
+        logger.warning("SAHAMBOT_ADMIN_API_KEY belum diisi; fallback sementara ke SAHAMBOT_API_KEY untuk route admin")
         verify_api_key(x_api_key=x_api_key)
 
     def enforce_api_rate_limit(request: Request) -> None:

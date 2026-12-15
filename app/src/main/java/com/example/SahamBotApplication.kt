@@ -2,7 +2,6 @@ package com.example
 
 import android.app.Application
 import com.example.ai.GeminiStockAnalyzer
-import com.example.ai.configureAppCheck
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.local.DataSourceMode
 import com.example.data.local.SahamBotDatabase
@@ -18,6 +17,7 @@ import com.example.widget.SahamBotWidgetProvider
 import com.example.workers.MarketAutomationScheduler
 import com.example.workers.PriceAlertWorkScheduler
 import com.example.workers.StockbitKeepAliveScheduler
+import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,7 +30,18 @@ class SahamBotApplication : Application() {
     val database: SahamBotDatabase by lazy { SahamBotDatabase.getInstance(this) }
     val settingsDataStore: SettingsDataStore by lazy { SettingsDataStore(this) }
     val geminiAnalyzer: GeminiStockAnalyzer by lazy { GeminiStockAnalyzer() }
-    val cloudSyncRepository: CloudSyncRepository by lazy { CloudSyncRepository(this) }
+    val cloudSyncRepository: CloudSyncRepository? by lazy {
+        runCatching {
+            if (FirebaseApp.getApps(this).isEmpty()) {
+                FirebaseApp.initializeApp(this)
+            }
+            if (FirebaseApp.getApps(this).isNotEmpty()) {
+                CloudSyncRepository(this)
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
     val sevenLayerCoordinator: SevenLayerCoordinator by lazy {
         SevenLayerCoordinator(
             signalHistoryDao = database.signalHistoryDao(),
@@ -57,7 +68,6 @@ class SahamBotApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         ProductionDiagnostics.install(this)
-        configureAppCheck(this, null)
         PriceAlertNotifier.ensureChannel(this)
         appScope.launch {
             runCatching {

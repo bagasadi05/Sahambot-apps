@@ -923,7 +923,33 @@ fun AnalysisSevenLayerDeepPanel(
                 }
 
                 HorizontalDivider(color = HairlineBorder.copy(alpha = 0.6f))
-                Text("3 Skenario Harga", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = TextPrimary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "3 Skenario Harga",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    if (report.scenariosCalibrated) {
+                        Surface(
+                            color = EmeraldSurface.copy(alpha = 0.55f),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "Kalibrasi 20H",
+                                style = MonoLabelSmallStyle,
+                                fontWeight = FontWeight.SemiBold,
+                                color = EmeraldBullish,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     report.scenarios.forEach { sc ->
                         val scColor = when (sc.name.uppercase()) {

@@ -541,8 +541,7 @@ fun BacktestScreen(
                 BacktestRunCard(
                     run = run,
                     onOpenTicker = { onOpenTicker(run.ticker) },
-                    onDelete = { onDeleteRun(run.runId) },
-                    modifier = Modifier.animateItem()
+                    onDelete = { onDeleteRun(run.runId) }
                 )
             }
 
@@ -621,8 +620,7 @@ fun BacktestScreen(
                 items(visibleTrades, key = { "trade_${it.id}" }, contentType = { "simulated_trade_row" }) { trade ->
                     SimulatedTradeRowCard(
                         trade = trade,
-                        onOpenTicker = { onOpenTicker(trade.ticker) },
-                        modifier = Modifier.animateItem()
+                        onOpenTicker = { onOpenTicker(trade.ticker) }
                     )
                 }
 

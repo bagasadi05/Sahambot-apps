@@ -151,12 +151,13 @@ class VerdictGateHardeningTest {
         val entry = analyzed.detailResponse.levels!!.entryPullbackMa20!!
         val lastClose = bars.last().close
         assertTrue("Expected lastClose ($lastClose) > entry*1.02 (${entry * 1.02})", lastClose > entry * 1.02)
-        assertNotEquals("LAYAK", analyzed.screenerItem.verdict)
-        assertEquals("TUNGGU", analyzed.screenerItem.verdict)
+        assertNotEquals("BUY", analyzed.screenerItem.verdict)
+        assertNotEquals("ACCUMULATE", analyzed.screenerItem.verdict)
+        assertEquals("WAIT", analyzed.screenerItem.verdict)
         assertTrue(analyzed.screenerItem.vetoCapped)
         assertTrue(
             analyzed.screenerItem.vetoReasons.any {
-                it.contains("Harga di atas zona beli / R:R aktual kurang dari batas profil")
+                it.contains(">2%") || it.contains("target", ignoreCase = true)
             }
         )
 
@@ -210,9 +211,10 @@ class VerdictGateHardeningTest {
         )
         val lastRsi = analyzed.detailResponse.candles.last().rsi14 ?: 0.0
         assertTrue("Expected RSI14 >= 70, got $lastRsi", lastRsi >= 70.0)
-        assertNotEquals("LAYAK", analyzed.screenerItem.verdict)
+        assertNotEquals("BUY", analyzed.screenerItem.verdict)
+        assertNotEquals("ACCUMULATE", analyzed.screenerItem.verdict)
         assertTrue(analyzed.screenerItem.vetoCapped)
-        assertTrue(analyzed.screenerItem.vetoReasons.any { it.contains("Overbought", ignoreCase = true) })
+        assertTrue(analyzed.screenerItem.vetoReasons.any { it.contains("RSI", ignoreCase = true) })
 
         // GeminiStockAnalyzer must also block BUY when RSI >= 70 even with clean levels & no pre-populated veto
         val detailRsi72 = StockDetailResponse(

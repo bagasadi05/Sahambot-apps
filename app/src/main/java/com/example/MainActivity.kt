@@ -32,8 +32,8 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         parseNotificationIntent(intent)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         val app = application as SahamBotApplication
         val factory = SahamBotViewModelFactory(
@@ -52,11 +52,10 @@ class MainActivity : ComponentActivity() {
 
             val userSettings by portfolioSettingsVm.settingsFlow.collectAsStateWithLifecycle()
             val isDark = resolveDarkTheme(userSettings.themeMode)
-            val useDarkStatusBarBackground = androidx.compose.runtime.remember { mutableStateOf(true) }
 
-            DisposableEffect(isDark, useDarkStatusBarBackground.value) {
+            DisposableEffect(isDark) {
                 enableEdgeToEdge(
-                    statusBarStyle = if (isDark || useDarkStatusBarBackground.value) {
+                    statusBarStyle = if (isDark) {
                         SystemBarStyle.dark(Color.TRANSPARENT)
                     } else {
                         SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -78,9 +77,6 @@ class MainActivity : ComponentActivity() {
                     sevenLayerViewModel = sevenLayerVm,
                     initialAlertTicker = alertTickerState.value,
                     onInitialAlertTickerConsumed = { alertTickerState.value = null },
-                    onStatusBarOnColoredHeader = { onColored ->
-                        useDarkStatusBarBackground.value = onColored
-                    },
                     initialTargetTab = targetTabState.value,
                     onInitialTargetTabConsumed = { targetTabState.value = null }
                 )
@@ -91,6 +87,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (!intent.getStringExtra("FIREBASE_APPCHECK_DEBUG_TOKEN").isNullOrBlank()) {
+            configureAppCheck(this, intent)
+        }
         parseNotificationIntent(intent)
     }
 

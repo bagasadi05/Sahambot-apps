@@ -234,7 +234,11 @@ data class ScreenerItemDto(
     val takeProfit1: Double? = null,
     val rsIhsg20d: Double? = null,
     val netRiskReward: Double? = null,
-    val candlePattern: String? = null
+    val candlePattern: String? = null,
+    val probTpPct: Int? = null,
+    val probSlPct: Int? = null,
+    val expectedR: Double? = null,
+    val sparklinePrices: List<Double> = emptyList()
 )
 
 @Immutable
@@ -381,7 +385,22 @@ data class LevelsDto(
     val netRiskRewardRatio: Double? = null,
     val arbLimitPct: Double? = null,
     val arbGapRisk: Boolean = false,
-    val entryFillOdds: EntryFillOddsDto? = null
+    val entryFillOdds: EntryFillOddsDto? = null,
+    val tripleBarrier: TripleBarrierForecastDto? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class TripleBarrierForecastDto(
+    val horizonDays: Int = 20,
+    val probTpPct: Int = 36,
+    val probSlPct: Int = 36,
+    val probTimeoutPct: Int = 28,
+    val expectedR: Double = 0.0,
+    val rawSampleCount: Int = 0,
+    val medianResolveDays: Int = 10,
+    val matchTier: String = "BASELINE",
+    val confidenceTier: String = "SAMPEL_MINIM"
 )
 
 @Immutable

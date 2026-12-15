@@ -162,20 +162,31 @@ fun BoardBadge(board: String?, modifier: Modifier = Modifier) {
     }
 }
 
-private fun formatRegimeStatusLabel(raw: String?): String = when (raw?.uppercase()?.trim()) {
-    "RISK_ON" -> "Risk-On"
-    "RISK_OFF" -> "Risk-Off"
-    "NEUTRAL", "NETRAL" -> "Netral"
+fun isRegimeBullish(raw: String?): Boolean {
+    val norm = raw?.uppercase()?.trim().orEmpty()
+    return norm == "BULLISH" || norm == "RISK_ON"
+}
+
+fun isRegimeBearish(raw: String?): Boolean {
+    val norm = raw?.uppercase()?.trim().orEmpty()
+    return norm == "BEARISH" || norm == "DEFENSIVE" || norm == "RISK_OFF"
+}
+
+fun formatRegimeStatusLabel(raw: String?): String = when (raw?.uppercase()?.trim()) {
+    "BULLISH", "RISK_ON" -> "Pasar Aman"
+    "NEUTRAL", "NETRAL" -> "Hati-hati"
+    "BEARISH", "RISK_OFF", "DEFENSIVE" -> "Pasar Turun"
     null, "" -> "—"
     else -> raw.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
 }
 
-private fun formatVerdictLabel(raw: String?): String {
+fun formatVerdictLabel(raw: String?): String {
     val normalized = raw?.uppercase()?.trim().orEmpty()
     return when {
-        normalized.contains("STRONG") && normalized.contains("BUY") -> "Sangat Layak"
-        normalized.contains("ACCUM") -> "Akumulasi"
-        normalized.contains("LAYAK") || normalized.contains("BUY") -> "Layak Beli"
+        normalized.contains("TACTICAL") -> "Beli Berisiko"
+        normalized.contains("ACCUM") -> "Cicil Beli"
+        normalized.contains("STRONG") && normalized.contains("BUY") -> "Beli"
+        normalized.contains("LAYAK") || normalized.contains("BUY") -> "Beli"
         normalized.contains("TUNGGU") || normalized.contains("WAIT") || normalized.contains("HOLD") -> "Tunggu"
         normalized.contains("HINDARI") || normalized.contains("AVOID") || normalized.contains("SELL") -> "Hindari"
         normalized.isEmpty() -> "—"
@@ -227,7 +238,7 @@ fun TerminalTopBar(
     val sourceLabel = if (dataSourceMode == DataSourceMode.STANDALONE_YAHOO) "Live" else "Server"
     val sourceColor = if (dataSourceMode == DataSourceMode.STANDALONE_YAHOO) EmeraldBullish else ElectricCyan
     val pulseTransition = rememberInfiniteTransition(label = "live_status_pulse")
-    val liveDotAlpha by pulseTransition.animateFloat(
+    val liveDotAlphaState = pulseTransition.animateFloat(
         initialValue = 1f,
         targetValue = 0.35f,
         animationSpec = infiniteRepeatable(
@@ -240,22 +251,6 @@ fun TerminalTopBar(
     val titleTint = colors.headerOnSurface
     val iconTint = if (isDark) TextSecondary else colors.headerOnSurface.copy(alpha = 0.94f)
     val refreshTint = if (isDark) ElectricCyan else colors.headerOnSurface
-    val cyanColor = ElectricCyan
-    val emeraldColor = EmeraldBullish
-    val logoBorderBrush = remember(isDark, cyanColor, emeraldColor, titleTint) {
-        if (isDark) {
-            Brush.linearGradient(
-                listOf(
-                    cyanColor.copy(alpha = 0.45f),
-                    emeraldColor.copy(alpha = 0.40f)
-                )
-            )
-        } else {
-            Brush.linearGradient(
-                listOf(titleTint, titleTint.copy(alpha = 0.7f))
-            )
-        }
-    }
 
     Surface(
         color = if (isDark) ObsidianBg else SlateSurface,
@@ -298,6 +293,22 @@ fun TerminalTopBar(
                                 )
                             }
                         } else {
+                            val cyan = ElectricCyan
+                            val emerald = EmeraldBullish
+                            val logoBorderBrush = remember(isDark, cyan, emerald, colors.headerOnSurface) {
+                                if (isDark) {
+                                    Brush.linearGradient(
+                                        listOf(
+                                            cyan.copy(alpha = 0.45f),
+                                            emerald.copy(alpha = 0.40f)
+                                        )
+                                    )
+                                } else {
+                                    Brush.linearGradient(
+                                        listOf(colors.headerOnSurface, colors.headerOnSurface.copy(alpha = 0.7f))
+                                    )
+                                }
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (isDark) ElevatedNavy else SlateSurface,
@@ -342,7 +353,7 @@ fun TerminalTopBar(
                                 Box(
                                     modifier = Modifier
                                         .size(6.dp)
-                                        .graphicsLayer { alpha = liveDotAlpha }
+                                        .graphicsLayer { alpha = liveDotAlphaState.value }
                                         .background(
                                             if (isDark) sourceColor else colors.headerLiveDot,
                                             CircleShape
@@ -443,27 +454,31 @@ fun CompactRegimePillCard(
     val colors = LocalTerminalColors.current
     val isDark = colors.isDark
     var expanded by remember { mutableStateOf(false) }
-    val isRiskOn = regime.status.equals("RISK_ON", ignoreCase = true)
-    val accent = if (isRiskOn) EmeraldBullish else WarmAmber
-    val accentBg = if (isRiskOn) EmeraldSurface else AmberSurface
+    val isRiskOn = isRegimeBullish(regime.status)
+    val isBearish = isRegimeBearish(regime.status)
+    val accent = when {
+        isRiskOn -> EmeraldBullish
+        isBearish -> CoralBearish
+        else -> WarmAmber
+    }
+    val accentBg = when {
+        isRiskOn -> EmeraldSurface
+        isBearish -> CoralSurface
+        else -> AmberSurface
+    }
     val exposurePct = ((regime.exposureScale ?: 1.0) * 100.0).roundToInt()
-    val chevronRotation by animateFloatAsState(
+    val chevronRotationState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = spring(),
         label = "regime_chevron_rotation"
     )
 
-    val gradientStart = if (isRiskOn) colors.regimeRiskOnStart else colors.regimeDefensiveStart
-    val gradientEnd = if (isRiskOn) colors.regimeRiskOnEnd else colors.regimeDefensiveEnd
-    val lightCardBrush = remember(gradientStart, gradientEnd) {
-        Brush.horizontalGradient(listOf(gradientStart, gradientEnd))
-    }
-    val ihsgCloseText = remember(regime.close) { "IHSG ${BeiPricing.formatDecimal(regime.close)}" }
-    val regimeStatusText = remember(regime.status, exposurePct) {
-        "${formatRegimeStatusLabel(regime.status)} • $exposurePct%"
-    }
-    val regimeSummaryText = remember(regime.gapPct, regime.vol20Pct, isFromCache) {
-        "Gap ${BeiPricing.formatPercent(regime.gapPct)} • Vol ${BeiPricing.formatPercent(regime.vol20Pct, signed = false)}${if (isFromCache) " • Cache" else ""}"
+    val lightCardBrush = remember(isRiskOn, colors) {
+        if (isRiskOn) {
+            Brush.horizontalGradient(listOf(colors.regimeRiskOnStart, colors.regimeRiskOnEnd))
+        } else {
+            Brush.horizontalGradient(listOf(colors.regimeDefensiveStart, colors.regimeDefensiveEnd))
+        }
     }
 
     Card(
@@ -538,7 +553,7 @@ fun CompactRegimePillCard(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = ihsgCloseText,
+                                    text = "IHSG ${BeiPricing.formatDecimal(regime.close)}",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary,
@@ -550,7 +565,7 @@ fun CompactRegimePillCard(
                                     shape = CircleShape
                                 ) {
                                     Text(
-                                        text = regimeStatusText,
+                                        text = "${formatRegimeStatusLabel(regime.status)} • $exposurePct%",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = accent,
@@ -561,8 +576,8 @@ fun CompactRegimePillCard(
                                 }
                             }
                             Text(
-                                text = regimeSummaryText,
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "MA50 ${BeiPricing.formatPercent(regime.gapPct)}${if (isFromCache) " · Cache" else ""}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -591,7 +606,7 @@ fun CompactRegimePillCard(
                             modifier = Modifier
                                 .padding(end = 6.dp)
                                 .size(20.dp)
-                                .graphicsLayer { rotationZ = chevronRotation }
+                                .graphicsLayer { rotationZ = chevronRotationState.value }
                         )
                     }
                 }
@@ -618,8 +633,8 @@ fun CompactRegimePillCard(
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                MetricMiniLabel("Gap MA", BeiPricing.formatPercent(regime.gapPct), Modifier.weight(1f))
-                                MetricMiniLabel("Vol 20H", BeiPricing.formatPercent(regime.vol20Pct, signed = false), Modifier.weight(1f))
+                                MetricMiniLabel("Jarak MA50", BeiPricing.formatPercent(regime.gapPct), Modifier.weight(1f))
+                                MetricMiniLabel("Gejolak 20H", BeiPricing.formatPercent(regime.vol20Pct, signed = false), Modifier.weight(1f))
                                 MetricMiniLabel("Per", regime.asOf ?: "—", Modifier.weight(1f))
                             }
                         }
@@ -679,7 +694,7 @@ fun IntradayWarningBanner(asOf: String?, modifier: Modifier = Modifier) {
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = "Intraday (${asOf ?: "Hari ini"}) • S.d. 16.15 WIB",
+                text = "Intraday (${asOf ?: "Hari ini"}) • Harga bergerak s.d. 16.15 WIB",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextPrimary,
                 maxLines = 1,
@@ -859,30 +874,10 @@ fun EmptyStateCard(
     onAction: (() -> Unit)? = null
 ) {
     val isDark = LocalTerminalColors.current.isDark
-    val surfaceColor = SlateSurface
-    val cyanMutedColor = CyanMuted
-    val scrimBrush = remember(isDark, surfaceColor, cyanMutedColor) {
-        if (!isDark) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    surfaceColor.copy(alpha = 0.18f),
-                    surfaceColor.copy(alpha = 0.72f),
-                    surfaceColor.copy(alpha = 0.94f)
-                )
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(
-                    cyanMutedColor.copy(alpha = 0.32f),
-                    Color.Transparent
-                )
-            )
-        }
-    }
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = surfaceColor),
+        colors = CardDefaults.cardColors(containerColor = SlateSurface),
         border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.6f))
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -894,12 +889,33 @@ fun EmptyStateCard(
                     alpha = 0.16f,
                     modifier = Modifier.matchParentSize()
                 )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    SlateSurface.copy(alpha = 0.18f),
+                                    SlateSurface.copy(alpha = 0.72f),
+                                    SlateSurface.copy(alpha = 0.94f)
+                                )
+                            )
+                        )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    CyanMuted.copy(alpha = 0.32f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
             }
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(scrimBrush)
-            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

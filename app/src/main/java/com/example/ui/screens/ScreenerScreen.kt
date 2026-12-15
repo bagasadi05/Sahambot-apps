@@ -1,12 +1,14 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,9 +34,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Search
@@ -118,7 +122,11 @@ import com.example.ai.AiUiState
 import com.example.ui.components.CompactRegimePillCard
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.MiniScoreRing
 import com.example.ui.components.OfflineCacheBanner
+import com.example.ui.components.RealAreaSparkline
+import com.example.ui.components.bentoPressScale
+import com.example.ui.components.formatVerdictLabel
 import com.example.ui.components.RegimeBannerSkeleton
 import com.example.ui.components.ScreenerListSkeleton
 import com.example.ui.components.ServerSetupPromptCard
@@ -164,8 +172,6 @@ private val VERDICT_FILTERS = listOf(
     "TUNGGU" to "Tunggu",
     "HINDARI" to "Hindari"
 )
-private val VERDICT_FILTER_ALL = VERDICT_FILTERS.take(1)
-private val VERDICT_FILTERS_NON_ALL = VERDICT_FILTERS.drop(1)
 
 private val Q5_Q4_QUINTILES = setOf("Q5", "Q4")
 private const val MIN_LIQUIDITY_5B_IDR = 5_000_000_000.0
@@ -453,65 +459,60 @@ fun ScreenerScreen(
                                     border = BorderStroke(1.dp, CoralBearish.copy(alpha = 0.35f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = "Mode Defensif — IHSG Bearish",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = CoralBearish,
+                                            Row(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .padding(end = 8.dp)
-                                            )
-                                            Surface(
-                                                color = WarmAmber.copy(alpha = 0.18f),
-                                                shape = CircleShape
+                                                    .padding(end = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
+                                                Surface(
+                                                    color = WarmAmber.copy(alpha = 0.18f),
+                                                    shape = CircleShape
+                                                ) {
+                                                    Text(
+                                                        text = "RISK OFF",
+                                                        style = MonoLabelSmallStyle,
+                                                        color = WarmAmber,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                                 Text(
-                                                    text = "RISK OFF",
-                                                    style = MonoLabelSmallStyle,
+                                                    text = "Tahan beli",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = CoralBearish,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (!nearValidOnly) {
+                                                Surface(
+                                                    onClick = {
+                                                        nearValidOnly = true
+                                                        onSelectVerdict("ALL")
+                                                    },
                                                     color = WarmAmber,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                )
+                                                    shape = CircleShape
+                                                ) {
+                                                    Text(
+                                                        text = "≤3%",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (LocalTerminalColors.current.isDark) ObsidianBg else TextPrimary,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                    )
+                                                }
                                             }
                                         }
-                                        Text(
-                                            text = "Sinyal BUY ditahan. Pantau daftar tunggu dekat zona entry.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (!nearValidOnly) {
-                                            Surface(
-                                                onClick = {
-                                                    nearValidOnly = true
-                                                    onSelectVerdict("ALL")
-                                                },
-                                                color = WarmAmber,
-                                                shape = CircleShape
-                                            ) {
-                                                Text(
-                                                    text = "Pantau Hampir Valid (≤3%)",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (LocalTerminalColors.current.isDark) ObsidianBg else TextPrimary,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                                )
-                                            }
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -551,20 +552,28 @@ fun ScreenerScreen(
                             selected = showAiBriefing || uiState.aiBriefingState is AiUiState.Success,
                             onClick = { showAiBriefing = !showAiBriefing },
                             shape = CircleShape,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
                             label = {
                                 Text(
-                                    text = if (showAiBriefing) "Tutup Briefing AI" else "Briefing AI",
+                                    text = "AI",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    maxLines = 1
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = CyanMuted,
                                 selectedLabelColor = ElectricCyan,
+                                selectedLeadingIconColor = ElectricCyan,
                                 containerColor = SlateSurface,
-                                labelColor = TextPrimary
+                                labelColor = TextPrimary,
+                                iconColor = ElectricCyan
                             ),
                             border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.6f)),
                             modifier = Modifier
@@ -579,7 +588,7 @@ fun ScreenerScreen(
                                 shape = CircleShape,
                                 label = {
                                     Text(
-                                        text = if (mlCount > 0) "ML Top-Alpha ($mlCount)" else "ML Shadow...",
+                                        text = if (mlCount > 0) "ML ($mlCount)" else "ML...",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -685,7 +694,7 @@ fun ScreenerScreen(
                         onValueChange = onQueryChanged,
                         placeholder = {
                             Text(
-                                text = "Cari emiten (BBCA, BRIS)",
+                                text = "Cari saham...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextMuted,
                                 maxLines = 1,
@@ -968,7 +977,7 @@ fun ScreenerScreen(
                             shape = CircleShape,
                             label = {
                                 Text(
-                                    text = "Likuiditas (> Rp 5M/hari)",
+                                    text = "Likuid >5M",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (liquidityFilterEnabled) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
@@ -1003,7 +1012,7 @@ fun ScreenerScreen(
                             shape = CircleShape,
                             label = {
                                 Text(
-                                    text = "Akumulasi Bandar",
+                                    text = "Akumulasi",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (bandarAccumFilterEnabled) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
@@ -1052,7 +1061,7 @@ fun ScreenerScreen(
                             },
                             label = {
                                 Text(
-                                    text = "PowerScore",
+                                    text = "Skor",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
@@ -1232,7 +1241,7 @@ fun ScreenerScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            addVerdictChips(VERDICT_FILTER_ALL) // Semua
+                            addVerdictChips(VERDICT_FILTERS.take(1)) // Semua
                             addNearValidChip()
                             addSyariahChip()
                             item(key = "filter_expand_advanced", contentType = "filter_chip") {
@@ -1294,7 +1303,7 @@ fun ScreenerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                addVerdictChips(VERDICT_FILTERS_NON_ALL) // Layak, Tunggu, Hindari
+                                addVerdictChips(VERDICT_FILTERS.drop(1)) // Layak, Tunggu, Hindari
                                 addAdvancedFilterAndSortChips(includeProExtras = true)
                             }
                         }
@@ -1436,25 +1445,10 @@ fun ScreenerScreen(
                             key = { it.ticker },
                             contentType = { "stock_card" }
                         ) { item ->
-                            val tickerUpper = remember(item.ticker) { item.ticker.uppercase(Locale.US) }
+                            val tickerUpper = item.ticker.uppercase(Locale.US)
                             val rank = relativeRanks[item.ticker] ?: relativeRanks[tickerUpper]
                             val isCompared = comparedTickerSet.contains(tickerUpper)
                             val mlShadowItem = uiState.mlShadowByTicker[tickerUpper]
-                            val onCardClick = remember(item.ticker, onOpenTicker) {
-                                { onOpenTicker(item.ticker) }
-                            }
-                            val onCardWatchlist = remember(item, onToggleWatchlist, haptic) {
-                                {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleWatchlist(item)
-                                }
-                            }
-                            val onCardCompare = remember(item.ticker, onToggleCompare, haptic) {
-                                {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleCompare(item.ticker)
-                                }
-                            }
                             ScreenerStockCard(
                                 item = item,
                                 isSelected = selectedTicker.equals(item.ticker, ignoreCase = true),
@@ -1463,10 +1457,15 @@ fun ScreenerScreen(
                                 mlShadowItem = mlShadowItem,
                                 isCompared = isCompared,
                                 showProBadges = isProMode,
-                                onClick = onCardClick,
-                                onToggleWatchlist = onCardWatchlist,
-                                onToggleCompare = onCardCompare,
-                                modifier = Modifier.animateItem()
+                                onClick = { onOpenTicker(item.ticker) },
+                                onToggleWatchlist = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleWatchlist(item)
+                                },
+                                onToggleCompare = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleCompare(item.ticker)
+                                }
                             )
                         }
                     }
@@ -1512,7 +1511,7 @@ private fun SmartZeroLayakRiskOffHeaderCard(
 ) {
     val isDark = LocalTerminalColors.current.isDark
     val vetoReasonText = summary.primaryRegimeVetoReason?.takeIf { it.isNotBlank() }
-        ?: "Rezim IHSG defensif: sinyal BUY reguler ditahan."
+        ?: "Regime IHSG defensif: sinyal BUY reguler ditahan untuk melindungi modal dari drawdown."
 
     Card(
         modifier = modifier
@@ -1715,19 +1714,6 @@ private fun TacticalCandidateCard(
         else -> TextSecondary
     }
     val originalVerdict = item.verdict?.takeIf { it.isNotBlank() } ?: "WAIT"
-    val formattedPrice = remember(item.price) { BeiPricing.formatPriceIdr(item.price) }
-    val formattedChange = remember(changePct) {
-        val dirArrow = when {
-            changePct == null -> ""
-            changePct > 0.0 -> "▲ "
-            changePct < 0.0 -> "▼ "
-            else -> ""
-        }
-        "$dirArrow${BeiPricing.formatPercent(changePct)}"
-    }
-    val formattedRs20d = remember(candidate.rsIhsg20d) {
-        "RS20D ${BeiPricing.formatPercent(candidate.rsIhsg20d)}"
-    }
 
     Card(
         onClick = onClick,
@@ -1822,14 +1808,20 @@ private fun TacticalCandidateCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = formattedPrice,
+                        text = BeiPricing.formatPriceIdr(item.price),
                         style = PriceLargeStyle,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                         maxLines = 1
                     )
+                    val dirArrow = when {
+                        changePct == null -> ""
+                        changePct > 0.0 -> "▲ "
+                        changePct < 0.0 -> "▼ "
+                        else -> ""
+                    }
                     Text(
-                        text = formattedChange,
+                        text = "$dirArrow${BeiPricing.formatPercent(changePct)}",
                         style = MonoLabelSmallStyle,
                         fontWeight = FontWeight.SemiBold,
                         color = changeColor,
@@ -1851,7 +1843,7 @@ private fun TacticalCandidateCard(
                     maxLines = 1
                 )
                 Text(
-                    text = formattedRs20d,
+                    text = "RS20D ${BeiPricing.formatPercent(candidate.rsIhsg20d)}",
                     style = MonoLabelSmallStyle,
                     fontWeight = FontWeight.SemiBold,
                     color = ElectricCyan,
@@ -1962,278 +1954,278 @@ private fun ScreenerStockCard(
     modifier: Modifier = Modifier
 ) {
     val changePct = item.changePercent
-    val bullishColor = EmeraldBullish
-    val bearishColor = CoralBearish
-    val amberColor = WarmAmber
-    val cyanColor = ElectricCyan
-    val secondaryText = TextSecondary
-    val changeColor = remember(changePct, bullishColor, bearishColor, secondaryText) {
-        when {
-            changePct == null -> secondaryText
-            changePct > 0.0 -> bullishColor
-            changePct < 0.0 -> bearishColor
-            else -> secondaryText
-        }
+    val changeColor = when {
+        changePct == null -> TextSecondary
+        changePct > 0.0 -> EmeraldBullish
+        changePct < 0.0 -> CoralBearish
+        else -> TextSecondary
     }
-    val (verdictLabel, verdictColor, isWaitVerdict) = remember(
-        item.verdict,
-        bullishColor,
-        bearishColor,
-        amberColor
-    ) {
-        val verdictUpper = item.verdict?.uppercase(Locale.US).orEmpty()
-        val isWait = verdictUpper.contains("WAIT") || verdictUpper.contains("TUNGGU")
-        when {
-            verdictUpper.contains("STRONG") && verdictUpper.contains("BUY") -> Triple("Sangat Layak", bullishColor, false)
-            verdictUpper.contains("BUY") || verdictUpper.contains("LAYAK") -> Triple("Layak Beli", bullishColor, false)
-            verdictUpper.contains("AVOID") || verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") -> Triple("Hindari", bearishColor, false)
-            else -> Triple("Tunggu", amberColor, isWait)
-        }
+    val verdictUpper = remember(item.verdict) { item.verdict?.uppercase().orEmpty() }
+    val verdictLabel = remember(item.verdict) { formatVerdictLabel(item.verdict) }
+    val verdictColor = when {
+        verdictUpper.contains("BUY") || verdictUpper.contains("ACCUM") || verdictUpper.contains("LAYAK") -> EmeraldBullish
+        verdictUpper.contains("AVOID") || verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") -> CoralBearish
+        else -> WarmAmber
     }
-    val formattedPrice = remember(item.price) { BeiPricing.formatPriceIdr(item.price) }
-    val formattedChange = remember(changePct) { BeiPricing.formatPercent(changePct) }
-    val vetoCount = item.vetoReasons.size
-    val quintileLabel = relativeRank?.quintile
-    val metaText = remember(
-        isWaitVerdict,
-        item.price,
-        item.entryPrice,
-        vetoCount,
-        item.netRiskReward,
-        item.powerScore,
-        showProBadges,
-        quintileLabel
-    ) {
-        val pxNow = item.price ?: 0.0
-        val entNow = item.entryPrice ?: 0.0
-        val distEntryPct = if (pxNow > 0.0 && entNow > 0.0) ((pxNow - entNow) / entNow) * 100.0 else null
-        buildList(4) {
-            if (isWaitVerdict) {
-                if (distEntryPct != null && distEntryPct > 0.2) {
-                    add("+%.1f%% ke entry".format(Locale.US, distEntryPct))
-                } else if (distEntryPct != null && distEntryPct <= 0.2 && distEntryPct >= -2.0) {
-                    add("Zona entry")
-                }
-                if (vetoCount > 0) add("$vetoCount Veto")
-                item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.2fx".format(Locale.US, it)) }
-            } else {
-                item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.2fx".format(Locale.US, it)) }
-                item.powerScore?.let { add("PS $it") }
-                if (showProBadges && quintileLabel != null) add(quintileLabel)
-            }
-        }.joinToString(" • ")
-    }
+    val priceFormatted = remember(item.price) { BeiPricing.formatPriceIdr(item.price) }
+    val changeFormatted = remember(changePct) { BeiPricing.formatPercent(changePct) }
     val rsLabel = remember(item.rsIhsg20d) {
-        item.rsIhsg20d?.let { "RS20D ${BeiPricing.formatPercent(it)}" }.orEmpty()
+        item.rsIhsg20d?.let { "RS ${BeiPricing.formatPercent(it)}" }.orEmpty()
     }
-    val powerScoreClamped = item.powerScore?.coerceIn(0, 100)
-    val powerScoreFraction = remember(powerScoreClamped) {
-        powerScoreClamped?.let { (it / 100f).coerceIn(0.06f, 1f) }
+    val metaText = remember(
+        item.netRiskReward,
+        item.probTpPct,
+        item.expectedR,
+        showProBadges,
+        relativeRank?.quintile
+    ) {
+        buildList {
+            item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.1fx".format(it)) }
+            val tpPct = item.probTpPct
+            val ev = item.expectedR?.takeIf { it.isFinite() }
+            if (tpPct != null && ev != null) {
+                add("TP $tpPct% · ${String.format(Locale.US, "%+.1fR", ev)}")
+            }
+            if (showProBadges && relativeRank != null) add(relativeRank.quintile)
+        }.joinToString(" · ")
     }
-    val powerScoreColor = remember(powerScoreClamped, bullishColor, cyanColor, amberColor, bearishColor) {
-        when {
-            powerScoreClamped == null -> cyanColor
-            powerScoreClamped >= 70 -> bullishColor
-            powerScoreClamped >= 50 -> cyanColor
-            powerScoreClamped >= 35 -> amberColor
-            else -> bearishColor
-        }
-    }
-    val rowBg = if (isSelected) ElevatedNavy.copy(alpha = 0.65f) else Color.Transparent
 
-    Column(
+    val cardInteractionSource = remember { MutableInteractionSource() }
+    val cardShape = RoundedCornerShape(20.dp)
+    val cardBg = if (isSelected) ElevatedNavy.copy(alpha = 0.85f) else SlateSurface
+    val cardBorderColor = if (isSelected) ElectricCyan.copy(alpha = 0.55f) else HairlineBorder.copy(alpha = 0.60f)
+    val verdictBadgeBg = when {
+        verdictUpper.contains("BUY") || verdictUpper.contains("ACCUM") || verdictUpper.contains("LAYAK") -> EmeraldSurface
+        verdictUpper.contains("AVOID") || verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") -> CoralSurface
+        else -> AmberSurface
+    }
+    val tpPctVal = item.probTpPct
+    val slPctVal = item.probSlPct
+    val evVal = item.expectedR?.takeIf { it.isFinite() }
+
+    Surface(
+        shape = cardShape,
+        color = cardBg,
+        border = BorderStroke(1.dp, cardBorderColor),
         modifier = modifier
             .fillMaxWidth()
-            .background(rowBg)
-            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+            .bentoPressScale(cardInteractionSource)
+            .clip(cardShape)
+            .clickable(
+                interactionSource = cardInteractionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
             .testTag("screener_card_${item.ticker}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // LEFT: Bold Ticker + Syariah dot + Company Name + Clean Inline Metrics
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // LEFT: Animated-style Mini Radial Score Ring (0-100)
+                MiniScoreRing(
+                    score = item.powerScore,
+                    accentColor = verdictColor,
+                    size = 40.dp
+                )
+
+                // Ticker + Syariah dot + Concise Pill + 1-line Name
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = item.ticker,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            modifier = Modifier.stockSharedElement(
+                                key = StockMotionKeys.ticker(item.ticker),
+                                enabled = isSelected
+                            )
+                        )
+                        if (item.isSyariah) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(EmeraldBullish)
+                            )
+                        }
+                        Surface(
+                            color = verdictBadgeBg,
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = verdictLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = verdictColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = item.name ?: item.sector ?: "—",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // CENTER: Real 20D Smooth Bezier Area Sparkline (60fps drawWithCache)
+                RealAreaSparkline(
+                    prices = item.sparklinePrices,
+                    changePercent = changePct ?: 0.0,
+                    rs20d = item.rsIhsg20d ?: 0.0,
+                    lineColor = changeColor,
+                    modifier = Modifier.size(width = 62.dp, height = 30.dp)
+                )
+
+                // RIGHT: Tabular Hero Price + % + Watchlist Star
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = item.ticker,
-                        style = MaterialTheme.typography.titleMedium,
+                        text = priceFormatted,
+                        style = PriceLargeStyle,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                         maxLines = 1,
-                        modifier = Modifier.stockSharedElement(StockMotionKeys.ticker(item.ticker))
-                    )
-                    if (item.isSyariah) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(bullishColor)
+                        modifier = Modifier.stockSharedElement(
+                            key = StockMotionKeys.price(item.ticker),
+                            enabled = isSelected
                         )
-                    }
+                    )
                     Text(
-                        text = verdictLabel,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = changeFormatted,
+                        style = MonoLabelSmallStyle,
                         fontWeight = FontWeight.SemiBold,
-                        color = verdictColor,
+                        color = changeColor,
                         maxLines = 1
                     )
                 }
-                Text(
-                    text = item.name ?: item.sector ?: "—",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = secondaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (metaText.isNotEmpty()) {
-                    Text(
-                        text = metaText,
-                        style = MonoLabelSmallStyle,
-                        color = TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
 
-            // CENTER: Honest 2-Segment Directional Momentum Indicator (RS20d -> 1D)
-            DirectionalMomentumIndicator(
-                changePercent = changePct ?: 0.0,
-                rs20d = item.rsIhsg20d ?: 0.0,
-                lineColor = changeColor,
-                modifier = Modifier.size(width = 56.dp, height = 26.dp)
-            )
-
-            // RIGHT: Crisp Tabular Hero Price + Change % + Watchlist Star
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = formattedPrice,
-                    style = PriceLargeStyle,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    modifier = Modifier.stockSharedElement(StockMotionKeys.price(item.ticker))
-                )
-                Text(
-                    text = formattedChange,
-                    style = MonoLabelSmallStyle,
-                    fontWeight = FontWeight.SemiBold,
-                    color = changeColor,
-                    maxLines = 1
+                WatchlistIconToggle(
+                    ticker = item.ticker,
+                    isWatchlisted = isWatchlisted,
+                    onClick = onToggleWatchlist
                 )
             }
 
-            WatchlistIconToggle(
-                ticker = item.ticker,
-                isWatchlisted = isWatchlisted,
-                onClick = onToggleWatchlist
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+            // BOTTOM VISUAL STRIP: Micro TP/SL Probability Bar + Compact Numeric Readout + Compare
             Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (powerScoreFraction != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 36.dp, height = 4.dp)
-                            .clip(CircleShape)
-                            .background(HairlineBorder.copy(alpha = 0.45f))
-                    ) {
-                        Box(
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (tpPctVal != null && slPctVal != null) {
+                        val tpF = (tpPctVal / 100f).coerceIn(0f, 1f)
+                        val slF = (slPctVal / 100f).coerceIn(0f, 1f - tpF)
+                        val tpCol = EmeraldBullish
+                        val midCol = TextMuted.copy(alpha = 0.28f)
+                        val slCol = CoralBearish
+                        Spacer(
                             modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(powerScoreFraction)
+                                .size(width = 52.dp, height = 5.dp)
                                 .clip(CircleShape)
-                                .background(powerScoreColor)
+                                .drawWithCache {
+                                    val w = size.width.coerceAtLeast(1f)
+                                    val h = size.height
+                                    val tpW = w * tpF
+                                    val slW = w * slF
+                                    val midW = (w - tpW - slW).coerceAtLeast(0f)
+                                    onDrawBehind {
+                                        if (tpW > 0f) drawRect(tpCol, Offset.Zero, androidx.compose.ui.geometry.Size(tpW, h))
+                                        if (midW > 0f) drawRect(midCol, Offset(tpW, 0f), androidx.compose.ui.geometry.Size(midW, h))
+                                        if (slW > 0f) drawRect(slCol, Offset(tpW + midW, 0f), androidx.compose.ui.geometry.Size(slW, h))
+                                    }
+                                }
+                        )
+                        val evSummary = buildList {
+                            add("TP $tpPctVal%")
+                            if (evVal != null) add(String.format(Locale.US, "%+.1fR", evVal))
+                            item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.1fx".format(it)) }
+                        }.joinToString(" · ")
+                        Text(
+                            text = evSummary,
+                            style = MonoLabelSmallStyle,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (metaText.isNotEmpty()) {
+                        Text(
+                            text = metaText,
+                            style = MonoLabelSmallStyle,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (rsLabel.isNotBlank()) {
+                        Text(
+                            text = rsLabel,
+                            style = MonoLabelSmallStyle,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-                if (rsLabel.isNotBlank()) {
-                    Text(
-                        text = rsLabel,
-                        style = MonoLabelSmallStyle,
-                        color = TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (showProBadges && mlShadowItem != null) {
-                    val mlBadgeText = remember(mlShadowItem.csRankPct, mlShadowItem.beatIhsgProbPct) {
-                        "ML ${mlShadowItem.csRankPct.toInt()}% · P${mlShadowItem.beatIhsgProbPct.toInt()}%"
-                    }
-                    val violetColor = VioletPoc
-                    val elevatedColor = ElevatedNavy
-                    val cyanMutedColor = CyanMuted
-                    val coralSurfColor = CoralSurface
-                    val (badgeFg, badgeBg) = remember(
-                        mlShadowItem.shadowTier,
-                        violetColor,
-                        elevatedColor,
-                        cyanColor,
-                        cyanMutedColor,
-                        bearishColor,
-                        coralSurfColor,
-                        secondaryText
-                    ) {
+                    if (showProBadges && mlShadowItem != null) {
                         val tierUpper = mlShadowItem.shadowTier.uppercase(Locale.US)
-                        when {
-                            tierUpper.startsWith("TOP_ALPHA") -> violetColor to elevatedColor
-                            tierUpper == "WATCH" -> cyanColor to cyanMutedColor.copy(alpha = 0.55f)
-                            tierUpper == "AVOID" -> bearishColor to coralSurfColor.copy(alpha = 0.55f)
-                            else -> secondaryText to elevatedColor.copy(alpha = 0.65f)
+                        val (badgeFg, badgeBg) = when {
+                            tierUpper.startsWith("TOP_ALPHA") -> VioletPoc to ElevatedNavy
+                            tierUpper == "WATCH" -> ElectricCyan to CyanMuted.copy(alpha = 0.55f)
+                            tierUpper == "AVOID" -> CoralBearish to CoralSurface.copy(alpha = 0.55f)
+                            else -> TextSecondary to ElevatedNavy.copy(alpha = 0.65f)
+                        }
+                        Surface(
+                            color = badgeBg,
+                            shape = CircleShape,
+                            border = BorderStroke(0.5.dp, badgeFg.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("screener_ml_badge_${item.ticker}")
+                        ) {
+                            Text(
+                                text = "ML ${mlShadowItem.csRankPct.toInt()}% · P${mlShadowItem.beatIhsgProbPct.toInt()}%",
+                                style = MonoLabelSmallStyle,
+                                fontWeight = FontWeight.SemiBold,
+                                color = badgeFg,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
                     }
-                    Surface(
-                        color = badgeBg,
-                        shape = CircleShape,
-                        border = BorderStroke(0.5.dp, badgeFg.copy(alpha = 0.45f)),
-                        modifier = Modifier.testTag("screener_ml_badge_${item.ticker}")
-                    ) {
-                        Text(
-                            text = mlBadgeText,
-                            style = MonoLabelSmallStyle,
-                            fontWeight = FontWeight.SemiBold,
-                            color = badgeFg,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
                 }
+                CompareToggleChip(
+                    ticker = item.ticker,
+                    isCompared = isCompared,
+                    onClick = onToggleCompare
+                )
             }
-            CompareToggleChip(
-                ticker = item.ticker,
-                isCompared = isCompared,
-                onClick = onToggleCompare
-            )
         }
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = HairlineBorder.copy(alpha = 0.55f)
-        )
     }
 }
 
@@ -2399,30 +2391,33 @@ private fun PowerScoreRingBadge(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Box(
-                modifier = Modifier.size(15.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokeWidth = 2.dp.toPx()
-                    drawArc(
-                        color = trackColor,
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        style = Stroke(width = strokeWidth)
-                    )
-                    if (score != null && sweepFraction > 0f) {
-                        drawArc(
-                            color = accent,
-                            startAngle = -90f,
-                            sweepAngle = 360f * sweepFraction,
-                            useCenter = false,
-                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                        )
+            Spacer(
+                modifier = Modifier
+                    .size(15.dp)
+                    .drawWithCache {
+                        val strokeWidth = 2.dp.toPx()
+                        val trackStroke = Stroke(width = strokeWidth)
+                        val activeStroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                        onDrawBehind {
+                            drawArc(
+                                color = trackColor,
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                style = trackStroke
+                            )
+                            if (score != null && sweepFraction > 0f) {
+                                drawArc(
+                                    color = accent,
+                                    startAngle = -90f,
+                                    sweepAngle = 360f * sweepFraction,
+                                    useCenter = false,
+                                    style = activeStroke
+                                )
+                            }
+                        }
                     }
-                }
-            }
+            )
             Text(
                 text = if (score != null) "PS $score" else "PS —",
                 style = MonoLabelSmallStyle,
@@ -2475,34 +2470,40 @@ private fun CompareToggleChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val containerColor = if (isCompared) CyanMuted else ElevatedNavy
-    val borderColor = if (isCompared) ElectricCyan.copy(alpha = 0.7f) else HairlineBorder
-    val contentColor = if (isCompared) ElectricCyan else TextSecondary
-    val label = if (isCompared) "✓ Banding" else "+ Banding"
-    Surface(
-        onClick = onClick,
+    val containerColor = if (isCompared) CyanMuted else ElevatedNavy.copy(alpha = 0.72f)
+    val borderColor = if (isCompared) ElectricCyan.copy(alpha = 0.7f) else HairlineBorder.copy(alpha = 0.65f)
+    val contentColor = if (isCompared) ElectricCyan else TextMuted
+    Box(
         modifier = modifier
-            .minimumInteractiveComponentSize()
+            .size(48.dp)
+            .clip(CircleShape)
             .semantics(mergeDescendants = true) {
+                role = Role.Button
                 contentDescription = if (isCompared) {
                     "Hapus $ticker dari perbandingan"
                 } else {
                     "Tambahkan $ticker ke perbandingan"
                 }
             }
+            .clickable(onClick = onClick)
             .testTag("compare_toggle_$ticker"),
-        color = containerColor,
-        shape = CircleShape,
-        border = BorderStroke(1.dp, borderColor)
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (isCompared) FontWeight.Bold else FontWeight.SemiBold,
-            color = contentColor,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-        )
+        Surface(
+            modifier = Modifier.size(32.dp),
+            color = containerColor,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, borderColor)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (isCompared) Icons.Rounded.Check else Icons.Rounded.CompareArrows,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }
 
