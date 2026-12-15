@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -156,7 +157,33 @@ fun EditorialHeroBanner(
     modifier: Modifier = Modifier,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
-    val bannerShape = RoundedCornerShape(20.dp)
+    val bannerShape = remember { RoundedCornerShape(20.dp) }
+    val horizontalScrimBrush = remember(
+        EditorialHeroTokens.ScrimHorizontalStart,
+        EditorialHeroTokens.ScrimHorizontalMid,
+        EditorialHeroTokens.ScrimHorizontalEnd
+    ) {
+        Brush.horizontalGradient(
+            colorStops = arrayOf(
+                0.0f to EditorialHeroTokens.ScrimHorizontalStart,
+                0.52f to EditorialHeroTokens.ScrimHorizontalMid,
+                1.0f to EditorialHeroTokens.ScrimHorizontalEnd
+            )
+        )
+    }
+    val verticalScrimBrush = remember(
+        EditorialHeroTokens.ScrimVerticalStart,
+        EditorialHeroTokens.ScrimVerticalMid,
+        EditorialHeroTokens.ScrimVerticalEnd
+    ) {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to EditorialHeroTokens.ScrimVerticalStart,
+                0.55f to EditorialHeroTokens.ScrimVerticalMid,
+                1.0f to EditorialHeroTokens.ScrimVerticalEnd
+            )
+        )
+    }
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -182,28 +209,12 @@ fun EditorialHeroBanner(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colorStops = arrayOf(
-                                0.0f to EditorialHeroTokens.ScrimHorizontalStart,
-                                0.52f to EditorialHeroTokens.ScrimHorizontalMid,
-                                1.0f to EditorialHeroTokens.ScrimHorizontalEnd
-                            )
-                        )
-                    )
+                    .background(horizontalScrimBrush)
             )
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to EditorialHeroTokens.ScrimVerticalStart,
-                                0.55f to EditorialHeroTokens.ScrimVerticalMid,
-                                1.0f to EditorialHeroTokens.ScrimVerticalEnd
-                            )
-                        )
-                    )
+                    .background(verticalScrimBrush)
             )
 
             Row(

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -163,6 +164,8 @@ private val VERDICT_FILTERS = listOf(
     "TUNGGU" to "Tunggu",
     "HINDARI" to "Hindari"
 )
+private val VERDICT_FILTER_ALL = VERDICT_FILTERS.take(1)
+private val VERDICT_FILTERS_NON_ALL = VERDICT_FILTERS.drop(1)
 
 private val Q5_Q4_QUINTILES = setOf("Q5", "Q4")
 private const val MIN_LIQUIDITY_5B_IDR = 5_000_000_000.0
@@ -462,7 +465,7 @@ fun ScreenerScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Mode Penghematan Modal — IHSG Bearish",
+                                                text = "Mode Defensif — IHSG Bearish",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold,
                                                 color = CoralBearish,
@@ -484,9 +487,11 @@ fun ScreenerScreen(
                                             }
                                         }
                                         Text(
-                                            text = "Sistem menahan sinyal BUY baru agar terhindar dari drawdown dalam. Fokus pantau daftar tunggu yang mendekati zona entry.",
+                                            text = "Sinyal BUY ditahan. Pantau daftar tunggu dekat zona entry.",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary
+                                            color = TextSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         if (!nearValidOnly) {
                                             Surface(
@@ -1227,7 +1232,7 @@ fun ScreenerScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            addVerdictChips(VERDICT_FILTERS.take(1)) // Semua
+                            addVerdictChips(VERDICT_FILTER_ALL) // Semua
                             addNearValidChip()
                             addSyariahChip()
                             item(key = "filter_expand_advanced", contentType = "filter_chip") {
@@ -1289,7 +1294,7 @@ fun ScreenerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                addVerdictChips(VERDICT_FILTERS.drop(1)) // Layak, Tunggu, Hindari
+                                addVerdictChips(VERDICT_FILTERS_NON_ALL) // Layak, Tunggu, Hindari
                                 addAdvancedFilterAndSortChips(includeProExtras = true)
                             }
                         }
@@ -1431,10 +1436,25 @@ fun ScreenerScreen(
                             key = { it.ticker },
                             contentType = { "stock_card" }
                         ) { item ->
-                            val tickerUpper = item.ticker.uppercase(Locale.US)
+                            val tickerUpper = remember(item.ticker) { item.ticker.uppercase(Locale.US) }
                             val rank = relativeRanks[item.ticker] ?: relativeRanks[tickerUpper]
                             val isCompared = comparedTickerSet.contains(tickerUpper)
                             val mlShadowItem = uiState.mlShadowByTicker[tickerUpper]
+                            val onCardClick = remember(item.ticker, onOpenTicker) {
+                                { onOpenTicker(item.ticker) }
+                            }
+                            val onCardWatchlist = remember(item, onToggleWatchlist, haptic) {
+                                {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleWatchlist(item)
+                                }
+                            }
+                            val onCardCompare = remember(item.ticker, onToggleCompare, haptic) {
+                                {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleCompare(item.ticker)
+                                }
+                            }
                             ScreenerStockCard(
                                 item = item,
                                 isSelected = selectedTicker.equals(item.ticker, ignoreCase = true),
@@ -1443,15 +1463,9 @@ fun ScreenerScreen(
                                 mlShadowItem = mlShadowItem,
                                 isCompared = isCompared,
                                 showProBadges = isProMode,
-                                onClick = { onOpenTicker(item.ticker) },
-                                onToggleWatchlist = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleWatchlist(item)
-                                },
-                                onToggleCompare = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleCompare(item.ticker)
-                                },
+                                onClick = onCardClick,
+                                onToggleWatchlist = onCardWatchlist,
+                                onToggleCompare = onCardCompare,
                                 modifier = Modifier.animateItem()
                             )
                         }
@@ -1498,7 +1512,7 @@ private fun SmartZeroLayakRiskOffHeaderCard(
 ) {
     val isDark = LocalTerminalColors.current.isDark
     val vetoReasonText = summary.primaryRegimeVetoReason?.takeIf { it.isNotBlank() }
-        ?: "Regime IHSG defensif: sinyal BUY reguler ditahan untuk melindungi modal dari drawdown."
+        ?: "Rezim IHSG defensif: sinyal BUY reguler ditahan."
 
     Card(
         modifier = modifier
@@ -1701,6 +1715,19 @@ private fun TacticalCandidateCard(
         else -> TextSecondary
     }
     val originalVerdict = item.verdict?.takeIf { it.isNotBlank() } ?: "WAIT"
+    val formattedPrice = remember(item.price) { BeiPricing.formatPriceIdr(item.price) }
+    val formattedChange = remember(changePct) {
+        val dirArrow = when {
+            changePct == null -> ""
+            changePct > 0.0 -> "▲ "
+            changePct < 0.0 -> "▼ "
+            else -> ""
+        }
+        "$dirArrow${BeiPricing.formatPercent(changePct)}"
+    }
+    val formattedRs20d = remember(candidate.rsIhsg20d) {
+        "RS20D ${BeiPricing.formatPercent(candidate.rsIhsg20d)}"
+    }
 
     Card(
         onClick = onClick,
@@ -1795,20 +1822,14 @@ private fun TacticalCandidateCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = BeiPricing.formatPriceIdr(item.price),
+                        text = formattedPrice,
                         style = PriceLargeStyle,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                         maxLines = 1
                     )
-                    val dirArrow = when {
-                        changePct == null -> ""
-                        changePct > 0.0 -> "▲ "
-                        changePct < 0.0 -> "▼ "
-                        else -> ""
-                    }
                     Text(
-                        text = "$dirArrow${BeiPricing.formatPercent(changePct)}",
+                        text = formattedChange,
                         style = MonoLabelSmallStyle,
                         fontWeight = FontWeight.SemiBold,
                         color = changeColor,
@@ -1830,7 +1851,7 @@ private fun TacticalCandidateCard(
                     maxLines = 1
                 )
                 Text(
-                    text = "RS20D ${BeiPricing.formatPercent(candidate.rsIhsg20d)}",
+                    text = formattedRs20d,
                     style = MonoLabelSmallStyle,
                     fontWeight = FontWeight.SemiBold,
                     color = ElectricCyan,
@@ -1941,18 +1962,82 @@ private fun ScreenerStockCard(
     modifier: Modifier = Modifier
 ) {
     val changePct = item.changePercent
-    val changeColor = when {
-        changePct == null -> TextSecondary
-        changePct > 0.0 -> EmeraldBullish
-        changePct < 0.0 -> CoralBearish
-        else -> TextSecondary
+    val bullishColor = EmeraldBullish
+    val bearishColor = CoralBearish
+    val amberColor = WarmAmber
+    val cyanColor = ElectricCyan
+    val secondaryText = TextSecondary
+    val changeColor = remember(changePct, bullishColor, bearishColor, secondaryText) {
+        when {
+            changePct == null -> secondaryText
+            changePct > 0.0 -> bullishColor
+            changePct < 0.0 -> bearishColor
+            else -> secondaryText
+        }
     }
-    val verdictUpper = item.verdict?.uppercase().orEmpty()
-    val (verdictLabel, verdictColor) = when {
-        verdictUpper.contains("STRONG") && verdictUpper.contains("BUY") -> "Sangat Layak" to EmeraldBullish
-        verdictUpper.contains("BUY") || verdictUpper.contains("LAYAK") -> "Layak Beli" to EmeraldBullish
-        verdictUpper.contains("AVOID") || verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") -> "Hindari" to CoralBearish
-        else -> "Tunggu" to WarmAmber
+    val (verdictLabel, verdictColor, isWaitVerdict) = remember(
+        item.verdict,
+        bullishColor,
+        bearishColor,
+        amberColor
+    ) {
+        val verdictUpper = item.verdict?.uppercase(Locale.US).orEmpty()
+        val isWait = verdictUpper.contains("WAIT") || verdictUpper.contains("TUNGGU")
+        when {
+            verdictUpper.contains("STRONG") && verdictUpper.contains("BUY") -> Triple("Sangat Layak", bullishColor, false)
+            verdictUpper.contains("BUY") || verdictUpper.contains("LAYAK") -> Triple("Layak Beli", bullishColor, false)
+            verdictUpper.contains("AVOID") || verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") -> Triple("Hindari", bearishColor, false)
+            else -> Triple("Tunggu", amberColor, isWait)
+        }
+    }
+    val formattedPrice = remember(item.price) { BeiPricing.formatPriceIdr(item.price) }
+    val formattedChange = remember(changePct) { BeiPricing.formatPercent(changePct) }
+    val vetoCount = item.vetoReasons.size
+    val quintileLabel = relativeRank?.quintile
+    val metaText = remember(
+        isWaitVerdict,
+        item.price,
+        item.entryPrice,
+        vetoCount,
+        item.netRiskReward,
+        item.powerScore,
+        showProBadges,
+        quintileLabel
+    ) {
+        val pxNow = item.price ?: 0.0
+        val entNow = item.entryPrice ?: 0.0
+        val distEntryPct = if (pxNow > 0.0 && entNow > 0.0) ((pxNow - entNow) / entNow) * 100.0 else null
+        buildList(4) {
+            if (isWaitVerdict) {
+                if (distEntryPct != null && distEntryPct > 0.2) {
+                    add("+%.1f%% ke entry".format(Locale.US, distEntryPct))
+                } else if (distEntryPct != null && distEntryPct <= 0.2 && distEntryPct >= -2.0) {
+                    add("Zona entry")
+                }
+                if (vetoCount > 0) add("$vetoCount Veto")
+                item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.2fx".format(Locale.US, it)) }
+            } else {
+                item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.2fx".format(Locale.US, it)) }
+                item.powerScore?.let { add("PS $it") }
+                if (showProBadges && quintileLabel != null) add(quintileLabel)
+            }
+        }.joinToString(" • ")
+    }
+    val rsLabel = remember(item.rsIhsg20d) {
+        item.rsIhsg20d?.let { "RS20D ${BeiPricing.formatPercent(it)}" }.orEmpty()
+    }
+    val powerScoreClamped = item.powerScore?.coerceIn(0, 100)
+    val powerScoreFraction = remember(powerScoreClamped) {
+        powerScoreClamped?.let { (it / 100f).coerceIn(0.06f, 1f) }
+    }
+    val powerScoreColor = remember(powerScoreClamped, bullishColor, cyanColor, amberColor, bearishColor) {
+        when {
+            powerScoreClamped == null -> cyanColor
+            powerScoreClamped >= 70 -> bullishColor
+            powerScoreClamped >= 50 -> cyanColor
+            powerScoreClamped >= 35 -> amberColor
+            else -> bearishColor
+        }
     }
     val rowBg = if (isSelected) ElevatedNavy.copy(alpha = 0.65f) else Color.Transparent
 
@@ -1992,7 +2077,7 @@ private fun ScreenerStockCard(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(EmeraldBullish)
+                                .background(bullishColor)
                         )
                     }
                     Text(
@@ -2006,31 +2091,13 @@ private fun ScreenerStockCard(
                 Text(
                     text = item.name ?: item.sector ?: "—",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
+                    color = secondaryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val pxNow = item.price ?: 0.0
-                val entNow = item.entryPrice ?: 0.0
-                val distEntryPct = if (pxNow > 0.0 && entNow > 0.0) ((pxNow - entNow) / entNow) * 100.0 else null
-                val metaParts = buildList {
-                    if (verdictUpper.contains("WAIT") || verdictUpper.contains("TUNGGU")) {
-                        if (distEntryPct != null && distEntryPct > 0.2) {
-                            add("+%.1f%% ke entry".format(distEntryPct))
-                        } else if (distEntryPct != null && distEntryPct <= 0.2 && distEntryPct >= -2.0) {
-                            add("Di zona entry")
-                        }
-                        if (item.vetoReasons.isNotEmpty()) add("${item.vetoReasons.size} Veto")
-                        item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.2fx".format(it)) }
-                    } else {
-                        item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.2fx".format(it)) }
-                        item.powerScore?.let { add("PS $it") }
-                        if (showProBadges && relativeRank != null) add(relativeRank.quintile)
-                    }
-                }
-                if (metaParts.isNotEmpty()) {
+                if (metaText.isNotEmpty()) {
                     Text(
-                        text = metaParts.joinToString(" • "),
+                        text = metaText,
                         style = MonoLabelSmallStyle,
                         color = TextMuted,
                         maxLines = 1,
@@ -2053,7 +2120,7 @@ private fun ScreenerStockCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = BeiPricing.formatPriceIdr(item.price),
+                    text = formattedPrice,
                     style = PriceLargeStyle,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
@@ -2061,7 +2128,7 @@ private fun ScreenerStockCard(
                     modifier = Modifier.stockSharedElement(StockMotionKeys.price(item.ticker))
                 )
                 Text(
-                    text = BeiPricing.formatPercent(changePct),
+                    text = formattedChange,
                     style = MonoLabelSmallStyle,
                     fontWeight = FontWeight.SemiBold,
                     color = changeColor,
@@ -2089,9 +2156,22 @@ private fun ScreenerStockCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val rsLabel = item.rsIhsg20d?.let {
-                    "RS20D ${BeiPricing.formatPercent(it)}"
-                }.orEmpty()
+                if (powerScoreFraction != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 36.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .background(HairlineBorder.copy(alpha = 0.45f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(powerScoreFraction)
+                                .clip(CircleShape)
+                                .background(powerScoreColor)
+                        )
+                    }
+                }
                 if (rsLabel.isNotBlank()) {
                     Text(
                         text = rsLabel,
@@ -2102,12 +2182,30 @@ private fun ScreenerStockCard(
                     )
                 }
                 if (showProBadges && mlShadowItem != null) {
-                    val tierUpper = mlShadowItem.shadowTier.uppercase(Locale.US)
-                    val (badgeFg, badgeBg) = when {
-                        tierUpper.startsWith("TOP_ALPHA") -> VioletPoc to ElevatedNavy
-                        tierUpper == "WATCH" -> ElectricCyan to CyanMuted.copy(alpha = 0.55f)
-                        tierUpper == "AVOID" -> CoralBearish to CoralSurface.copy(alpha = 0.55f)
-                        else -> TextSecondary to ElevatedNavy.copy(alpha = 0.65f)
+                    val mlBadgeText = remember(mlShadowItem.csRankPct, mlShadowItem.beatIhsgProbPct) {
+                        "ML ${mlShadowItem.csRankPct.toInt()}% · P${mlShadowItem.beatIhsgProbPct.toInt()}%"
+                    }
+                    val violetColor = VioletPoc
+                    val elevatedColor = ElevatedNavy
+                    val cyanMutedColor = CyanMuted
+                    val coralSurfColor = CoralSurface
+                    val (badgeFg, badgeBg) = remember(
+                        mlShadowItem.shadowTier,
+                        violetColor,
+                        elevatedColor,
+                        cyanColor,
+                        cyanMutedColor,
+                        bearishColor,
+                        coralSurfColor,
+                        secondaryText
+                    ) {
+                        val tierUpper = mlShadowItem.shadowTier.uppercase(Locale.US)
+                        when {
+                            tierUpper.startsWith("TOP_ALPHA") -> violetColor to elevatedColor
+                            tierUpper == "WATCH" -> cyanColor to cyanMutedColor.copy(alpha = 0.55f)
+                            tierUpper == "AVOID" -> bearishColor to coralSurfColor.copy(alpha = 0.55f)
+                            else -> secondaryText to elevatedColor.copy(alpha = 0.65f)
+                        }
                     }
                     Surface(
                         color = badgeBg,
@@ -2116,7 +2214,7 @@ private fun ScreenerStockCard(
                         modifier = Modifier.testTag("screener_ml_badge_${item.ticker}")
                     ) {
                         Text(
-                            text = "ML ${mlShadowItem.csRankPct.toInt()}% · P${mlShadowItem.beatIhsgProbPct.toInt()}%",
+                            text = mlBadgeText,
                             style = MonoLabelSmallStyle,
                             fontWeight = FontWeight.SemiBold,
                             color = badgeFg,

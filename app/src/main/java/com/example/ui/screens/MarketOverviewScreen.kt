@@ -253,31 +253,41 @@ fun MarketOverviewScreen(
                             modifier = Modifier.matchParentSize()
                         )
                         // Smooth dark gradient scrim for crisp legibility in both Light & Dark themes
+                        val horizontalScrim = remember(
+                            MarketHeroTokens.ScrimHorizontalStart,
+                            MarketHeroTokens.ScrimHorizontalMid,
+                            MarketHeroTokens.ScrimHorizontalEnd
+                        ) {
+                            Brush.horizontalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to MarketHeroTokens.ScrimHorizontalStart,
+                                    0.55f to MarketHeroTokens.ScrimHorizontalMid,
+                                    1.0f to MarketHeroTokens.ScrimHorizontalEnd
+                                )
+                            )
+                        }
+                        val verticalScrim = remember(
+                            MarketHeroTokens.ScrimVerticalStart,
+                            MarketHeroTokens.ScrimVerticalMid,
+                            MarketHeroTokens.ScrimVerticalEnd
+                        ) {
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to MarketHeroTokens.ScrimVerticalStart,
+                                    0.65f to MarketHeroTokens.ScrimVerticalMid,
+                                    1.0f to MarketHeroTokens.ScrimVerticalEnd
+                                )
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to MarketHeroTokens.ScrimHorizontalStart,
-                                            0.55f to MarketHeroTokens.ScrimHorizontalMid,
-                                            1.0f to MarketHeroTokens.ScrimHorizontalEnd
-                                        )
-                                    )
-                                )
+                                .background(horizontalScrim)
                         )
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to MarketHeroTokens.ScrimVerticalStart,
-                                            0.65f to MarketHeroTokens.ScrimVerticalMid,
-                                            1.0f to MarketHeroTokens.ScrimVerticalEnd
-                                        )
-                                    )
-                                )
+                                .background(verticalScrim)
                         )
 
                         Column(
@@ -340,8 +350,11 @@ fun MarketOverviewScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.Bottom
                                 ) {
+                                    val closeText = remember(regime?.close) {
+                                        regime?.close?.let { String.format(Locale.US, "%,.1f", it) } ?: "Memuat..."
+                                    }
                                     Text(
-                                        text = regime?.close?.let { String.format(Locale.US, "%,.1f", it) } ?: "Memuat...",
+                                        text = closeText,
                                         style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
                                         fontWeight = FontWeight.Bold,
                                         color = MarketHeroTokens.OnDarkPrimary,
@@ -351,13 +364,14 @@ fun MarketOverviewScreen(
                                     )
                                     regime?.gapPct?.let { gap ->
                                         val gapColor = if (gap >= 0.0) MarketHeroTokens.AccentBullish else MarketHeroTokens.AccentBearish
+                                        val gapText = remember(gap) { "Gap ${String.format(Locale.US, "%+.2f%%", gap)}" }
                                         Surface(
                                             color = MarketHeroTokens.PillSurface,
                                             shape = RoundedCornerShape(8.dp),
                                             border = BorderStroke(1.dp, gapColor.copy(alpha = 0.45f))
                                         ) {
                                             Text(
-                                                text = "Gap ${String.format(Locale.US, "%+.2f%%", gap)}",
+                                                text = gapText,
                                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                                 fontWeight = FontWeight.Bold,
                                                 color = gapColor,
@@ -397,10 +411,13 @@ fun MarketOverviewScreen(
                             val exposureScale = (regime?.exposureScale?.takeIf { it.isFinite() && it > 0.0 }
                                 ?: if (isDefensive) 0.5 else 1.0).coerceIn(0.1, 1.0)
                             val effectiveRiskPct = defaultRiskPct.coerceIn(0.1, 10.0)
+                            val effectiveRiskText = remember(effectiveRiskPct) {
+                                String.format(Locale.US, "%.1f%%", effectiveRiskPct)
+                            }
                             val maxAllocationPct = (exposureScale * 100.0).roundToInt()
                             CompactRuleTile(
                                 label = "Maks Risiko",
-                                value = String.format(Locale.US, "%.1f%%", effectiveRiskPct),
+                                value = effectiveRiskText,
                                 unit = "/ trade",
                                 accentColor = accent,
                                 modifier = Modifier.weight(1f)
@@ -415,18 +432,24 @@ fun MarketOverviewScreen(
                         }
 
                         if (experienceMode == ExperienceMode.PRO) {
+                            val sma50Text = remember(regime?.sma50) {
+                                regime?.sma50?.let { String.format(Locale.US, "%,.0f", it) } ?: "-"
+                            }
+                            val sma200Text = remember(regime?.sma200) {
+                                regime?.sma200?.let { String.format(Locale.US, "%,.0f", it) } ?: "-"
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 MiniStatChip(
                                     label = "SMA50",
-                                    value = regime?.sma50?.let { String.format(Locale.US, "%,.0f", it) } ?: "-",
+                                    value = sma50Text,
                                     modifier = Modifier.weight(1f)
                                 )
                                 MiniStatChip(
                                     label = "SMA200",
-                                    value = regime?.sma200?.let { String.format(Locale.US, "%,.0f", it) } ?: "-",
+                                    value = sma200Text,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -621,11 +644,17 @@ fun MarketOverviewScreen(
             item(key = "market_breadth_card", contentType = "market_breadth") {
                 val isPositiveBreadth = breadth.breadthRatioPct >= 50.0
                 if (experienceMode == ExperienceMode.PEMULA) {
+                    val breadthSubtitle = remember(breadth.advancing, breadth.unchanged, breadth.declining) {
+                        "${breadth.advancing} Naik • ${breadth.unchanged} Stagnan • ${breadth.declining} Turun"
+                    }
+                    val breadthBadgeText = remember(breadth.breadthRatioPct) {
+                        "${String.format(Locale.US, "%.0f", breadth.breadthRatioPct)}% Menguat"
+                    }
                     com.example.ui.components.CollapsibleSectionCard(
                         title = "Market Breadth",
-                        subtitle = "${breadth.advancing} Naik • ${breadth.unchanged} Stagnan • ${breadth.declining} Turun",
+                        subtitle = breadthSubtitle,
                         icon = Icons.AutoMirrored.Rounded.TrendingUp,
-                        badgeText = "${String.format(Locale.US, "%.0f", breadth.breadthRatioPct)}% Menguat",
+                        badgeText = breadthBadgeText,
                         badgeColor = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
                         badgeBg = if (isPositiveBreadth) EmeraldSurface else CoralSurface,
                         iconTint = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
@@ -928,9 +957,9 @@ fun MarketOverviewScreen(
                     if (upcomingDividends.isEmpty()) {
                         Text(
                             text = if (dividends.isEmpty()) {
-                                "Belum ada dividen 14 hari kalender ke depan. Catat ex-date untuk pengingat H-3 & H-1."
+                                "Belum ada dividen 14 hari ke depan."
                             } else {
-                                "Belum ada dividen dalam 14 hari kalender ke depan (${dividends.size} tercatat di kalender)."
+                                "Belum ada dividen 14 hari (${dividends.size} di kalender)."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextMuted
@@ -938,6 +967,9 @@ fun MarketOverviewScreen(
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             upcomingDividends.forEach { (div, dLeft) ->
+                                val divDetailText = remember(div.dividendPerShare, div.lots, div.netAmountIdr) {
+                                    "${BeiPricing.formatPriceIdr(div.dividendPerShare)}/lbr • ${div.lots} lot • Net ${BeiPricing.formatIdr(div.netAmountIdr)}"
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -963,7 +995,7 @@ fun MarketOverviewScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${BeiPricing.formatPriceIdr(div.dividendPerShare)}/lbr • ${div.lots} lot • Net ${BeiPricing.formatIdr(div.netAmountIdr)}",
+                                            text = divDetailText,
                                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                             color = TextSecondary,
                                             maxLines = 1,
@@ -1016,11 +1048,18 @@ private fun MarketBreadthCard(
     breadth: MarketBreadthSummary,
     modifier: Modifier = Modifier
 ) {
-    val total = (breadth.advancing + breadth.unchanged + breadth.declining).coerceAtLeast(1)
-    val advWeight = (breadth.advancing.toFloat() / total).coerceAtLeast(0.001f)
-    val uncWeight = (breadth.unchanged.toFloat() / total).coerceAtLeast(0.001f)
-    val decWeight = (breadth.declining.toFloat() / total).coerceAtLeast(0.001f)
+    val (advWeight, uncWeight, decWeight) = remember(breadth.advancing, breadth.unchanged, breadth.declining) {
+        val total = (breadth.advancing + breadth.unchanged + breadth.declining).coerceAtLeast(1)
+        Triple(
+            (breadth.advancing.toFloat() / total).coerceAtLeast(0.001f),
+            (breadth.unchanged.toFloat() / total).coerceAtLeast(0.001f),
+            (breadth.declining.toFloat() / total).coerceAtLeast(0.001f)
+        )
+    }
     val isPositiveBreadth = breadth.breadthRatioPct >= 50.0
+    val ratioBadgeText = remember(breadth.breadthRatioPct) {
+        "${String.format(Locale.US, "%.0f", breadth.breadthRatioPct)}% Menguat"
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -1055,7 +1094,7 @@ private fun MarketBreadthCard(
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
-                        text = "${String.format(Locale.US, "%.0f", breadth.breadthRatioPct)}% Menguat",
+                        text = ratioBadgeText,
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
                         color = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
@@ -1209,7 +1248,7 @@ private fun SectorHeatmapCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Rotasi 11 sektor IDX-IC (klik ubin untuk buka pemimpin)",
+                            text = "Ketuk sektor untuk buka saham pemimpin",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextMuted,
                             maxLines = 1,
@@ -1236,8 +1275,9 @@ private fun SectorHeatmapCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     } else {
+                        val sectorPairs = remember(activeSectors) { activeSectors.chunked(2) }
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            activeSectors.chunked(2).forEach { pair ->
+                            sectorPairs.forEach { pair ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1531,8 +1571,11 @@ private fun SectorHeatmapTile(
                 }
             }
 
+            val rs20dText = remember(row.avgRs20dPct) {
+                String.format(Locale.US, "%+.1f%%", row.avgRs20dPct)
+            }
             Text(
-                text = String.format(Locale.US, "%+.1f%%", row.avgRs20dPct),
+                text = rs20dText,
                 style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = qColor,
@@ -1680,7 +1723,7 @@ private fun DailyActionPlanCard(
                     border = BorderStroke(0.75.dp, HairlineBorder)
                 ) {
                     Text(
-                        text = "Belum ada aksi mendesak atau peluang beli baru saat ini. Tetap disiplin pada rencana & pantau watchlist.",
+                        text = "Belum ada aksi atau peluang baru. Pantau watchlist.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted,
                         modifier = Modifier
@@ -1905,7 +1948,7 @@ private fun PureMarketSectorRegimeCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Pure-Market (% > MA20 & Median RS20D, bebas verdict v1)",
+                    text = "Pure-Market • % > MA20 & Median RS20D",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     maxLines = 1,
@@ -1927,12 +1970,15 @@ private fun PureMarketSectorRegimeCard(
                             SectorRegimeLabel.NETRAL -> WarmAmber to AmberSurface
                             SectorRegimeLabel.DISTRIBUSI -> CoralBearish to CoralSurface
                         }
-                        val ma20Text = summary.pctAboveMa20?.let {
-                            String.format(Locale.US, ">MA20 %.0f%%", it)
-                        } ?: ">MA20 N/A"
-                        val rs20Text = summary.medianRs20d?.let {
-                            String.format(Locale.US, "Med RS20D %+.1f%%", it)
-                        } ?: "Med RS20D N/A"
+                        val metricsLine = remember(summary.pctAboveMa20, summary.medianRs20d) {
+                            val ma20Text = summary.pctAboveMa20?.let {
+                                String.format(Locale.US, ">MA20 %.0f%%", it)
+                            } ?: ">MA20 N/A"
+                            val rs20Text = summary.medianRs20d?.let {
+                                String.format(Locale.US, "Med RS20D %+.1f%%", it)
+                            } ?: "Med RS20D N/A"
+                            "$ma20Text • $rs20Text"
+                        }
                         val isSmallSample = summary.stockCount < summary.minSampleRequired ||
                             summary.dataStatus == DataAvailabilityStatus.PARTIAL ||
                             summary.dataStatus == DataAvailabilityStatus.INSUFFICIENT_HISTORY
@@ -1984,7 +2030,7 @@ private fun PureMarketSectorRegimeCard(
                                     }
                                 }
                                 Text(
-                                    text = "$ma20Text • $rs20Text",
+                                    text = metricsLine,
                                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                     color = TextSecondary,
                                     maxLines = 1,
@@ -1992,7 +2038,7 @@ private fun PureMarketSectorRegimeCard(
                                 )
                                 if (isSmallSample) {
                                     Text(
-                                        text = "Sampel kecil (${summary.stockCount}/${summary.minSampleRequired} emiten) — interpretasi hati-hati",
+                                        text = "Sampel kecil (${summary.stockCount}/${summary.minSampleRequired}) — hati-hati",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = WarmAmber,
                                         maxLines = 2,

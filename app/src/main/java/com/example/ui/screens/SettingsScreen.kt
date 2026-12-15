@@ -846,7 +846,7 @@ fun SettingsScreen(
                         )
 
                         Text(
-                            text = "Jika server utama timeout/down, aplikasi otomatis pindah ke server cadangan.",
+                            text = "Auto-failover ke server cadangan saat server utama down.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextMuted
                         )
@@ -1012,7 +1012,7 @@ fun SettingsScreen(
                                         color = WarmAmber
                                     )
                                     Text(
-                                        text = "Integrasi Stockbit tidak tersedia pada Mode Standalone (HP). Ubah Sumber Data ke Server Pribadi dan isi URL Server di atas agar Bandarmology & Orderbook aktif.",
+                                        text = "Aktifkan Server Pribadi di atas untuk Bandarmology & Orderbook.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextPrimary
                                     )
@@ -1030,9 +1030,9 @@ fun SettingsScreen(
                             )
                             remainingMinutes <= 0L -> Triple(
                                 if (uiState.stockbitRefreshToken.isNotBlank()) {
-                                    "Access Token kedaluwarsa — akan auto-refresh saat digunakan"
+                                    "Access Token habis — auto-refresh saat dipakai"
                                 } else {
-                                    "Access Token kedaluwarsa — perbarui Bearer JWT Anda"
+                                    "Access Token habis — perbarui Bearer JWT"
                                 },
                                 if (uiState.stockbitRefreshToken.isNotBlank()) WarmAmber else CoralBearish,
                                 if (uiState.stockbitRefreshToken.isNotBlank()) AmberSurface.copy(alpha = 0.55f) else CoralSurface.copy(alpha = 0.55f)
@@ -1072,7 +1072,7 @@ fun SettingsScreen(
                             effectiveStatus.circuitState.uppercase(Locale.US) == "TOKEN_EXPIRED"
                         val (refreshText, refreshColor, refreshBg) = when {
                             serverRejectedToken -> Triple(
-                                "Refresh Token ditolak Stockbit (sesi terotasi/logout di browser) — ambil pasangan token baru di Incognito",
+                                "Refresh Token ditolak — ambil token baru di Incognito",
                                 CoralBearish,
                                 CoralSurface.copy(alpha = 0.55f)
                             )
@@ -1092,7 +1092,7 @@ fun SettingsScreen(
                                 AmberSurface.copy(alpha = 0.55f)
                             )
                             else -> Triple(
-                                "Sisa Refresh Token: ${formatStockbitRemainingDuration(refreshRemainingMinutes)} • Auto Keep-Alive 6 jam aktif",
+                                "Refresh Token: ${formatStockbitRemainingDuration(refreshRemainingMinutes)} • Keep-Alive 6j aktif",
                                 EmeraldBullish,
                                 EmeraldSurface.copy(alpha = 0.5f)
                             )
@@ -1548,22 +1548,22 @@ fun SettingsScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     HorizontalDivider(color = HairlineBorder.copy(alpha = 0.45f))
                                     Text(
-                                        text = "1. Buka stockbit.com di browser desktop (disarankan tab Incognito) lalu login ke akun Anda.",
+                                        text = "1. Login stockbit.com di browser desktop (tab Incognito).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = "2. Tekan F12 (DevTools) → buka tab Application → Cookies → https://stockbit.com.",
+                                        text = "2. F12 → Application → Cookies → stockbit.com.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = "3. Salin nilai cookie sb_social_access_token ke kolom Bearer JWT dan sb_social_refresh_token ke kolom Refresh Token.",
+                                        text = "3. Salin sb_social_access_token & sb_social_refresh_token.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = "4. Tutup tab Incognito tanpa klik Logout agar sesi tidak bentrok rotasi dan tahan 7+ hari, lalu tekan Simpan & Cek Koneksi.",
+                                        text = "4. Tutup tab tanpa Logout, lalu Simpan & Cek Koneksi.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextPrimary
                                     )
@@ -1638,7 +1638,7 @@ fun SettingsScreen(
                                 .testTag("settings_free_balance_input")
                         )
                         Text(
-                            text = "Batas posisi otomatis maks 25% modal dan tidak melebihi saldo bebas (kosongkan/0 untuk pakai Modal Awal).",
+                            text = "Maks 25% modal & tidak melebihi saldo bebas (0 = Modal Awal).",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -2764,7 +2764,7 @@ private fun SettingsOverlayFlagsCard(
                         ) {
                             Text("Guard Risiko Portofolio", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Cek beta-adjusted exposure, korelasi pasangan >=0.70 & batas sektor >40% sebelum entry",
+                                text = "Cek beta exposure, korelasi ≥0.70 & sektor >40%",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
                             )
@@ -2811,9 +2811,9 @@ private fun SettingsOverlayFlagsCard(
                             )
                             Text(
                                 text = if (isCounterfactualReady) {
-                                    "$counterfactualObservedN/$counterfactualMinN trade terealisasi — enforcement defensif siap dibuka"
+                                    "$counterfactualObservedN/$counterfactualMinN trade — enforcement defensif siap"
                                 } else {
-                                    "$counterfactualObservedN/$counterfactualMinN trade terealisasi — butuh minimal $counterfactualMinN untuk unlock enforcement"
+                                    "$counterfactualObservedN/$counterfactualMinN trade — butuh $counterfactualMinN untuk unlock"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary

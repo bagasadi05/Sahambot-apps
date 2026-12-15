@@ -240,6 +240,22 @@ fun TerminalTopBar(
     val titleTint = colors.headerOnSurface
     val iconTint = if (isDark) TextSecondary else colors.headerOnSurface.copy(alpha = 0.94f)
     val refreshTint = if (isDark) ElectricCyan else colors.headerOnSurface
+    val cyanColor = ElectricCyan
+    val emeraldColor = EmeraldBullish
+    val logoBorderBrush = remember(isDark, cyanColor, emeraldColor, titleTint) {
+        if (isDark) {
+            Brush.linearGradient(
+                listOf(
+                    cyanColor.copy(alpha = 0.45f),
+                    emeraldColor.copy(alpha = 0.40f)
+                )
+            )
+        } else {
+            Brush.linearGradient(
+                listOf(titleTint, titleTint.copy(alpha = 0.7f))
+            )
+        }
+    }
 
     Surface(
         color = if (isDark) ObsidianBg else SlateSurface,
@@ -286,21 +302,7 @@ fun TerminalTopBar(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (isDark) ElevatedNavy else SlateSurface,
                                 shadowElevation = if (isDark) 0.dp else 2.dp,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isDark) {
-                                        Brush.linearGradient(
-                                            listOf(
-                                                ElectricCyan.copy(alpha = 0.45f),
-                                                EmeraldBullish.copy(alpha = 0.40f)
-                                            )
-                                        )
-                                    } else {
-                                        Brush.linearGradient(
-                                            listOf(colors.headerOnSurface, colors.headerOnSurface.copy(alpha = 0.7f))
-                                        )
-                                    }
-                                ),
+                                border = BorderStroke(1.dp, logoBorderBrush),
                                 modifier = Modifier.size(34.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -451,10 +453,17 @@ fun CompactRegimePillCard(
         label = "regime_chevron_rotation"
     )
 
-    val lightCardBrush = if (isRiskOn) {
-        Brush.horizontalGradient(listOf(colors.regimeRiskOnStart, colors.regimeRiskOnEnd))
-    } else {
-        Brush.horizontalGradient(listOf(colors.regimeDefensiveStart, colors.regimeDefensiveEnd))
+    val gradientStart = if (isRiskOn) colors.regimeRiskOnStart else colors.regimeDefensiveStart
+    val gradientEnd = if (isRiskOn) colors.regimeRiskOnEnd else colors.regimeDefensiveEnd
+    val lightCardBrush = remember(gradientStart, gradientEnd) {
+        Brush.horizontalGradient(listOf(gradientStart, gradientEnd))
+    }
+    val ihsgCloseText = remember(regime.close) { "IHSG ${BeiPricing.formatDecimal(regime.close)}" }
+    val regimeStatusText = remember(regime.status, exposurePct) {
+        "${formatRegimeStatusLabel(regime.status)} • $exposurePct%"
+    }
+    val regimeSummaryText = remember(regime.gapPct, regime.vol20Pct, isFromCache) {
+        "Gap ${BeiPricing.formatPercent(regime.gapPct)} • Vol ${BeiPricing.formatPercent(regime.vol20Pct, signed = false)}${if (isFromCache) " • Cache" else ""}"
     }
 
     Card(
@@ -529,7 +538,7 @@ fun CompactRegimePillCard(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = "IHSG ${BeiPricing.formatDecimal(regime.close)}",
+                                    text = ihsgCloseText,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary,
@@ -541,7 +550,7 @@ fun CompactRegimePillCard(
                                     shape = CircleShape
                                 ) {
                                     Text(
-                                        text = "${formatRegimeStatusLabel(regime.status)} • $exposurePct%",
+                                        text = regimeStatusText,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = accent,
@@ -552,10 +561,10 @@ fun CompactRegimePillCard(
                                 }
                             }
                             Text(
-                                text = "Gap ${BeiPricing.formatPercent(regime.gapPct)} • Vol ${BeiPricing.formatPercent(regime.vol20Pct, signed = false)}${if (isFromCache) " • Cache" else ""}",
+                                text = regimeSummaryText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -670,7 +679,7 @@ fun IntradayWarningBanner(asOf: String?, modifier: Modifier = Modifier) {
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = "Intraday (${asOf ?: "Hari ini"}) • Harga bergerak s.d. 16.15 WIB",
+                text = "Intraday (${asOf ?: "Hari ini"}) • S.d. 16.15 WIB",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextPrimary,
                 maxLines = 1,
@@ -850,10 +859,30 @@ fun EmptyStateCard(
     onAction: (() -> Unit)? = null
 ) {
     val isDark = LocalTerminalColors.current.isDark
+    val surfaceColor = SlateSurface
+    val cyanMutedColor = CyanMuted
+    val scrimBrush = remember(isDark, surfaceColor, cyanMutedColor) {
+        if (!isDark) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    surfaceColor.copy(alpha = 0.18f),
+                    surfaceColor.copy(alpha = 0.72f),
+                    surfaceColor.copy(alpha = 0.94f)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    cyanMutedColor.copy(alpha = 0.32f),
+                    Color.Transparent
+                )
+            )
+        }
+    }
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = SlateSurface),
+        colors = CardDefaults.cardColors(containerColor = surfaceColor),
         border = BorderStroke(1.dp, HairlineBorder.copy(alpha = 0.6f))
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -865,33 +894,12 @@ fun EmptyStateCard(
                     alpha = 0.16f,
                     modifier = Modifier.matchParentSize()
                 )
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    SlateSurface.copy(alpha = 0.18f),
-                                    SlateSurface.copy(alpha = 0.72f),
-                                    SlateSurface.copy(alpha = 0.94f)
-                                )
-                            )
-                        )
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    CyanMuted.copy(alpha = 0.32f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                )
             }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(scrimBrush)
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
