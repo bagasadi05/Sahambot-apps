@@ -13,8 +13,11 @@ References:
 
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta, timezone
 import os
 from typing import Any, Iterable, Optional
+
+WIB_TZ = timezone(timedelta(hours=7))
 
 ARB_7_START_DATE = "2026-10-19"
 ARB_7_RP14_FIX_DATE = "2026-10-20"
@@ -175,20 +178,26 @@ def is_fca_or_special_risk(
 
 def describe_active_arb_rule(trade_date: Optional[str] = None) -> dict[str, Any]:
     """Return human-readable metadata for active BEI ARB schedule (used in status endpoints)."""
+    td = (trade_date or "").strip()[:10] or datetime.now(WIB_TZ).strftime("%Y-%m-%d")
     override = _env_float_override("BEI_ARB_PCT_OVERRIDE")
     if override is not None:
         return {
             "arb_pct": override,
             "rule": "ENV_OVERRIDE",
-            "trade_date": trade_date,
+            "trade_date": td,
         }
-    td = (trade_date or "").strip()[:10]
     if td and ARB_7_START_DATE <= td <= ARB_7_END_DATE:
+        days_remaining: Optional[int] = None
+        try:
+            days_remaining = (date.fromisoformat(ARB_7_END_DATE) - date.fromisoformat(td)).days
+        except ValueError:
+            days_remaining = None
         return {
             "arb_pct": 7.0,
             "rule": "SK_BEI_Kep-00158_10-2026",
             "effective_window": f"{ARB_7_START_DATE}..{ARB_7_END_DATE}",
             "rp1_floor_max_price": 14 if td >= ARB_7_RP14_FIX_DATE else 10,
+            "days_remaining": days_remaining,
             "trade_date": td,
         }
     return {

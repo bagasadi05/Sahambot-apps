@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -136,6 +137,24 @@ CREATE TABLE IF NOT EXISTS corporate_catalyst_archive (
     UNIQUE(ticker, event_type, event_date)
 );
 CREATE INDEX IF NOT EXISTS idx_cat_ticker_date ON corporate_catalyst_archive(ticker, event_date);
+
+CREATE TABLE IF NOT EXISTS daily_fundamental_snapshots (
+    trade_date TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    provider TEXT,
+    per REAL,
+    forward_per REAL,
+    pbv REAL,
+    roe_pct REAL,
+    der_ratio REAL,
+    dividend_yield_pct REAL,
+    npm_pct REAL,
+    fcf_yield_pct REAL,
+    market_cap_idr REAL,
+    captured_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (trade_date, ticker)
+);
+CREATE INDEX IF NOT EXISTS idx_fund_snap_ticker_date ON daily_fundamental_snapshots(ticker, trade_date DESC);
 """
 
 
@@ -685,6 +704,58 @@ def capture_daily_warehouse(
     return stats
 
 
+def _finite_opt(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def save_fundamental_snapshot(
+    trade_date: str,
+    ticker: str,
+    fund: Optional[dict[str, Any]],
+    *,
+    db_path: Optional[Path | str] = None,
+) -> bool:
+    """Persist raw point-in-time fundamental ratios into `daily_fundamental_snapshots`."""
+    if not isinstance(fund, dict):
+        return False
+    provider = str(fund.get("provider") or "").strip().lower()
+    if provider in {"", "fallback_empty"}:
+        return False
+    vals = (
+        _finite_opt(fund.get("per")),
+        _finite_opt(fund.get("forwardPer")),
+        _finite_opt(fund.get("pbv")),
+        _finite_opt(fund.get("roePct")),
+        _finite_opt(fund.get("derRatio")),
+        _finite_opt(fund.get("dividendYieldPct")),
+        _finite_opt(fund.get("npmPct")),
+        _finite_opt(fund.get("fcfYieldPct")),
+        _finite_opt(fund.get("marketCapIdr")),
+    )
+    if not any(v is not None for v in vals):
+        return False
+    init_warehouse_tables(db_path)
+    td = str(trade_date)[:10]
+    tk = normalize_symbol(ticker)
+    with tx(db_path) as cx:
+        cx.execute(
+            """
+            INSERT OR REPLACE INTO daily_fundamental_snapshots
+            (trade_date, ticker, provider, per, forward_per, pbv, roe_pct, der_ratio,
+             dividend_yield_pct, npm_pct, fcf_yield_pct, market_cap_idr)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (td, tk, provider, *vals),
+        )
+    return True
+
+
 def get_warehouse_status(db_path: Optional[Path | str] = None) -> dict[str, Any]:
     init_warehouse_tables(db_path)
     conn = get_conn(db_path)
@@ -695,12 +766,14 @@ def get_warehouse_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
     news_cnt = int(conn.execute("SELECT COUNT(*) FROM daily_news_sentiment").fetchone()[0])
     ms_cnt = int(conn.execute("SELECT COUNT(*) FROM daily_microstructure_flags").fetchone()[0])
     cat_cnt = int(conn.execute("SELECT COUNT(*) FROM corporate_catalyst_archive").fetchone()[0])
+    fund_cnt = int(conn.execute("SELECT COUNT(*) FROM daily_fundamental_snapshots").fetchone()[0])
     snap_cnt = int(conn.execute("SELECT COUNT(*) FROM broker_snapshot").fetchone()[0])
     latest_ext = conn.execute(
         "SELECT trade_date, universe_checked, ara_count, arb_count FROM daily_market_extremes ORDER BY trade_date DESC LIMIT 1"
     ).fetchone()
     latest_macro = conn.execute("SELECT MAX(trade_date) FROM daily_macro").fetchone()[0]
     latest_news = conn.execute("SELECT MAX(trade_date) FROM daily_news_sentiment").fetchone()[0]
+    latest_fund = conn.execute("SELECT MAX(trade_date) FROM daily_fundamental_snapshots").fetchone()[0]
     fca_rows = conn.execute(
         "SELECT DISTINCT ticker FROM daily_microstructure_flags WHERE is_fca=1 ORDER BY trade_date DESC LIMIT 20"
     ).fetchall()
@@ -712,6 +785,13 @@ def get_warehouse_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
         sb_session = get_cron_stockbit_session_status(db_path=db_path)
     except Exception:
         sb_session = None
+    disk_health = None
+    try:
+        from alpha.ops_health import get_volume_disk_health
+
+        disk_health = get_volume_disk_health(db_path=db_path)
+    except Exception:
+        disk_health = None
     today_wib = datetime.now(WIB_TZ).strftime("%Y-%m-%d")
     return {
         "status": "OK",
@@ -722,14 +802,17 @@ def get_warehouse_status(db_path: Optional[Path | str] = None) -> dict[str, Any]
         "macro_rows": macro_cnt,
         "news_sentiment_rows": news_cnt,
         "microstructure_flags_rows": ms_cnt,
+        "fundamental_snapshots_rows": fund_cnt,
         "fca_flagged_count": len(fca_tickers),
         "fca_tickers": fca_tickers,
         "corporate_catalysts_archived": cat_cnt,
         "latest_extremes": dict(latest_ext) if latest_ext else None,
         "latest_macro_date": latest_macro,
         "latest_news_date": latest_news,
+        "latest_fundamental_date": latest_fund,
         "active_arb_rule": describe_active_arb_rule(today_wib),
         "stockbit_cron_session": sb_session,
+        "disk_health": disk_health,
         "checked_at_wib": datetime.now(WIB_TZ).isoformat(timespec="seconds"),
     }
 

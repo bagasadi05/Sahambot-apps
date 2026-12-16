@@ -11,8 +11,9 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, status
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from providers import IDX_UNIVERSE, IDXMarketDataService, normalize_ticker, now_wib_iso
 from stockbit_provider import StockbitProvider
@@ -363,5 +364,50 @@ def create_admin_router(
         from alpha.daily_live_scan import get_live_scan_status
 
         return get_live_scan_status()
+
+    @router.get(
+        "/admin/ops-health",
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
+        tags=["Alpha Engine"],
+    )
+    def admin_ops_health() -> dict:
+        from alpha.ops_health import get_ops_health
+
+        return get_ops_health()
+
+    @router.get(
+        "/admin/backup-db",
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
+        tags=["Alpha Engine"],
+    )
+    def admin_backup_db(
+        name: str = Query(default="alpha", description="Database target: alpha | tracker | ohlcv_backup"),
+    ) -> FileResponse:
+        from alpha.ops_health import create_consistent_sqlite_backup_gz
+
+        try:
+            gz_path, download_name = create_consistent_sqlite_backup_gz(name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Gagal membuat backup database '{name}': {sanitize_error_detail(exc)}",
+            )
+
+        def _cleanup_tmp(path_to_remove: Any) -> None:
+            try:
+                path_to_remove.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        return FileResponse(
+            path=str(gz_path),
+            filename=download_name,
+            media_type="application/gzip",
+            background=BackgroundTask(_cleanup_tmp, gz_path),
+        )
 
     return router
