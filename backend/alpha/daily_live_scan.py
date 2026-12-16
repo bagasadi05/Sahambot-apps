@@ -386,6 +386,22 @@ def run_daily_live_scan(
         except Exception as exc:
             stats["errors"].append(f"ml_shadow: {exc}")
 
+    # Additive Shadow v2 (Rule v1.2 + Hybrid 70/30) logger (strictly parallel, zero-touch on v1 & ML v2.1)
+    if os.getenv("SHADOW_V2_ENABLED", "true").strip().lower() in {"1", "true", "yes"}:
+        try:
+            from alpha.shadow_v2 import run_shadow_v2_scoring
+
+            s2_stats = run_shadow_v2_scoring(tickers, db_path=db_path)
+            stats["shadow_v2"] = {
+                "status": s2_stats.get("status"),
+                "signal_date": s2_stats.get("signal_date"),
+                "rule_v1_2_scored": s2_stats.get("rule_v1_2_scored", 0),
+                "hybrid_scored": s2_stats.get("hybrid_scored", 0),
+                "outcomes_matured": s2_stats.get("outcomes_matured", 0),
+            }
+        except Exception as exc:
+            stats["errors"].append(f"shadow_v2: {exc}")
+
     # Fase 4 Additive Top-N Gemini Bull-vs-Bear Catalyst Auditor (cached per day, Fly.io budget-capped)
     if (
         refresh_first
