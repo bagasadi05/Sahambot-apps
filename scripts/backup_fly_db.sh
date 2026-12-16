@@ -20,7 +20,9 @@ mkdir -p "$OUT_DIR"
 
 for db in alpha tracker ohlcv_backup; do
   TARGET="${OUT_DIR}/sahambot-${db}-${TODAY}.db.gz"
-  HTTP_CODE=$(curl -sS -w "%{http_code}" -H "X-Admin-Key: ${ADMIN_KEY}" \
+  HTTP_CODE=$(curl -sS -w "%{http_code}" \
+    -H "X-Admin-Key: ${ADMIN_KEY}" \
+    -H "X-API-Key: ${SAHAMBOT_API_KEY:-${ADMIN_KEY}}" \
     -o "$TARGET" "${BASE_URL}/admin/backup-db?name=${db}")
   if [[ "$HTTP_CODE" == "200" ]]; then
     SIZE=$(du -h "$TARGET" | cut -f1)
