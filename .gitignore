@@ -33,3 +33,6 @@ backend/.env
 *.apk
 *.zip
 .antigravity/
+backups/
+*.db.gz
+

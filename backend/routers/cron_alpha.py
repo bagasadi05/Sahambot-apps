@@ -214,6 +214,41 @@ def create_cron_alpha_router(
             lock.release()
 
     @router.post(
+        "/api/cron/shadow-v2-run",
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
+    )
+    def cron_shadow_v2_run(
+        limit: int = Query(default=120, ge=1, le=_MAX_CRON_TICKERS),
+    ) -> Dict[str, Any]:
+        """Run additive Shadow v2 (Rule v1.2 + Hybrid 70/30) scoring on cached alpha.db bars."""
+        lock = admin_job_locks.setdefault("shadow-v2", threading.Lock())
+        if not lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Job 'shadow-v2' sedang berjalan. Tunggu sampai selesai.",
+            )
+        try:
+            from alpha.shadow_v2 import run_shadow_v2_scoring
+
+            tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:limit]
+            res = run_shadow_v2_scoring(tickers_live)
+            return {
+                "status": "ok",
+                "job": "shadow-v2-run",
+                "tickersChecked": len(tickers_live),
+                "serverTimeWib": now_wib_iso(),
+                "result": res,
+            }
+        except Exception as exc:
+            logger.exception("Cron shadow-v2-run failed")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal menjalankan shadow-v2-run: {sanitize_error_detail(exc)}",
+            )
+        finally:
+            lock.release()
+
+    @router.post(
         "/api/cron/catalyst-audit",
         dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
     )

@@ -55,6 +55,7 @@ def _fmt_price(val: Optional[float]) -> str:
 
 
 _TOKEN_EXPIRY_ALERT_DAY: Optional[str] = None
+_OPS_HEALTH_ALERT_DAY: Optional[str] = None
 
 
 def _compose_ml_shadow_brief_suffix(limit: int = 3) -> str:
@@ -83,7 +84,7 @@ def _compose_ml_shadow_brief_suffix(limit: int = 3) -> str:
 
 
 def _maybe_send_stockbit_renewal_push(fcm: FcmPushClient, as_of: str) -> None:
-    """Send at most 1 FCM alert per WIB day when server Stockbit refresh token needs renewal (<36h or expired)."""
+    """Send at most 1 FCM alert per WIB day when server Stockbit session is revoked or expires within <36h."""
     global _TOKEN_EXPIRY_ALERT_DAY
     try:
         if not fcm.is_configured():
@@ -97,7 +98,13 @@ def _maybe_send_stockbit_renewal_push(fcm: FcmPushClient, as_of: str) -> None:
         if _TOKEN_EXPIRY_ALERT_DAY == today_wib:
             return
         rem_h = st.get("refreshRemainingHours")
-        if not st.get("refreshValid"):
+        if st.get("revoked"):
+            reason = st.get("lastError") or "TOKEN_EXPIRED"
+            msg = (
+                f"Sesi Stockbit server ditolak/terotasi ({reason}). "
+                "Login ulang Stockbit di tab Incognito khusus server lalu update secrets di Fly.io."
+            )
+        elif not st.get("refreshValid"):
             msg = "Token Stockbit server sudah expired. Segera perbarui STOCKBIT_ACCESS_TOKEN & STOCKBIT_REFRESH_TOKEN di Fly.io."
         else:
             msg = f"Refresh token Stockbit server tersisa ~{rem_h:.0f} jam. Segera perbarui secrets di Fly.io agar bandarmologi tetap terekam."
@@ -109,6 +116,41 @@ def _maybe_send_stockbit_renewal_push(fcm: FcmPushClient, as_of: str) -> None:
         _TOKEN_EXPIRY_ALERT_DAY = today_wib
     except Exception as exc:
         logger.debug("Stockbit token expiry push skipped: %s", exc)
+
+
+def _maybe_send_ops_health_push(fcm: FcmPushClient, as_of: str) -> None:
+    """Send at most 1 FCM ops alert per WIB day for high SQLite disk usage (>=80%) or imminent ARB rule expiry (<=7d)."""
+    global _OPS_HEALTH_ALERT_DAY
+    try:
+        if not fcm.is_configured():
+            return
+        from alpha.ops_health import get_volume_disk_health
+        from alpha.bei_rules import describe_active_arb_rule
+
+        today_wib = as_of[:10]
+        if _OPS_HEALTH_ALERT_DAY == today_wib:
+            return
+
+        notes: list[str] = []
+        disk = get_volume_disk_health()
+        if disk.get("diskWarning"):
+            notes.append(f"Disk volume SQLite {disk['usedPct']:.0f}% penuh (sisa {disk['freeMb']:.0f} MB)")
+
+        arb = describe_active_arb_rule(today_wib)
+        days_rem = arb.get("days_remaining")
+        if isinstance(days_rem, int) and 0 <= days_rem <= 7:
+            notes.append(f"Jadwal ARB 7% BEI berakhir dalam {days_rem} hari")
+
+        if not notes:
+            return
+        fcm.send_to_all(
+            title="Peringatan Operasional SahamBot",
+            body="; ".join(notes) + ".",
+            data={"type": "ops_health_alert", "target_tab": "RESEARCH", "asOf": as_of},
+        )
+        _OPS_HEALTH_ALERT_DAY = today_wib
+    except Exception as exc:
+        logger.debug("Ops health push skipped: %s", exc)
 
 
 def _compose_morning_brief(svc: IDXMarketDataService) -> tuple[str, str, str]:
@@ -248,6 +290,7 @@ def create_fcm_router(
             data={"type": "morning_brief", "regime": regime_status, "asOf": as_of},
         )
         _maybe_send_stockbit_renewal_push(fcm, as_of)
+        _maybe_send_ops_health_push(fcm, as_of)
         return CronPushResponse(
             status="ok",
             briefType="morning_brief",
@@ -288,6 +331,7 @@ def create_fcm_router(
             data={"type": "closing_brief", "regime": regime_status, "asOf": as_of},
         )
         _maybe_send_stockbit_renewal_push(fcm, as_of)
+        _maybe_send_ops_health_push(fcm, as_of)
         return CronPushResponse(
             status="ok",
             briefType="closing_brief",

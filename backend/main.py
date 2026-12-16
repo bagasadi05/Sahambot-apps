@@ -68,6 +68,7 @@ from routers import (
     create_cron_alpha_router,
     create_forensic_router,
     create_ml_shadow_router,
+    create_shadow_v2_router,
     create_tracker_router,
     AlphaBackfillRequest,
     AlphaRefreshRequest,
@@ -1131,6 +1132,15 @@ def create_app(
             sanitize_error_detail=_sanitize_error_detail,
             get_gemini=get_gemini,
             enforce_ai_rate_limit=enforce_ai_rate_limit,
+        )
+    )
+
+    app.include_router(
+        create_shadow_v2_router(
+            verify_api_key=verify_api_key,
+            enforce_api_rate_limit=enforce_api_rate_limit,
+            validate_ticker=_validate_ticker,
+            sanitize_error_detail=_sanitize_error_detail,
         )
     )
 

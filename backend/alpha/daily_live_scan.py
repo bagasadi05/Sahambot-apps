@@ -19,6 +19,8 @@ from alpha.market_data import IHSG_TICKER, get_ohlcv, normalize_symbol, refresh_
 from alpha.stockbit_cron_session import (
     get_cron_stockbit_session_status,
     load_cron_stockbit_tokens,
+    record_cron_stockbit_error,
+    record_cron_stockbit_success,
     save_cron_stockbit_tokens,
 )
 
@@ -161,6 +163,7 @@ def run_daily_live_scan(
         "scanned": 0,
         "inserted": 0,
         "with_fundamentals": 0,
+        "fundamental_snapshots_saved": 0,
         "broker_snapshots_saved": 0,
         "stockbit_skipped_existing": 0,
         "stockbit_token_refreshed": False,
@@ -193,6 +196,13 @@ def run_daily_live_scan(
             fund = None
         if _has_real_fundamentals(fund):
             stats["with_fundamentals"] += 1
+            try:
+                from alpha.warehouse import save_fundamental_snapshot
+
+                if save_fundamental_snapshot(as_of, ticker, fund, db_path=db_path):
+                    stats["fundamental_snapshots_saved"] += 1
+            except Exception as exc:
+                log.debug("Fundamental snapshot archive skipped for %s: %s", ticker, exc)
 
         ctx = SignalContext(
             ticker_name=ticker,
@@ -263,6 +273,7 @@ def run_daily_live_scan(
         sb_started = time.monotonic()
         sb_candidates.sort(key=lambda item: (item[0], -item[1], item[3]))
         conn_sb = get_conn(db_path)
+        sb_recorded_success = False
         for _prio, _avt20, sig_id, ticker, as_of in sb_candidates:
             if (time.monotonic() - sb_started) >= sb_budget_sec:
                 stats["stockbit_stop_reason"] = "BUDGET_REACHED"
@@ -300,7 +311,11 @@ def run_daily_live_scan(
                                 expires_at=refreshed.get("expiresAt"),
                                 db_path=db_path,
                             )
+                            sb_recorded_success = True
                     if sb_raw.get("available"):
+                        if not sb_recorded_success:
+                            record_cron_stockbit_success(sb_seed_key, db_path=db_path)
+                            sb_recorded_success = True
                         # Never persist raw refreshedTokens into alpha.db broker_snapshot
                         sb_persist = {k: v for k, v in sb_raw.items() if k != "refreshedTokens"}
                         with tx(db_path) as cx:
@@ -313,11 +328,19 @@ def run_daily_live_scan(
                     else:
                         reason = str(sb_raw.get("reason") or "").strip()
                         c_state = str((sb_raw.get("status") or {}).get("circuitState") or "").strip()
+                        stop_code: Optional[str] = None
                         if c_state in _TERMINAL_STOCKBIT_STATES:
-                            stats["stockbit_stop_reason"] = c_state
-                            break
-                        if reason in _TERMINAL_STOCKBIT_STATES or "402" in reason:
-                            stats["stockbit_stop_reason"] = reason
+                            stop_code = c_state
+                        elif reason in _TERMINAL_STOCKBIT_STATES or "402" in reason:
+                            stop_code = reason
+                        if stop_code is not None:
+                            stats["stockbit_stop_reason"] = stop_code
+                            record_cron_stockbit_error(sb_seed_key, stop_code, db_path=db_path)
+                            if stop_code in {"TOKEN_EXPIRED", "PAYMENT_REQUIRED"} or "402" in stop_code:
+                                _send_alert_once_per_day(
+                                    f"STOCKBIT_CRON_{stop_code}",
+                                    f"[SahamBot ALERT] Stockbit cron berhenti ({stop_code}). Login ulang Stockbit di Incognito khusus server & perbarui secrets Fly.io.",
+                                )
                             break
             except Exception as exc:
                 log.warning("Stockbit enrichment failed for %s: %s", ticker, exc)
@@ -385,6 +408,22 @@ def run_daily_live_scan(
             }
         except Exception as exc:
             stats["errors"].append(f"ml_shadow: {exc}")
+
+    # Additive Shadow v2 (Rule v1.2 + Hybrid 70/30) logger (strictly parallel, zero-touch on v1 & ML v2.1)
+    if os.getenv("SHADOW_V2_ENABLED", "true").strip().lower() in {"1", "true", "yes"}:
+        try:
+            from alpha.shadow_v2 import run_shadow_v2_scoring
+
+            s2_stats = run_shadow_v2_scoring(tickers, db_path=db_path)
+            stats["shadow_v2"] = {
+                "status": s2_stats.get("status"),
+                "signal_date": s2_stats.get("signal_date"),
+                "rule_v1_2_scored": s2_stats.get("rule_v1_2_scored", 0),
+                "hybrid_scored": s2_stats.get("hybrid_scored", 0),
+                "outcomes_matured": s2_stats.get("outcomes_matured", 0),
+            }
+        except Exception as exc:
+            stats["errors"].append(f"shadow_v2: {exc}")
 
     # Fase 4 Additive Top-N Gemini Bull-vs-Bear Catalyst Auditor (cached per day, Fly.io budget-capped)
     if (
