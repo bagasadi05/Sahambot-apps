@@ -262,6 +262,101 @@ class TestOpsHardeningFixes(unittest.TestCase):
         self.assertIn("86%", sent[0]["body"])
         self.assertIn("ARB 7%", sent[0]["body"])
 
+    def test_server_env_stockbit_auto_refresh_persists_across_restarts_without_leaking_tokens(self) -> None:
+        import httpx
+        from cache import TTLCache
+        from main import create_app
+        from stockbit_provider import StockbitProvider
+        from alpha.stockbit_cron_session import get_cron_stockbit_session_status
+
+        now = int(time.time())
+        expired_env_acc = _jwt_with_exp(now - 3600, "env_acc_old")
+        valid_env_ref = _jwt_with_exp(now + 5 * 86400, "env_ref_old")
+        rotated_acc = _jwt_with_exp(now + 24 * 3600, "env_acc_rotated")
+        rotated_ref = _jwt_with_exp(now + 7 * 86400, "env_ref_rotated")
+        client_expired_acc = _jwt_with_exp(now - 600, "client_only_exp")
+
+        refresh_calls = 0
+        seen_auth_headers: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal refresh_calls
+            if request.url.path == "/login/refresh":
+                refresh_calls += 1
+                self.assertEqual(request.headers.get("Authorization"), f"Bearer {valid_env_ref}")
+                return httpx.Response(
+                    200,
+                    json={"access_token": rotated_acc, "refresh_token": rotated_ref},
+                )
+            seen_auth_headers.append(str(request.headers.get("Authorization") or ""))
+            if request.url.path.startswith("/marketdetectors/"):
+                return httpx.Response(200, json={"data": {"bandar_detector": {"broker_accdist": "Acc", "top3": {"accdist": "Acc"}}}})
+            if request.url.path.startswith("/company-price-feed/v2/orderbook/companies/"):
+                return httpx.Response(200, json={"data": {"bid": [{"price": "9000", "volume": "100"}], "offer": [{"price": "9025", "volume": "80"}]}})
+            if request.url.path.startswith("/keystats/ratio/v1/"):
+                return httpx.Response(200, json={"data": {"closure_fin_items_results": []}})
+            return httpx.Response(404)
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "SAHAMBOT_API_KEY": "user-key",
+                "STOCKBIT_ACCESS_TOKEN": expired_env_acc,
+                "STOCKBIT_REFRESH_TOKEN": valid_env_ref,
+                "ALPHA_DB_PATH": str(self.db_path),
+            },
+            clear=False,
+        ):
+            # 1) First boot: GET /api/stockbit/status auto-refreshes expired env token silently (zero raw token leak)
+            prov1 = StockbitProvider(
+                cache=TTLCache(default_ttl=900.0),
+                http_client=httpx.Client(transport=httpx.MockTransport(handler), base_url="https://exodus.stockbit.com"),
+                min_interval_sec=0.0,
+            )
+            client1 = TestClient(create_app(stockbit_provider=prov1, api_key="user-key"))
+            r_st = client1.get("/api/stockbit/status", headers={"X-API-Key": "user-key"})
+            self.assertEqual(r_st.status_code, 200)
+            st_json = r_st.json()
+            self.assertTrue(st_json["valid"])
+            self.assertEqual(st_json["source"], "env")
+            self.assertIsNone(st_json.get("refreshedTokens"))
+            self.assertNotIn(rotated_acc, r_st.text)
+            self.assertNotIn(rotated_ref, r_st.text)
+            self.assertEqual(refresh_calls, 1)
+
+            # Cron session status reflects persisted rotated token immediately
+            cron_st = get_cron_stockbit_session_status(db_path=self.db_path)
+            self.assertTrue(cron_st["persisted"])
+            self.assertTrue(cron_st["accessValid"])
+            self.assertTrue(cron_st["refreshValid"])
+            self.assertFalse(cron_st["revoked"])
+
+            # 2) Simulated Fly.io restart (brand new StockbitProvider instance):
+            #    uses persisted rotated token directly with ZERO extra /login/refresh calls!
+            prov2 = StockbitProvider(
+                cache=TTLCache(default_ttl=900.0),
+                http_client=httpx.Client(transport=httpx.MockTransport(handler), base_url="https://exodus.stockbit.com"),
+                min_interval_sec=0.0,
+            )
+            client2 = TestClient(create_app(stockbit_provider=prov2, api_key="user-key"))
+            r_enr = client2.get("/api/stocks/BBCA/stockbit", headers={"X-API-Key": "user-key"})
+            self.assertEqual(r_enr.status_code, 200)
+            self.assertTrue(r_enr.json()["available"])
+            self.assertIsNone(r_enr.json().get("refreshedTokens"))
+            self.assertNotIn(rotated_acc, r_enr.text)
+            self.assertEqual(refresh_calls, 1)
+            self.assertTrue(all(h == f"Bearer {rotated_acc}" for h in seen_auth_headers))
+
+            # 3) Strict client isolation: caller with own expired X-Stockbit-Token never uses server refresh token
+            r_cli = client2.get(
+                "/api/stockbit/status",
+                headers={"X-API-Key": "user-key", "X-Stockbit-Token": client_expired_acc},
+            )
+            self.assertEqual(r_cli.status_code, 200)
+            self.assertFalse(r_cli.json()["valid"])
+            self.assertEqual(r_cli.json()["source"], "header")
+            self.assertEqual(refresh_calls, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

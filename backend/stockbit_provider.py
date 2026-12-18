@@ -258,6 +258,21 @@ class StockbitProvider:
     # Token Management (RAM-only, no disk storage, no auto-refresh)
     # ------------------------------------------------------------------
 
+    def _load_env_managed_session(self) -> tuple[str, str, Optional[str]]:
+        """Load Fly.io/server env Stockbit session, preferring rotated tokens in stockbit_cron_session.db."""
+        env_acc = normalize_stockbit_token(os.getenv("STOCKBIT_ACCESS_TOKEN", ""))
+        env_ref = normalize_stockbit_token(os.getenv("STOCKBIT_REFRESH_TOKEN", ""))
+        if not env_acc and not env_ref:
+            return "", "", None
+        try:
+            from alpha.stockbit_cron_session import load_cron_stockbit_tokens
+
+            acc, ref, seed_key = load_cron_stockbit_tokens()
+            return normalize_stockbit_token(acc), normalize_stockbit_token(ref), seed_key
+        except Exception as exc:
+            logger.debug("Falling back to raw env Stockbit tokens: %s", exc)
+            return env_acc, env_ref, None
+
     def _resolve_token(
         self,
         header_token: Optional[str] = None,
@@ -293,7 +308,7 @@ class StockbitProvider:
             runtime = self._runtime_token
         if runtime:
             return runtime, "runtime"
-        env_tok = normalize_stockbit_token(os.getenv("STOCKBIT_ACCESS_TOKEN", ""))
+        env_tok, _, _ = self._load_env_managed_session()
         if env_tok:
             return env_tok, "env"
         return "", "none"
@@ -304,11 +319,15 @@ class StockbitProvider:
         *,
         device_id: Optional[str] = None,
         server_session_mode: Optional[bool] = None,
-    ) -> tuple[str, bool]:
-        """Return (normalized_refresh_token, caller_explicit).
+        header_token: Optional[str] = None,
+    ) -> tuple[str, bool, Optional[str]]:
+        """Return (normalized_refresh_token, caller_explicit, env_seed_key).
 
-        NEVER falls back to any env or global refresh token.
-        In server-session mode with X-Device-Id, may use the device's own stored refresh token.
+        - Explicit X-Stockbit-Refresh-Token: returns (token, True, None).
+        - Server-session mode with X-Device-Id: returns device's own stored refresh token.
+        - Default mode with NO client headers and NO runtime token: falls back to server env
+          STOCKBIT_REFRESH_TOKEN (via stockbit_cron_session.db) with caller_explicit=False
+          so rotated tokens are persisted server-side and NEVER echoed in JSON responses.
         """
         norm_refresh = normalize_stockbit_token(refresh_token)
         server_mode = is_server_session_mode() if server_session_mode is None else bool(server_session_mode)
@@ -316,12 +335,20 @@ class StockbitProvider:
         if norm_refresh:
             if server_mode and dev_id:
                 self._device_sessions.save(dev_id, refresh_token=norm_refresh, now=self._clock())
-            return norm_refresh, True
+            return norm_refresh, True, None
         if server_mode and dev_id:
             sess = self._device_sessions.get(dev_id)
             if sess and sess.get("refreshToken"):
-                return str(sess["refreshToken"]), False
-        return "", False
+                return str(sess["refreshToken"]), False, None
+            return "", False, None
+        if not server_mode and not normalize_stockbit_token(header_token):
+            with self._state_lock:
+                has_runtime = bool(self._runtime_token)
+            if not has_runtime:
+                _, env_ref, seed_key = self._load_env_managed_session()
+                if env_ref and seed_key:
+                    return env_ref, False, seed_key
+        return "", False, None
 
     def set_device_session(
         self,
@@ -595,8 +622,11 @@ class StockbitProvider:
         server_mode = is_server_session_mode()
         dev_id = normalize_device_id(device_id)
         effective_header = access_token if access_token is not None else header_token
-        effective_refresh, caller_explicit_refresh = self._resolve_refresh_token(
-            refresh_token, device_id=dev_id, server_session_mode=server_mode
+        effective_refresh, caller_explicit_refresh, env_seed_key = self._resolve_refresh_token(
+            refresh_token,
+            device_id=dev_id,
+            server_session_mode=server_mode,
+            header_token=effective_header,
         )
         token, source = self._resolve_token(
             effective_header,
@@ -639,6 +669,21 @@ class StockbitProvider:
                     refreshed_tokens = refreshed
                     if source == "none":
                         source = "header"
+                elif not server_mode and env_seed_key:
+                    # Persist rotated server env token in chmod-0600 SQLite store; never echo raw tokens in JSON
+                    try:
+                        from alpha.stockbit_cron_session import save_cron_stockbit_tokens
+
+                        save_cron_stockbit_tokens(
+                            env_seed_key,
+                            access_token=token,
+                            refresh_token=refreshed.get("refreshToken") or effective_refresh,
+                            expires_at=refreshed.get("expiresAt"),
+                        )
+                    except Exception as exc:
+                        logger.warning("Failed persisting refreshed server env Stockbit token: %s", exc)
+                    source = "env"
+                    refreshed_tokens = None
                 jwt_info = self._resolve_token_expiry(
                     token,
                     device_id=dev_id,
@@ -652,6 +697,16 @@ class StockbitProvider:
                         else None
                     )
             else:
+                if not server_mode and env_seed_key and refresh_err in {
+                    CIRCUIT_TOKEN_EXPIRED,
+                    CIRCUIT_PAYMENT_REQUIRED,
+                }:
+                    try:
+                        from alpha.stockbit_cron_session import record_cron_stockbit_error
+
+                        record_cron_stockbit_error(env_seed_key, refresh_err)
+                    except Exception:
+                        pass
                 with self._state_lock:
                     circuit_state, retry_after = self._circuit_snapshot_locked(effective_refresh)
                     circuit_message = (
@@ -992,8 +1047,9 @@ class StockbitProvider:
         caller_explicit_refresh: bool,
         server_mode: bool,
         dev_id: str,
+        env_seed_key: Optional[str] = None,
     ) -> tuple[Optional[dict[str, Any]], Optional[str]]:
-        """Persist rotated tokens to device session if server_mode; only expose refreshedTokens if ephemeral + explicit."""
+        """Persist rotated tokens to device/env session; only expose refreshedTokens if ephemeral + explicit."""
         active_token = new_refreshed["accessToken"]
         if server_mode and dev_id:
             self._device_sessions.save(
@@ -1006,6 +1062,19 @@ class StockbitProvider:
             return None, None
         if not server_mode and caller_explicit_refresh:
             return new_refreshed, active_token
+        if not server_mode and env_seed_key:
+            try:
+                from alpha.stockbit_cron_session import save_cron_stockbit_tokens
+
+                save_cron_stockbit_tokens(
+                    env_seed_key,
+                    access_token=active_token,
+                    refresh_token=new_refreshed.get("refreshToken") or effective_refresh,
+                    expires_at=new_refreshed.get("expiresAt"),
+                )
+            except Exception as exc:
+                logger.warning("Failed persisting reactively refreshed server env Stockbit token: %s", exc)
+            return None, None
         return None, active_token
 
     def get_bandar_with_refresh(
@@ -1022,8 +1091,11 @@ class StockbitProvider:
         dev_id = normalize_device_id(device_id)
         can_refresh = (not server_mode) or bool(dev_id)
         effective_header = access_token if access_token is not None else header_token
-        effective_refresh, caller_explicit_refresh = self._resolve_refresh_token(
-            refresh_token, device_id=dev_id, server_session_mode=server_mode
+        effective_refresh, caller_explicit_refresh, env_seed_key = self._resolve_refresh_token(
+            refresh_token,
+            device_id=dev_id,
+            server_session_mode=server_mode,
+            header_token=effective_header,
         )
 
         status_info, did_refresh = self._get_status_internal(
@@ -1070,6 +1142,7 @@ class StockbitProvider:
                     caller_explicit_refresh=caller_explicit_refresh,
                     server_mode=server_mode,
                     dev_id=dev_id,
+                    env_seed_key=env_seed_key,
                 )
                 bandar, err = self.fetch_bandar(symbol, header_token=active_token, device_id=dev_id)
 
@@ -1106,8 +1179,11 @@ class StockbitProvider:
         dev_id = normalize_device_id(device_id)
         can_refresh = (not server_mode) or bool(dev_id)
         effective_header = access_token if access_token is not None else header_token
-        effective_refresh, caller_explicit_refresh = self._resolve_refresh_token(
-            refresh_token, device_id=dev_id, server_session_mode=server_mode
+        effective_refresh, caller_explicit_refresh, env_seed_key = self._resolve_refresh_token(
+            refresh_token,
+            device_id=dev_id,
+            server_session_mode=server_mode,
+            header_token=effective_header,
         )
 
         status_info, did_refresh = self._get_status_internal(
@@ -1153,6 +1229,7 @@ class StockbitProvider:
                     caller_explicit_refresh=caller_explicit_refresh,
                     server_mode=server_mode,
                     dev_id=dev_id,
+                    env_seed_key=env_seed_key,
                 )
                 ob, err = self.fetch_orderbook(symbol, header_token=active_token, device_id=dev_id)
 
@@ -1189,8 +1266,11 @@ class StockbitProvider:
         dev_id = normalize_device_id(device_id)
         can_refresh = (not server_mode) or bool(dev_id)
         effective_header = access_token if access_token is not None else header_token
-        effective_refresh, caller_explicit_refresh = self._resolve_refresh_token(
-            refresh_token, device_id=dev_id, server_session_mode=server_mode
+        effective_refresh, caller_explicit_refresh, env_seed_key = self._resolve_refresh_token(
+            refresh_token,
+            device_id=dev_id,
+            server_session_mode=server_mode,
+            header_token=effective_header,
         )
 
         status_info, did_refresh = self._get_status_internal(
@@ -1241,6 +1321,7 @@ class StockbitProvider:
                     caller_explicit_refresh=caller_explicit_refresh,
                     server_mode=server_mode,
                     dev_id=dev_id,
+                    env_seed_key=env_seed_key,
                 )
                 bandar, err_bandar = self.fetch_bandar(symbol, header_token=active_token, device_id=dev_id)
 
@@ -1264,6 +1345,7 @@ class StockbitProvider:
                         caller_explicit_refresh=caller_explicit_refresh,
                         server_mode=server_mode,
                         dev_id=dev_id,
+                        env_seed_key=env_seed_key,
                     )
                     orderbook, err_ob = self.fetch_orderbook(symbol, header_token=active_token, device_id=dev_id)
 
@@ -1282,6 +1364,7 @@ class StockbitProvider:
                             caller_explicit_refresh=caller_explicit_refresh,
                             server_mode=server_mode,
                             dev_id=dev_id,
+                            env_seed_key=env_seed_key,
                         )
                         keystats, err_ks = self.fetch_keystats(symbol, header_token=active_token, device_id=dev_id)
 
