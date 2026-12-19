@@ -1051,3 +1051,95 @@ data class MlShadowReportDto(
     val liveEvaluation: MlShadowLiveEvalDto? = null,
     val checkedAtWib: String? = null
 )
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class ShadowV2LiveEvalDto(
+    val matureRows: Int = 0,
+    val matureDates: Int = 0,
+    val meanRankIc: Double? = null,
+    val icPosRatePct: Double? = null,
+    val matureTopAlphaTrades: Int = 0,
+    val minRequiredForGate: Int = 30,
+    val gateReady: Boolean = false,
+    val topAlphaHold20WinRatePct: Double? = null,
+    val topAlphaHold20MeanRetPct: Double? = null,
+    val topAlphaHold20ProfitFactor: Double? = null,
+    val topAlphaSl10WinRatePct: Double? = null,
+    val topAlphaSl10MeanRetPct: Double? = null,
+    val topAlphaSl10ProfitFactor: Double? = null,
+    val topAlphaMeanExcess20dPct: Double? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class ShadowV2EngineSummaryDto(
+    val engineVersion: String = "",
+    val totalPredictionsLogged: Int = 0,
+    val distinctTradingDays: Int = 0,
+    val latestSignalDate: String? = null,
+    val withFundamentalsCount: Int = 0,
+    val liveEvaluation: ShadowV2LiveEvalDto? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class ShadowV2HeadToHeadEntryDto(
+    val matureRows: Int = 0,
+    val matureDates: Int = 0,
+    val meanRankIc: Double? = null,
+    val icPosRatePct: Double? = null,
+    val matureActionableTrades: Int = 0,
+    val actionableMeanExcess20dPct: Double? = null,
+    val topAlphaHold20MeanRetPct: Double? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class ShadowV2ReportDto(
+    val status: String = "OK",
+    val shadowOnly: Boolean = true,
+    val frozenV1Untouched: Boolean = true,
+    val primaryExitRule: String? = null,
+    val engines: Map<String, ShadowV2EngineSummaryDto> = emptyMap(),
+    val headToHeadLive: Map<String, ShadowV2HeadToHeadEntryDto> = emptyMap(),
+    val caveats: List<String> = emptyList(),
+    val checkedAtWib: String? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class ShadowV2RankingItemDto(
+    val ticker: String = "",
+    val signalDate: String? = null,
+    val engineVersion: String = "",
+    val rawScore: Double = 0.0,
+    val vetoCappedScore: Double = 0.0,
+    val csRankPct: Double = 0.0,
+    val shadowTier: String = "NEUTRAL",
+    val ruleDecision: String? = null,
+    val regimeIhsg: String? = null,
+    val exposureMultiplier: Double = 1.0,
+    val fundamentalAvailable: Boolean = false,
+    val hardVetoes: List<String> = emptyList(),
+    val riskFlags: List<String> = emptyList(),
+    val entryRef: Double? = null,
+    val closeSl10Ref: Double? = null,
+    val v1Decision: String? = null,
+    val v1ScoreFinal: Double? = null,
+    val mlCsRankPct: Double? = null,
+    val outcomeStatus: String? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class ShadowV2RankingsResponseDto(
+    val status: String = "EMPTY",
+    val shadowOnly: Boolean = true,
+    val frozenV1Untouched: Boolean = true,
+    val engineVersion: String = "hybrid_70ml_30v1_2",
+    val signalDate: String? = null,
+    val count: Int = 0,
+    val rankings: List<ShadowV2RankingItemDto> = emptyList()
+)
+

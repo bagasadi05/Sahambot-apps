@@ -83,6 +83,8 @@ import com.example.data.remote.AlphaLiveProgressDto
 import com.example.data.remote.AlphaWarehouseStatusDto
 import com.example.data.remote.DynamicServerClient
 import com.example.data.remote.MlShadowReportDto
+import com.example.data.remote.ShadowV2RankingsResponseDto
+import com.example.data.remote.ShadowV2ReportDto
 import com.example.data.remote.StockbitCronSessionStatusDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +101,7 @@ import com.example.domain.GlossaryEntry
 import com.example.domain.LiveScorecardSummary
 import com.example.domain.WalkForwardBacktestResult
 import com.example.ui.components.MiniExposureArcGauge
+import com.example.ui.components.ShadowV2HeadToHeadCard
 import com.example.ui.components.WalkForwardPortfolioBacktestSection
 import com.example.ui.theme.AmberSurface
 import com.example.ui.theme.CoralBearish
@@ -1006,6 +1009,9 @@ private data class AlphaDashboardBundle(
     val liveProgress: AlphaLiveProgressDto? = null,
     val warehouse: AlphaWarehouseStatusDto? = null,
     val mlReport: MlShadowReportDto? = null,
+    val shadowV2Report: ShadowV2ReportDto? = null,
+    val shadowV2HybridRankings: ShadowV2RankingsResponseDto? = null,
+    val shadowV2RuleRankings: ShadowV2RankingsResponseDto? = null,
     val statusNote: String? = null
 )
 
@@ -1020,6 +1026,9 @@ private fun AlphaEngineLiveEvaluationCard(
     var liveProgress by remember { mutableStateOf<AlphaLiveProgressDto?>(null) }
     var warehouse by remember { mutableStateOf<AlphaWarehouseStatusDto?>(null) }
     var mlReport by remember { mutableStateOf<MlShadowReportDto?>(null) }
+    var shadowV2Report by remember { mutableStateOf<ShadowV2ReportDto?>(null) }
+    var shadowV2HybridRankings by remember { mutableStateOf<ShadowV2RankingsResponseDto?>(null) }
+    var shadowV2RuleRankings by remember { mutableStateOf<ShadowV2RankingsResponseDto?>(null) }
     var isFetching by remember { mutableStateOf(false) }
     var statusNote by remember { mutableStateOf<String?>(null) }
 
@@ -1077,13 +1086,44 @@ private fun AlphaEngineLiveEvaluationCard(
                                 Result.failure<MlShadowReportDto>(e)
                             }
                         }
+                        val s2ReportDeferred = async {
+                            try {
+                                Result.success(api.getShadowV2Report())
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Throwable) {
+                                Result.failure<ShadowV2ReportDto>(e)
+                            }
+                        }
+                        val s2HybridDeferred = async {
+                            try {
+                                Result.success(api.getShadowV2Rankings("hybrid_70ml_30v1_2", limit = 8))
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Throwable) {
+                                Result.failure<ShadowV2RankingsResponseDto>(e)
+                            }
+                        }
+                        val s2RuleDeferred = async {
+                            try {
+                                Result.success(api.getShadowV2Rankings("rule_v1_2", limit = 8))
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Throwable) {
+                                Result.failure<ShadowV2RankingsResponseDto>(e)
+                            }
+                        }
                         val progRes = progDeferred.await()
                         val whRes = whDeferred.await()
                         val mlRes = mlDeferred.await()
+                        val s2RepRes = s2ReportDeferred.await()
+                        val s2HybRes = s2HybridDeferred.await()
+                        val s2RuleRes = s2RuleDeferred.await()
                         val p = progRes.getOrNull()
                         val w = whRes.getOrNull()
                         val m = mlRes.getOrNull()
-                        val msg = if (p == null && w == null && m == null) {
+                        val s2 = s2RepRes.getOrNull()
+                        val msg = if (p == null && w == null && m == null && s2 == null) {
                             val err = progRes.exceptionOrNull()
                             val detail = err?.localizedMessage?.takeIf { it.isNotBlank() }
                                 ?: err?.javaClass?.simpleName
@@ -1099,6 +1139,9 @@ private fun AlphaEngineLiveEvaluationCard(
                             liveProgress = p,
                             warehouse = w,
                             mlReport = m,
+                            shadowV2Report = s2,
+                            shadowV2HybridRankings = s2HybRes.getOrNull(),
+                            shadowV2RuleRankings = s2RuleRes.getOrNull(),
                             statusNote = msg
                         )
                     }
@@ -1107,6 +1150,9 @@ private fun AlphaEngineLiveEvaluationCard(
             liveProgress = bundle.liveProgress
             warehouse = bundle.warehouse
             mlReport = bundle.mlReport
+            shadowV2Report = bundle.shadowV2Report
+            shadowV2HybridRankings = bundle.shadowV2HybridRankings
+            shadowV2RuleRankings = bundle.shadowV2RuleRankings
             statusNote = bundle.statusNote
         } finally {
             isFetching = false
@@ -1407,6 +1453,15 @@ private fun AlphaEngineLiveEvaluationCard(
         // 3) ML Shadow v2.1 Live Evaluation & Promotion Gate Card
         mlReport?.let { report ->
             MlShadowLiveEvaluationCard(report = report)
+        }
+
+        // 4) Shadow v2 Head-to-Head 4-Engine Comparison & Top Alpha Rankings Card
+        shadowV2Report?.let { s2Report ->
+            ShadowV2HeadToHeadCard(
+                report = s2Report,
+                hybridRankings = shadowV2HybridRankings,
+                ruleV12Rankings = shadowV2RuleRankings
+            )
         }
     }
 }

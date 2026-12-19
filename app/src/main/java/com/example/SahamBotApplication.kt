@@ -17,12 +17,16 @@ import com.example.widget.SahamBotWidgetProvider
 import com.example.workers.MarketAutomationScheduler
 import com.example.workers.PriceAlertWorkScheduler
 import com.example.workers.StockbitKeepAliveScheduler
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
+import com.google.firebase.appcheck.FirebaseAppCheck
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.TimeUnit
 
 class SahamBotApplication : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -69,6 +73,25 @@ class SahamBotApplication : Application() {
         super.onCreate()
         ProductionDiagnostics.install(this)
         PriceAlertNotifier.ensureChannel(this)
+        DynamicServerClient.configureFirebaseTokenProviders(
+            idTokenProvider = {
+                runCatching {
+                    if (FirebaseApp.getApps(this).isEmpty()) return@runCatching null
+                    val user = FirebaseAuth.getInstance().currentUser ?: return@runCatching null
+                    Tasks.await(user.getIdToken(false), 1500L, TimeUnit.MILLISECONDS)?.token
+                }.getOrNull()
+            },
+            appCheckTokenProvider = {
+                runCatching {
+                    if (FirebaseApp.getApps(this).isEmpty()) return@runCatching null
+                    Tasks.await(
+                        FirebaseAppCheck.getInstance().getAppCheckToken(false),
+                        1500L,
+                        TimeUnit.MILLISECONDS
+                    )?.token
+                }.getOrNull()
+            }
+        )
         appScope.launch {
             runCatching {
                 val overrides = database.syariahOverrideDao().getAllOnce()

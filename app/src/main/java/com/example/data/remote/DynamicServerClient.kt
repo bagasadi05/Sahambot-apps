@@ -142,6 +142,12 @@ object DynamicServerClient {
     @Volatile
     private var failoverApiKey: String = ""
 
+    @Volatile
+    private var firebaseIdTokenProvider: (() -> String?)? = null
+
+    @Volatile
+    private var firebaseAppCheckTokenProvider: (() -> String?)? = null
+
     private var cachedKey: Pair<String, String>? = null
     private var cachedApi: SahamBotApi? = null
     private var cachedDirectKey: Pair<String, String>? = null
@@ -150,6 +156,19 @@ object DynamicServerClient {
     fun configureFailover(backupBaseUrl: String, backupApiKey: String = "") {
         failoverBaseUrl = normalizeBaseUrl(backupBaseUrl)
         failoverApiKey = backupApiKey.trim()
+    }
+
+    /**
+     * Configure optional Firebase Auth ID Token and Firebase App Check providers.
+     * Providers are invoked lazily on OkHttp background threads and must safely return null
+     * when Firebase is uninitialized or offline.
+     */
+    fun configureFirebaseTokenProviders(
+        idTokenProvider: (() -> String?)?,
+        appCheckTokenProvider: (() -> String?)?
+    ) {
+        firebaseIdTokenProvider = idTokenProvider
+        firebaseAppCheckTokenProvider = appCheckTokenProvider
     }
 
     internal fun buildFailoverInterceptor(
@@ -254,6 +273,18 @@ object DynamicServerClient {
             if (cleanKey.isNotEmpty()) {
                 requestBuilder.header("X-API-Key", cleanKey)
             }
+            if (chain.request().header("Authorization") == null) {
+                val fbIdToken = runCatching { firebaseIdTokenProvider?.invoke()?.trim() }.getOrNull()
+                if (!fbIdToken.isNullOrEmpty()) {
+                    requestBuilder.header("Authorization", "Bearer $fbIdToken")
+                }
+            }
+            if (chain.request().header("X-Firebase-AppCheck") == null) {
+                val appCheckTok = runCatching { firebaseAppCheckTokenProvider?.invoke()?.trim() }.getOrNull()
+                if (!appCheckTok.isNullOrEmpty()) {
+                    requestBuilder.header("X-Firebase-AppCheck", appCheckTok)
+                }
+            }
             chain.proceed(requestBuilder.build())
         }
 
@@ -261,6 +292,7 @@ object DynamicServerClient {
             redactHeader("X-Stockbit-Token")
             redactHeader("X-Stockbit-Refresh-Token")
             redactHeader("X-API-Key")
+            redactHeader("X-Firebase-AppCheck")
             redactHeader("Authorization")
             level = if (com.example.BuildConfig.DEBUG) {
                 HttpLoggingInterceptor.Level.BASIC

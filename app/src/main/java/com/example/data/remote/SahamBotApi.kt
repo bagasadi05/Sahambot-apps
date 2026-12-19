@@ -107,4 +107,14 @@ interface SahamBotApi {
         @Path("ticker") ticker: String,
         @Query("force") force: Boolean = false
     ): MlCatalystTickerResponseDto
+
+    @GET("api/shadow-v2/report")
+    suspend fun getShadowV2Report(): ShadowV2ReportDto
+
+    @GET("api/shadow-v2/rankings")
+    suspend fun getShadowV2Rankings(
+        @Query("engine") engine: String = "hybrid_70ml_30v1_2",
+        @Query("date") date: String = "latest",
+        @Query("limit") limit: Int = 10
+    ): ShadowV2RankingsResponseDto
 }
