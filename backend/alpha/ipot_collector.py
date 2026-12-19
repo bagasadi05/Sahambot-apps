@@ -286,6 +286,7 @@ def fetch_ipot_broker_summary(
     *,
     timeout: float = 4.0,
     max_attempts: int = 2,
+    fast_fail_on_5xx: bool = False,
     client: Optional[httpx.Client] = None,
 ) -> Optional[dict[str, Any]]:
     """Fetch and parse single-day IPOT broker summary for `ticker` on `YYYY-MM-DD`."""
@@ -314,6 +315,9 @@ def fetch_ipot_broker_summary(
         for attempt in range(max_attempts):
             try:
                 resp = http.get(IPOT_BROKER_SUMMARY_URL, params=params, headers=headers)
+                if fast_fail_on_5xx and resp.status_code in {502, 503, 504}:
+                    log.debug("IPOT upstream HTTP %d for %s; fast-failing", resp.status_code, clean_ticker)
+                    return None
                 # IPOT nginx occasionally returns transient 404/502/503 on valid codes; retry briefly
                 if resp.status_code in {404, 502, 503, 504} and attempt + 1 < max_attempts:
                     time.sleep(0.4 * (2**attempt))
@@ -323,6 +327,8 @@ def fetch_ipot_broker_summary(
                 return parse_ipot_broker_summary_html(resp.text, ticker=clean_ticker, trade_date=trade_date[:10])
             except Exception as exc:
                 log.debug("IPOT fetch %s (%s) attempt %d failed: %s", clean_ticker, trade_date, attempt + 1, exc)
+                if fast_fail_on_5xx:
+                    return None
                 if attempt + 1 < max_attempts:
                     time.sleep(0.4 * (2**attempt))
     finally:

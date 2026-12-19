@@ -135,7 +135,14 @@ def run_daily_live_scan(
         )
 
     engine = SahamBotEngine(market_service)
-    ihsg_bars = get_ohlcv(IHSG_TICKER, max_age_days=1, db_path=db_path)
+    if refresh_first:
+        ihsg_bars = get_ohlcv(IHSG_TICKER, max_age_days=1, db_path=db_path)
+    else:
+        from alpha.market_data import load_cached
+
+        ihsg_bars = load_cached(IHSG_TICKER, db_path=db_path, min_bars=200) or get_ohlcv(
+            IHSG_TICKER, max_age_days=1, db_path=db_path
+        )
     if not ihsg_bars or len(ihsg_bars) < 200:
         err_stats = {"status": "ERROR", "detail": "IHSG bars unavailable", "errors": ["IHSG bars unavailable"]}
         finished_at = datetime.now(WIB_TZ).isoformat(timespec="seconds")
@@ -177,7 +184,14 @@ def run_daily_live_scan(
     total_tickers = len(tickers)
     for idx, raw_t in enumerate(tickers, start=1):
         ticker = normalize_symbol(raw_t)
-        bars = get_ohlcv(ticker, max_age_days=1, db_path=db_path)
+        if refresh_first:
+            bars = get_ohlcv(ticker, max_age_days=1, db_path=db_path)
+        else:
+            from alpha.market_data import load_cached
+
+            bars = load_cached(ticker, db_path=db_path, min_bars=200) or get_ohlcv(
+                ticker, max_age_days=1, db_path=db_path
+            )
         if not bars or len(bars) < 200:
             continue
         as_of = str(bars[-1]["timestamp"])[:10]
@@ -230,19 +244,25 @@ def run_daily_live_scan(
                 if stockbit_provider is not None:
                     prio = 0 if res.decision in {"BUY", "ACCUMULATE"} else 1
                     sb_candidates.append((prio, avt20, sig_id, ticker, as_of))
-                # Auto-enroll non-stale BUY/ACCUMULATE LIVE signals into paper_portfolio (exit_partial forward-test)
+                # Auto-enroll non-stale BUY/ACCUMULATE LIVE signals into paper_portfolio
+                # Default exit rule is hold_20d (5Y BEI benchmark winner; configurable via PAPER_DEFAULT_EXIT_RULE)
                 if res.decision in {"BUY", "ACCUMULATE"}:
                     if is_stale_ticker:
                         stats["skipped_stale_paper"] += 1
                     else:
+                        paper_exit_rule = (
+                            os.getenv("PAPER_DEFAULT_EXIT_RULE", "hold_20d").strip().lower() or "hold_20d"
+                        )
+                        if paper_exit_rule not in {"hold_20d", "hold_20d_sl10", "exit_partial", "exit_v0", "exit_t5", "exit_t10", "exit_breakeven"}:
+                            paper_exit_rule = "hold_20d"
                         with tx(db_path) as cx:
                             cur_pp = cx.execute(
                                 """
                                 INSERT OR IGNORE INTO paper_portfolio
                                 (signal_id, ticker, engine_version, entry_date, entry_price, stop_loss, tp1, exit_rule, fill_assumption, status)
-                                VALUES (?,?,?,?,?,?,?,'exit_partial','NEXT_OPEN_PLUS_1_TICK','PENDING_FILL')
+                                VALUES (?,?,?,?,?,?,?,?, 'NEXT_OPEN_PLUS_1_TICK','PENDING_FILL')
                                 """,
-                                (sig_id, ticker, engine_version, as_of, res.entry_ref, res.stop_loss, res.tp1),
+                                (sig_id, ticker, engine_version, as_of, res.entry_ref, res.stop_loss, res.tp1, paper_exit_rule),
                             )
                             if cur_pp.rowcount > 0:
                                 stats["paper_trades_opened"] += 1
@@ -262,14 +282,15 @@ def run_daily_live_scan(
             )
 
     # Capture perishable Stockbit broker/orderbook snapshots AFTER signals are safely committed,
-    # prioritizing BUY/ACCUMULATE signals then highest 20d liquidity within a Fly.io-safe time budget.
+    # prioritizing BUY/ACCUMULATE signals then highest 20d liquidity within a Fly.io-safe time budget
+    # (300s default covers all 120 tickers at Stockbit's 1.0s/request rate limit).
     if stockbit_provider is not None and sb_candidates:
         sb_access_tok, sb_refresh_tok, sb_seed_key = load_cron_stockbit_tokens(db_path=db_path)
         sb_device_id = os.getenv("STOCKBIT_DEVICE_ID", "").strip() or None
         try:
-            sb_budget_sec = max(5.0, float(os.getenv("LIVE_SCAN_STOCKBIT_BUDGET_SEC", "140")))
+            sb_budget_sec = max(5.0, float(os.getenv("LIVE_SCAN_STOCKBIT_BUDGET_SEC", "300")))
         except ValueError:
-            sb_budget_sec = 140.0
+            sb_budget_sec = 300.0
         sb_started = time.monotonic()
         sb_candidates.sort(key=lambda item: (item[0], -item[1], item[3]))
         conn_sb = get_conn(db_path)
@@ -352,7 +373,7 @@ def run_daily_live_scan(
     except Exception as exc:
         stats["errors"].append(f"outcomes: {exc}")
 
-    # Close matured paper_portfolio positions using exit_partial / SL / 20d time-stop
+    # Close matured paper_portfolio positions using each position's recorded exit_rule (hold_20d / exit_partial)
     try:
         from alpha.paper_fill_job import close_matured_paper_positions
 
@@ -433,7 +454,7 @@ def run_daily_live_scan(
     ):
         _local_gemini = None
         try:
-            from alpha.catalyst_auditor import run_top_catalyst_audits
+            from alpha.catalyst_auditor import reaudit_fallback_catalyst_audits, run_top_catalyst_audits
             from gemini_ai import GeminiRestClient
 
             try:
@@ -441,18 +462,30 @@ def run_daily_live_scan(
             except ValueError:
                 top_n = 10
             _local_gemini = GeminiRestClient(timeout=20.0)
+            configured_gemini = _local_gemini if _local_gemini.is_configured() else None
             cat_stats = run_top_catalyst_audits(
-                gemini_client=_local_gemini if _local_gemini.is_configured() else None,
+                gemini_client=configured_gemini,
                 limit=top_n,
                 force=False,
                 db_path=db_path,
             )
+            reaudit_upgraded = 0
+            if configured_gemini is not None and (cat_stats.get("geminiCount") or 0) > 0:
+                re_stats = reaudit_fallback_catalyst_audits(
+                    gemini_client=configured_gemini,
+                    lookback_days=3,
+                    limit=5,
+                    budget_sec=25.0,
+                    db_path=db_path,
+                )
+                reaudit_upgraded = int(re_stats.get("upgraded") or 0)
             stats["catalyst_audit"] = {
                 "status": cat_stats.get("status"),
                 "audited": cat_stats.get("audited", 0),
                 "gemini": cat_stats.get("geminiCount", 0),
                 "fallback": cat_stats.get("fallbackCount", 0),
                 "skipped_cached": cat_stats.get("skippedCached", 0),
+                "reaudit_upgraded": reaudit_upgraded,
             }
         except Exception as exc:
             stats["errors"].append(f"catalyst_audit: {exc}")
@@ -470,6 +503,136 @@ def run_daily_live_scan(
             ("LIVE_SCAN", started_at, finished_at, json.dumps(stats, ensure_ascii=False)),
         )
     return stats
+
+
+def backfill_missing_stockbit_snapshots(
+    stockbit_provider: Any,
+    *,
+    signal_date: Optional[str] = None,
+    budget_sec: float = 200.0,
+    max_tickers: int = 120,
+    db_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    """Second-pass idempotent Stockbit snapshot capture for LIVE tickers missing `broker_snapshot`."""
+    init_db(db_path)
+    conn = get_conn(db_path)
+    target_date = (signal_date or "").strip()[:10] or None
+    if not target_date:
+        r_max = conn.execute(
+            "SELECT MAX(signal_date) AS d FROM signal_log WHERE source='LIVE'"
+        ).fetchone()
+        target_date = str(r_max["d"])[:10] if (r_max and r_max["d"]) else None
+    if not target_date:
+        return {
+            "status": "NO_LIVE_SIGNALS",
+            "signalDate": None,
+            "missingFound": 0,
+            "saved": 0,
+            "stopReason": None,
+        }
+
+    missing_rows = conn.execute(
+        """
+        SELECT s.id AS sig_id, s.ticker, s.decision
+        FROM signal_log s
+        LEFT JOIN broker_snapshot b
+          ON b.ticker = s.ticker AND b.signal_date = s.signal_date
+        WHERE s.source = 'LIVE'
+          AND s.signal_date = ?
+          AND b.id IS NULL
+        ORDER BY CASE WHEN s.decision IN ('BUY', 'ACCUMULATE') THEN 0 ELSE 1 END, s.ticker ASC
+        LIMIT ?
+        """,
+        (target_date, max(1, min(250, int(max_tickers)))),
+    ).fetchall()
+
+    if not missing_rows:
+        return {
+            "status": "COMPLETE",
+            "signalDate": target_date,
+            "missingFound": 0,
+            "saved": 0,
+            "stopReason": None,
+        }
+
+    sb_access_tok, sb_refresh_tok, sb_seed_key = load_cron_stockbit_tokens(db_path=db_path)
+    sb_device_id = os.getenv("STOCKBIT_DEVICE_ID", "").strip() or None
+    started = time.monotonic()
+    eff_budget = max(5.0, float(budget_sec))
+    saved = 0
+    refreshed_flag = False
+    stop_reason: Optional[str] = None
+    recorded_success = False
+
+    for row in missing_rows:
+        if (time.monotonic() - started) >= eff_budget:
+            stop_reason = "BUDGET_REACHED"
+            break
+        ticker = str(row["ticker"])
+        sig_id = int(row["sig_id"])
+        try:
+            sb_raw = _call_stockbit_enrichment(
+                stockbit_provider,
+                ticker,
+                access_token=sb_access_tok,
+                refresh_token=sb_refresh_tok,
+                device_id=sb_device_id,
+            )
+            if isinstance(sb_raw, dict):
+                refreshed = sb_raw.get("refreshedTokens")
+                if isinstance(refreshed, dict):
+                    new_acc = refreshed.get("accessToken")
+                    new_ref = refreshed.get("refreshToken")
+                    if new_acc:
+                        sb_access_tok = str(new_acc)
+                    if new_ref:
+                        sb_refresh_tok = str(new_ref)
+                    if new_acc or new_ref:
+                        refreshed_flag = True
+                        save_cron_stockbit_tokens(
+                            sb_seed_key,
+                            access_token=sb_access_tok,
+                            refresh_token=sb_refresh_tok,
+                            expires_at=refreshed.get("expiresAt"),
+                            db_path=db_path,
+                        )
+                        recorded_success = True
+                if sb_raw.get("available"):
+                    if not recorded_success:
+                        record_cron_stockbit_success(sb_seed_key, db_path=db_path)
+                        recorded_success = True
+                    sb_persist = {k: v for k, v in sb_raw.items() if k != "refreshedTokens"}
+                    with tx(db_path) as cx:
+                        cur_sb = cx.execute(
+                            "INSERT OR IGNORE INTO broker_snapshot (signal_id, ticker, signal_date, snapshot_json) VALUES (?,?,?,?)",
+                            (sig_id, ticker, target_date, json.dumps(sb_persist, ensure_ascii=False)),
+                        )
+                        if cur_sb.rowcount > 0:
+                            saved += 1
+                else:
+                    reason = str(sb_raw.get("reason") or "").strip()
+                    c_state = str((sb_raw.get("status") or {}).get("circuitState") or "").strip()
+                    stop_code: Optional[str] = None
+                    if c_state in _TERMINAL_STOCKBIT_STATES:
+                        stop_code = c_state
+                    elif reason in _TERMINAL_STOCKBIT_STATES or "402" in reason:
+                        stop_code = reason
+                    if stop_code is not None:
+                        stop_reason = stop_code
+                        record_cron_stockbit_error(sb_seed_key, stop_code, db_path=db_path)
+                        break
+        except Exception as exc:
+            log.warning("Stockbit backfill failed for %s: %s", ticker, exc)
+
+    return {
+        "status": "OK",
+        "signalDate": target_date,
+        "missingFound": len(missing_rows),
+        "saved": saved,
+        "remaining": max(0, len(missing_rows) - saved),
+        "tokenRefreshed": refreshed_flag,
+        "stopReason": stop_reason,
+    }
 
 
 def get_live_scan_status(db_path: Optional[Path | str] = None) -> dict[str, Any]:

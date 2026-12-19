@@ -780,10 +780,10 @@ def run_top_catalyst_audits(
         max_budget = (
             float(budget_sec)
             if budget_sec is not None
-            else max(10.0, float(os.getenv("CATALYST_AUDIT_BUDGET_SEC", "50")))
+            else max(10.0, float(os.getenv("CATALYST_AUDIT_BUDGET_SEC", "90")))
         )
     except ValueError:
-        max_budget = 50.0
+        max_budget = 90.0
 
     started = time.monotonic()
     gemini_cnt = 0
@@ -842,4 +842,114 @@ def run_top_catalyst_audits(
         "skippedCached": skipped_cached,
         "stopReason": stop_reason,
         "tickers": audited_tickers,
+    }
+
+
+def reaudit_fallback_catalyst_audits(
+    *,
+    gemini_client: Any = None,
+    lookback_days: int = 3,
+    limit: int = 15,
+    budget_sec: Optional[float] = None,
+    db_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    """Upgrade recent heuristic fallback catalyst audits (`audit_source != 'gemini'`) via Gemini.
+
+    Used automatically after transient Gemini 503/timeout outages or via `/api/cron/catalyst-reaudit`.
+    """
+    init_catalyst_audit_tables(db_path)
+    if gemini_client is None or not (hasattr(gemini_client, "is_configured") and gemini_client.is_configured()):
+        return {
+            "status": "GEMINI_UNCONFIGURED",
+            "candidates": 0,
+            "upgraded": 0,
+            "stillFallback": 0,
+            "stopReason": None,
+            "tickers": [],
+        }
+
+    conn = get_conn(db_path)
+    lb = max(1, min(14, int(lookback_days)))
+    cap = max(1, min(30, int(limit)))
+    cutoff_date = (datetime.now(WIB_TZ).date() - timedelta(days=lb)).isoformat()
+    rows = conn.execute(
+        """
+        SELECT a.ticker, a.audit_date
+        FROM ml_catalyst_audits a
+        LEFT JOIN ml_shadow_predictions p
+          ON p.ticker = a.ticker AND p.signal_date = a.audit_date
+        WHERE a.audit_source != 'gemini'
+          AND a.audit_date >= ?
+        ORDER BY a.audit_date DESC, COALESCE(p.cs_rank_pct, 0.0) DESC, a.ticker ASC
+        LIMIT ?
+        """,
+        (cutoff_date, cap),
+    ).fetchall()
+
+    if not rows:
+        return {
+            "status": "NOTHING_TO_REAUDIT",
+            "candidates": 0,
+            "upgraded": 0,
+            "stillFallback": 0,
+            "stopReason": None,
+            "tickers": [],
+        }
+
+    try:
+        max_budget = (
+            float(budget_sec)
+            if budget_sec is not None
+            else max(10.0, float(os.getenv("CATALYST_REAUDIT_BUDGET_SEC", "60")))
+        )
+    except ValueError:
+        max_budget = 60.0
+
+    started = time.monotonic()
+    upgraded = 0
+    still_fallback = 0
+    consecutive_failures = 0
+    stop_reason: Optional[str] = None
+    seen_tickers: set[str] = set()
+    results: list[dict[str, Any]] = []
+
+    for r in rows:
+        tk = str(r["ticker"])
+        if tk in seen_tickers:
+            continue
+        seen_tickers.add(tk)
+        if (time.monotonic() - started) >= max_budget:
+            stop_reason = "BUDGET_REACHED"
+            break
+        if consecutive_failures >= 3:
+            stop_reason = "GEMINI_UNHEALTHY"
+            break
+        res = audit_ticker_catalyst(
+            tk,
+            gemini_client=gemini_client,
+            force=True,
+            db_path=db_path,
+        )
+        if res.get("auditSource") == "gemini":
+            upgraded += 1
+            consecutive_failures = 0
+        else:
+            still_fallback += 1
+            consecutive_failures += 1
+        results.append(
+            {
+                "ticker": tk,
+                "auditDate": res.get("auditDate"),
+                "verdict": res.get("verdict"),
+                "source": res.get("auditSource"),
+            }
+        )
+
+    return {
+        "status": "OK",
+        "candidates": len(seen_tickers),
+        "upgraded": upgraded,
+        "stillFallback": still_fallback,
+        "stopReason": stop_reason,
+        "tickers": results,
     }

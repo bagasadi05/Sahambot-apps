@@ -82,4 +82,20 @@ def create_shadow_v2_router(
                 detail=f"Gagal memuat prediksi Shadow v2 untuk {norm}: {sanitize_error_detail(exc)}",
             )
 
+    @router.get(
+        "/api/shadow-v2/promotion-readiness",
+        dependencies=[Depends(verify_api_key), Depends(enforce_api_rate_limit)],
+    )
+    def shadow_v2_promotion_readiness() -> Dict[str, Any]:
+        try:
+            from alpha.post_freeze_gate import get_post_freeze_promotion_readiness
+
+            return get_post_freeze_promotion_readiness()
+        except Exception as exc:
+            logger.exception("Failed to build post-freeze promotion readiness report")
+            raise HTTPException(
+                status_code=500,
+                detail=f"Gagal memuat kesiapan promosi pasca-freeze: {sanitize_error_detail(exc)}",
+            )
+
     return router

@@ -32,6 +32,29 @@ from alpha.market_data import load_cached, normalize_symbol
 log = logging.getLogger("alpha.warehouse")
 WIB_TZ = timezone(timedelta(hours=7))
 
+_IPOT_COOLDOWN_LOCK = threading.Lock()
+_IPOT_COOLDOWN_UNTIL_MONO: float = 0.0
+
+
+def reset_ipot_cooldown() -> None:
+    """Reset in-memory IPOT outage cooldown (primarily for tests/admin retries)."""
+    global _IPOT_COOLDOWN_UNTIL_MONO
+    with _IPOT_COOLDOWN_LOCK:
+        _IPOT_COOLDOWN_UNTIL_MONO = 0.0
+
+
+def _is_ipot_in_cooldown() -> bool:
+    with _IPOT_COOLDOWN_LOCK:
+        return time.monotonic() < _IPOT_COOLDOWN_UNTIL_MONO
+
+
+def _set_ipot_cooldown(seconds: float) -> None:
+    global _IPOT_COOLDOWN_UNTIL_MONO
+    if seconds <= 0:
+        return
+    with _IPOT_COOLDOWN_LOCK:
+        _IPOT_COOLDOWN_UNTIL_MONO = time.monotonic() + float(seconds)
+
 WAREHOUSE_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS daily_foreign_flow (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -582,80 +605,102 @@ def capture_daily_warehouse(
     except Exception as exc:
         log.warning("Warehouse FCA detection failed: %s", exc)
 
-    # 5) Free IPOT broker summary & foreign net flow fallback (hard 15s wall-clock budget + 3-fail breaker)
+    # 5) Free IPOT broker summary & foreign net flow fallback (fast-fail on 502/503 + process cooldown)
     ipot_circuit_broken = False
     if capture_ipot:
-        try:
-            env_cap = int(os.getenv("IPOT_WAREHOUSE_MAX_TICKERS", "40"))
-        except ValueError:
-            env_cap = 40
-        max_ipot = max(0, min(120, ipot_max_tickers if ipot_max_tickers is not None else env_cap))
-        ipot_candidates = [
-            normalize_symbol(raw_t)
-            for raw_t in tickers
-            if normalize_symbol(raw_t) not in tickers_with_stockbit_ff
-        ][:max_ipot]
-        if ipot_candidates:
-            consec_failures = 0
+        if _is_ipot_in_cooldown():
+            ipot_circuit_broken = True
+            log.info("Skipping IPOT warehouse fallback: upstream cooldown active")
+        else:
             try:
-                ipot_budget_sec = float(os.getenv("IPOT_WAREHOUSE_BUDGET_SECONDS", "15"))
+                env_cap = int(os.getenv("IPOT_WAREHOUSE_MAX_TICKERS", "40"))
             except ValueError:
-                ipot_budget_sec = 15.0
-            ipot_budget_sec = max(3.0, min(60.0, ipot_budget_sec))
-            ipot_deadline = time.monotonic() + ipot_budget_sec
-            with httpx.Client(timeout=4.0, follow_redirects=True) as ipot_http:
-                for t in ipot_candidates:
-                    if consec_failures >= 3 or time.monotonic() >= ipot_deadline:
-                        ipot_circuit_broken = True
-                        log.warning(
-                            "IPOT circuit breaker / budget tripped (failures=%d, saved=%d)",
-                            consec_failures,
-                            ipot_saved,
-                        )
-                        break
-                    snap_date = ticker_trade_dates.get(t) or latest_trade_date
-                    try:
-                        parsed = fetch_ipot_broker_summary(t, snap_date, timeout=4.0, max_attempts=2, client=ipot_http)
-                        if parsed is None:
+                env_cap = 40
+            try:
+                max_consec_fail = max(1, int(os.getenv("IPOT_CIRCUIT_MAX_FAILS", "2")))
+            except ValueError:
+                max_consec_fail = 2
+            try:
+                cooldown_sec = max(0.0, float(os.getenv("IPOT_COOLDOWN_SECONDS", "1800")))
+            except ValueError:
+                cooldown_sec = 1800.0
+            max_ipot = max(0, min(120, ipot_max_tickers if ipot_max_tickers is not None else env_cap))
+            ipot_candidates = [
+                normalize_symbol(raw_t)
+                for raw_t in tickers
+                if normalize_symbol(raw_t) not in tickers_with_stockbit_ff
+            ][:max_ipot]
+            if ipot_candidates:
+                consec_failures = 0
+                try:
+                    ipot_budget_sec = float(os.getenv("IPOT_WAREHOUSE_BUDGET_SECONDS", "12"))
+                except ValueError:
+                    ipot_budget_sec = 12.0
+                ipot_budget_sec = max(3.0, min(60.0, ipot_budget_sec))
+                ipot_deadline = time.monotonic() + ipot_budget_sec
+                with httpx.Client(timeout=3.0, follow_redirects=True) as ipot_http:
+                    for t in ipot_candidates:
+                        if consec_failures >= max_consec_fail or time.monotonic() >= ipot_deadline:
+                            ipot_circuit_broken = True
+                            if consec_failures >= max_consec_fail and cooldown_sec > 0:
+                                _set_ipot_cooldown(cooldown_sec)
+                            log.warning(
+                                "IPOT circuit breaker / budget tripped (failures=%d, saved=%d, cooldown=%.0fs)",
+                                consec_failures,
+                                ipot_saved,
+                                cooldown_sec if consec_failures >= max_consec_fail else 0.0,
+                            )
+                            break
+                        snap_date = ticker_trade_dates.get(t) or latest_trade_date
+                        try:
+                            parsed = fetch_ipot_broker_summary(
+                                t,
+                                snap_date,
+                                timeout=3.0,
+                                max_attempts=1,
+                                fast_fail_on_5xx=True,
+                                client=ipot_http,
+                            )
+                            if parsed is None:
+                                consec_failures += 1
+                                continue
+                            consec_failures = 0
+                            if not parsed.get("traded"):
+                                continue
+                            td_eff = str(parsed.get("trade_date") or snap_date)[:10]
+                            f_net = parsed.get("foreign_net_value")
+                            if f_net is not None:
+                                with tx(db_path) as cx:
+                                    cur = cx.execute(
+                                        """
+                                        INSERT OR IGNORE INTO daily_foreign_flow
+                                        (trade_date, ticker, foreign_buy, foreign_sell, foreign_net, source)
+                                        VALUES (?,?,NULL,NULL,?,'ipot')
+                                        """,
+                                        (td_eff, t, f_net),
+                                    )
+                                    if cur.rowcount > 0:
+                                        ff_saved += 1
+                            if _persist_broker_flow_row(
+                                db_path,
+                                td_eff,
+                                t,
+                                parsed.get("total_value"),
+                                f_net,
+                                parsed.get("metrics") or {},
+                                "ipot",
+                                raw_payload={
+                                    "buyers": (parsed.get("buyers") or [])[:5],
+                                    "sellers": (parsed.get("sellers") or [])[:5],
+                                    "total_lots": parsed.get("total_lots"),
+                                    "average_price": parsed.get("average_price"),
+                                },
+                            ):
+                                bf_saved += 1
+                                ipot_saved += 1
+                        except Exception as exc:
                             consec_failures += 1
-                            continue
-                        consec_failures = 0
-                        if not parsed.get("traded"):
-                            continue
-                        td_eff = str(parsed.get("trade_date") or snap_date)[:10]
-                        f_net = parsed.get("foreign_net_value")
-                        if f_net is not None:
-                            with tx(db_path) as cx:
-                                cur = cx.execute(
-                                    """
-                                    INSERT OR IGNORE INTO daily_foreign_flow
-                                    (trade_date, ticker, foreign_buy, foreign_sell, foreign_net, source)
-                                    VALUES (?,?,NULL,NULL,?,'ipot')
-                                    """,
-                                    (td_eff, t, f_net),
-                                )
-                                if cur.rowcount > 0:
-                                    ff_saved += 1
-                        if _persist_broker_flow_row(
-                            db_path,
-                            td_eff,
-                            t,
-                            parsed.get("total_value"),
-                            f_net,
-                            parsed.get("metrics") or {},
-                            "ipot",
-                            raw_payload={
-                                "buyers": (parsed.get("buyers") or [])[:5],
-                                "sellers": (parsed.get("sellers") or [])[:5],
-                                "total_lots": parsed.get("total_lots"),
-                                "average_price": parsed.get("average_price"),
-                            },
-                        ):
-                            bf_saved += 1
-                            ipot_saved += 1
-                    except Exception as exc:
-                        consec_failures += 1
-                        log.debug("Warehouse IPOT capture failed for %s: %s", t, exc)
+                            log.debug("Warehouse IPOT capture failed for %s: %s", t, exc)
 
     if checked > 0:
         with tx(db_path) as cx:

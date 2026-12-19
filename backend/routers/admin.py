@@ -27,10 +27,12 @@ ADMIN_JOB_NAMES = (
     "backfill-outcomes",
     "paper-fills",
     "live-scan",
+    "stockbit-backfill",
     "warehouse-sync",
     "ml-shadow",
     "shadow-v2",
     "catalyst-audit",
+    "catalyst-reaudit",
 )
 
 

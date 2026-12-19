@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 
@@ -20,7 +21,8 @@ DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_MAX_OUTPUT_TOKENS = 2048
 UNCONFIGURED_GEMINI_MESSAGE = "GEMINI_API_KEY belum diisi di environment server"
-_FALLBACK_STATUS_CODES = (404, 429, 503)
+_FALLBACK_STATUS_CODES = (404, 429, 503, 504)
+_TRANSIENT_RETRY_STATUS_CODES = (429, 503, 504)
 
 
 class GeminiNotConfiguredError(RuntimeError):
@@ -46,12 +48,18 @@ class GeminiRestClient:
         http_client: Optional[httpx.Client] = None,
         timeout: float = 45.0,
         max_output_tokens: Optional[int] = None,
+        max_retries_per_model: int = 2,
+        retry_base_delay_sec: float = 0.8,
+        sleeper: Callable[[float], None] = time.sleep,
     ) -> None:
         self._api_key = api_key
         self._model = model
         self._fallback_model = fallback_model
         self._timeout = float(timeout)
         self._max_output_tokens = max_output_tokens
+        self._max_retries_per_model = max(1, int(max_retries_per_model))
+        self._retry_base_delay_sec = max(0.0, float(retry_base_delay_sec))
+        self._sleeper = sleeper
         if http_client is not None:
             self._http_client = http_client
             self._owns_client = False
@@ -124,6 +132,16 @@ class GeminiRestClient:
             raise GeminiApiError(f"Respons teks Gemini kosong (finishReason={finish_reason})")
         return combined
 
+    def _retry_sleep_delay(self, attempt: int, retry_after_header: Optional[str] = None) -> float:
+        if retry_after_header:
+            try:
+                ra = float(retry_after_header.strip())
+                if ra > 0:
+                    return min(4.0, ra)
+            except ValueError:
+                pass
+        return min(4.0, self._retry_base_delay_sec * (2**attempt))
+
     def _post_generate_content(self, payload: Dict[str, Any]) -> tuple[str, str]:
         api_key = self._resolve_api_key()
         if not api_key:
@@ -142,56 +160,104 @@ class GeminiRestClient:
 
         client = self._http_client
         last_error: Optional[GeminiApiError] = None
-        for idx, model_name in enumerate(models_to_try):
-            url = self._build_url(model_name)
-            try:
-                resp = client.post(url, headers=headers, json=payload, timeout=self._timeout)
-            except httpx.HTTPError as exc:
-                if idx + 1 < len(models_to_try):
+        for round_idx in range(self._max_retries_per_model):
+            has_next_round = round_idx + 1 < self._max_retries_per_model
+            saw_transient = False
+            retry_after_hint: Optional[str] = None
+            for idx, model_name in enumerate(models_to_try):
+                url = self._build_url(model_name)
+                has_next_model = idx + 1 < len(models_to_try)
+                try:
+                    resp = client.post(url, headers=headers, json=payload, timeout=self._timeout)
+                except httpx.HTTPError as exc:
+                    saw_transient = True
+                    last_error = GeminiApiError(f"Kesalahan jaringan ke Gemini API: {exc}")
+                    if has_next_model:
+                        logger.warning(
+                            "Gemini model '%s' network error (%s); falling back to '%s'",
+                            model_name,
+                            exc,
+                            models_to_try[idx + 1],
+                        )
+                        continue
+                    if has_next_round:
+                        break
+                    raise last_error from exc
+
+                if resp.status_code in _TRANSIENT_RETRY_STATUS_CODES:
+                    saw_transient = True
+                    retry_after_hint = resp.headers.get("Retry-After") or retry_after_hint
+                    detail = resp.text[:300]
+                    try:
+                        err_json = resp.json()
+                        err_msg = (err_json.get("error") or {}).get("message")
+                        if err_msg:
+                            detail = str(err_msg)
+                    except Exception:
+                        pass
+                    last_error = GeminiApiError(
+                        f"Gemini API HTTP {resp.status_code}: {detail}",
+                        status_code=resp.status_code,
+                    )
+                    if has_next_model:
+                        logger.warning(
+                            "Gemini model '%s' returned %d; falling back to '%s'",
+                            model_name,
+                            resp.status_code,
+                            models_to_try[idx + 1],
+                        )
+                        continue
+                    if has_next_round:
+                        break
+                    raise last_error
+
+                if resp.status_code in _FALLBACK_STATUS_CODES and has_next_model:
                     logger.warning(
-                        "Gemini model '%s' network error (%s); falling back to '%s'",
+                        "Gemini model '%s' returned %d; falling back to '%s'",
                         model_name,
-                        exc,
+                        resp.status_code,
                         models_to_try[idx + 1],
                     )
-                    last_error = GeminiApiError(f"Kesalahan jaringan ke Gemini API: {exc}")
+                    last_error = GeminiApiError(
+                        f"Model Gemini '{model_name}' gagal (HTTP {resp.status_code})",
+                        status_code=resp.status_code,
+                    )
                     continue
-                raise GeminiApiError(f"Kesalahan jaringan ke Gemini API: {exc}") from exc
 
-            if resp.status_code in _FALLBACK_STATUS_CODES and idx + 1 < len(models_to_try):
-                logger.warning(
-                    "Gemini model '%s' returned %d; falling back to '%s'",
-                    model_name,
-                    resp.status_code,
-                    models_to_try[idx + 1],
-                )
-                last_error = GeminiApiError(
-                    f"Model Gemini '{model_name}' gagal (HTTP {resp.status_code})",
-                    status_code=resp.status_code,
-                )
-                continue
+                if resp.status_code >= 400:
+                    detail = resp.text[:300]
+                    try:
+                        err_json = resp.json()
+                        err_msg = (err_json.get("error") or {}).get("message")
+                        if err_msg:
+                            detail = str(err_msg)
+                    except Exception:
+                        pass
+                    raise GeminiApiError(
+                        f"Gemini API HTTP {resp.status_code}: {detail}",
+                        status_code=resp.status_code,
+                    )
 
-            if resp.status_code >= 400:
-                detail = resp.text[:300]
                 try:
-                    err_json = resp.json()
-                    err_msg = (err_json.get("error") or {}).get("message")
-                    if err_msg:
-                        detail = str(err_msg)
-                except Exception:
-                    pass
-                raise GeminiApiError(
-                    f"Gemini API HTTP {resp.status_code}: {detail}",
-                    status_code=resp.status_code,
+                    body = resp.json()
+                except ValueError as exc:
+                    raise GeminiApiError(f"Respons JSON Gemini tidak valid: {exc}") from exc
+
+                text = self._extract_text(body)
+                return text, model_name
+
+            if saw_transient and has_next_round:
+                delay = self._retry_sleep_delay(round_idx, retry_after_hint)
+                logger.warning(
+                    "All Gemini models returned transient error on round %d/%d; retrying in %.2fs",
+                    round_idx + 1,
+                    self._max_retries_per_model,
+                    delay,
                 )
-
-            try:
-                body = resp.json()
-            except ValueError as exc:
-                raise GeminiApiError(f"Respons JSON Gemini tidak valid: {exc}") from exc
-
-            text = self._extract_text(body)
-            return text, model_name
+                if delay > 0:
+                    self._sleeper(delay)
+                continue
+            break
 
         if last_error is not None:
             raise last_error

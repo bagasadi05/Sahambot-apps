@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import logging
 import threading
+import uuid
 from typing import Any, Callable, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 
 from providers import IDX_UNIVERSE, IDXMarketDataService, now_wib_iso
 from stockbit_provider import StockbitProvider
@@ -20,6 +22,17 @@ from stockbit_provider import StockbitProvider
 logger = logging.getLogger("sahambot.cron_alpha")
 
 _MAX_CRON_TICKERS = 300
+
+
+def _is_live_scan_already_done_today(st: Dict[str, Any], today_wib: str) -> bool:
+    """Match both legacy snake_case mocks and live camelCase `get_live_scan_status()` output."""
+    if str(st.get("status") or "").strip().lower() != "ok":
+        return False
+    for key in ("last_scan_date", "latestLiveSignalDate", "lastRunAtWib"):
+        val = str(st.get(key) or "").strip()
+        if val and val[:10] == today_wib:
+            return True
+    return False
 
 
 def create_cron_alpha_router(
@@ -73,9 +86,10 @@ def create_cron_alpha_router(
     def cron_live_scan(
         force: bool = Query(default=False),
         limit: int = Query(default=0, ge=0, le=_MAX_CRON_TICKERS),
+        async_mode: bool = Query(default=False, description="Jalankan di background dan kembalikan 202 Accepted"),
         svc: IDXMarketDataService = Depends(get_service),
         sb: StockbitProvider = Depends(get_stockbit),
-    ) -> Dict[str, Any]:
+    ):
         """Idempotent external cron trigger for 17:30 WIB daily live scan."""
         lock = admin_job_locks["live-scan"]
         if not lock.acquire(blocking=False):
@@ -83,13 +97,14 @@ def create_cron_alpha_router(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Job 'live-scan' sedang berjalan. Tunggu sampai selesai.",
             )
+        released_by_bg = False
         try:
             from alpha.daily_live_scan import get_live_scan_status, run_daily_live_scan
 
             if not force:
                 st = get_live_scan_status()
                 today_wib = now_wib_iso()[:10]
-                if st.get("last_scan_date") == today_wib and st.get("status") == "ok":
+                if _is_live_scan_already_done_today(st, today_wib):
                     return {
                         "status": "skipped",
                         "job": "live-scan",
@@ -104,6 +119,39 @@ def create_cron_alpha_router(
                 else safe_int_env("LIVE_SCAN_LIMIT", 120, minimum=1, maximum=_MAX_CRON_TICKERS)
             )
             tickers_live = [t for t, meta in IDX_UNIVERSE.items() if meta.get("isSyariah")][:scan_lim]
+
+            if async_mode:
+                job_id = f"cron-live-scan-{uuid.uuid4().hex[:12]}"
+
+                def _bg_live_scan() -> None:
+                    try:
+                        run_daily_live_scan(
+                            tickers_live,
+                            svc,
+                            engine_version="v1",
+                            refresh_first=True,
+                            stockbit_provider=sb,
+                        )
+                    except Exception:
+                        logger.exception("Async cron live-scan (%s) failed", job_id)
+                    finally:
+                        lock.release()
+
+                worker = threading.Thread(target=_bg_live_scan, name=f"sahambot-{job_id}", daemon=True)
+                worker.start()
+                released_by_bg = True
+                return JSONResponse(
+                    status_code=status.HTTP_202_ACCEPTED,
+                    content={
+                        "status": "accepted",
+                        "job": "live-scan",
+                        "jobId": job_id,
+                        "scannedTickers": len(tickers_live),
+                        "statusUrl": "/admin/live-scan-status",
+                        "serverTimeWib": now_wib_iso(),
+                    },
+                )
+
             res = run_daily_live_scan(
                 tickers_live,
                 svc,
@@ -125,7 +173,82 @@ def create_cron_alpha_router(
                 detail=f"Gagal menjalankan cron live-scan: {sanitize_error_detail(exc)}",
             )
         finally:
-            lock.release()
+            if not released_by_bg:
+                lock.release()
+
+    @router.post(
+        "/api/cron/stockbit-backfill",
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
+    )
+    def cron_stockbit_backfill(
+        signal_date: Optional[str] = Query(default=None),
+        budget_sec: float = Query(default=200.0, ge=5.0, le=360.0),
+        max_tickers: int = Query(default=120, ge=1, le=250),
+        async_mode: bool = Query(default=False),
+        sb: StockbitProvider = Depends(get_stockbit),
+    ):
+        """Second-pass idempotent Stockbit snapshot capture for LIVE tickers missing broker_snapshot."""
+        lock = admin_job_locks.setdefault("stockbit-backfill", threading.Lock())
+        if not lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Job 'stockbit-backfill' sedang berjalan. Tunggu sampai selesai.",
+            )
+        released_by_bg = False
+        try:
+            from alpha.daily_live_scan import backfill_missing_stockbit_snapshots
+
+            if async_mode:
+                job_id = f"cron-sb-backfill-{uuid.uuid4().hex[:12]}"
+
+                def _bg_backfill() -> None:
+                    try:
+                        backfill_missing_stockbit_snapshots(
+                            sb,
+                            signal_date=signal_date,
+                            budget_sec=budget_sec,
+                            max_tickers=max_tickers,
+                        )
+                    except Exception:
+                        logger.exception("Async stockbit-backfill (%s) failed", job_id)
+                    finally:
+                        lock.release()
+
+                worker = threading.Thread(target=_bg_backfill, name=f"sahambot-{job_id}", daemon=True)
+                worker.start()
+                released_by_bg = True
+                return JSONResponse(
+                    status_code=status.HTTP_202_ACCEPTED,
+                    content={
+                        "status": "accepted",
+                        "job": "stockbit-backfill",
+                        "jobId": job_id,
+                        "statusUrl": "/admin/live-scan-status",
+                        "serverTimeWib": now_wib_iso(),
+                    },
+                )
+
+            res = backfill_missing_stockbit_snapshots(
+                sb,
+                signal_date=signal_date,
+                budget_sec=budget_sec,
+                max_tickers=max_tickers,
+            )
+            return {
+                "status": "ok",
+                "job": "stockbit-backfill",
+                "serverTimeWib": now_wib_iso(),
+                "result": res,
+            }
+        except Exception as exc:
+            logger.exception("Cron stockbit-backfill failed")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal menjalankan stockbit-backfill: {sanitize_error_detail(exc)}",
+            )
+        finally:
+            if not released_by_bg:
+                lock.release()
 
     @router.post(
         "/api/cron/warehouse-sync",
@@ -283,6 +406,45 @@ def create_cron_alpha_router(
             raise HTTPException(
                 status_code=502,
                 detail=f"Gagal menjalankan catalyst-audit: {sanitize_error_detail(exc)}",
+            )
+        finally:
+            lock.release()
+
+    @router.post(
+        "/api/cron/catalyst-reaudit",
+        dependencies=[Depends(verify_admin_key), Depends(enforce_api_rate_limit)],
+    )
+    def cron_catalyst_reaudit(
+        lookback_days: int = Query(default=3, ge=1, le=14),
+        limit: int = Query(default=15, ge=1, le=30),
+    ) -> Dict[str, Any]:
+        """Upgrade recent heuristic fallback catalyst audits (`audit_source != 'gemini'`) via Gemini."""
+        lock = admin_job_locks.setdefault("catalyst-reaudit", threading.Lock())
+        if not lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Job 'catalyst-reaudit' sedang berjalan. Tunggu sampai selesai.",
+            )
+        try:
+            from alpha.catalyst_auditor import reaudit_fallback_catalyst_audits
+
+            gemini = get_gemini() if get_gemini is not None else None
+            res = reaudit_fallback_catalyst_audits(
+                gemini_client=gemini,
+                lookback_days=lookback_days,
+                limit=limit,
+            )
+            return {
+                "status": "ok",
+                "job": "catalyst-reaudit",
+                "serverTimeWib": now_wib_iso(),
+                "result": res,
+            }
+        except Exception as exc:
+            logger.exception("Cron catalyst-reaudit failed")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gagal menjalankan catalyst-reaudit: {sanitize_error_detail(exc)}",
             )
         finally:
             lock.release()

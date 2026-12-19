@@ -255,6 +255,31 @@ def simulate_exit_detailed(
             "close_reason": "TIME_STOP_20D" if closed else "OPEN",
         }
 
+    if variant in {"hold_20d", "hold_20d_sl10"}:
+        sl10_level = eff_entry * 0.90
+        if variant == "hold_20d_sl10":
+            for idx, b in enumerate(win, start=1):
+                c = float(b["close"])
+                if c <= sl10_level:
+                    return {
+                        "closed": True,
+                        "net_return_pct": _net_ret_pct(eff_entry, c),
+                        "holding_days": idx,
+                        "exit_date": str(b["timestamp"])[:10],
+                        "exit_price": round(c, 2),
+                        "close_reason": "CLOSE_SL_10PCT",
+                    }
+        last_c = float(win[-1]["close"])
+        closed = len(win) >= max_days
+        return {
+            "closed": closed,
+            "net_return_pct": _net_ret_pct(eff_entry, last_c),
+            "holding_days": len(win),
+            "exit_date": str(win[-1]["timestamp"])[:10] if closed else None,
+            "exit_price": round(last_c, 2) if closed else None,
+            "close_reason": "HOLD_20D_MATURED" if closed else "OPEN",
+        }
+
     raise ValueError(f"Unknown exit variant: {variant}")
 
 

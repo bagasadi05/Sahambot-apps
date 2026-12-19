@@ -173,7 +173,8 @@ def get_ops_health(db_path: Optional[Path | str] = None) -> dict[str, Any]:
     if isinstance(days_rem, int) and 0 <= days_rem <= ARB_EXPIRY_WARN_DAYS:
         _raise(
             "WARN",
-            f"Jadwal ARB 7% BEI ({arb_rule.get('effective_window')}) berakhir dalam {days_rem} hari. Cek pengumuman BEI dan siapkan env BEI_ARB_PCT_OVERRIDE bila diperpanjang.",
+            f"Jadwal ARB 7% BEI ({arb_rule.get('effective_window')}) berakhir dalam {days_rem} hari. "
+            "Cek pengumuman BEI lalu set env BEI_ARB_PCT_OVERRIDE=7|15|SYMMETRIC (atau BEI_ARB_7_END_DATE_OVERRIDE).",
         )
 
     if last_scan:

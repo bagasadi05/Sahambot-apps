@@ -446,9 +446,9 @@ class TestShadowV2Engine(unittest.TestCase):
         from providers import IDXMarketDataService
 
         init_db(self.db_path)
-        cache_prices(IHSG_TICKER, _make_weekday_bars(80, start_px=7000.0), db_path=self.db_path)
-        cache_prices("BBCA", _make_weekday_bars(80, start_px=5000.0, drift=0.003), db_path=self.db_path)
-        cache_prices("TLKM", _make_weekday_bars(80, start_px=3000.0, drift=-0.001), db_path=self.db_path)
+        cache_prices(IHSG_TICKER, _make_weekday_bars(210, start_px=7000.0), db_path=self.db_path)
+        cache_prices("BBCA", _make_weekday_bars(210, start_px=5000.0, drift=0.003), db_path=self.db_path)
+        cache_prices("TLKM", _make_weekday_bars(210, start_px=3000.0, drift=-0.001), db_path=self.db_path)
 
         svc = IDXMarketDataService()
         with mock.patch.object(svc, "get_fundamentals_with_fallback", return_value=None), mock.patch.dict(

@@ -29,6 +29,41 @@ HIGH_RISK_SPECIAL_NOTATIONS: frozenset[str] = frozenset(
 )
 
 
+_SYMMETRIC_OVERRIDE_TOKENS: frozenset[str] = frozenset({"SYMMETRIC", "SIMETRIS", "AUTO"})
+
+
+def _env_arb_override() -> tuple[Optional[str], Optional[float]]:
+    """Parse `BEI_ARB_PCT_OVERRIDE`.
+
+    Returns `("SYMMETRIC", None)` if set to `SYMMETRIC`/`SIMETRIS`/`AUTO`,
+    `("FIXED", float_val)` if set to a numeric percentage in [0.5, 50.0],
+    or `(None, None)` when unset/invalid.
+    """
+    raw = os.getenv("BEI_ARB_PCT_OVERRIDE", "").strip()
+    if not raw:
+        return None, None
+    if raw.upper() in _SYMMETRIC_OVERRIDE_TOKENS:
+        return "SYMMETRIC", None
+    try:
+        val = float(raw)
+        if 0.5 <= val <= 50.0:
+            return "FIXED", val
+    except ValueError:
+        return None, None
+    return None, None
+
+
+def _effective_arb_7_end_date() -> str:
+    raw = os.getenv("BEI_ARB_7_END_DATE_OVERRIDE", "").strip()[:10]
+    if raw:
+        try:
+            date.fromisoformat(raw)
+            return raw
+        except ValueError:
+            pass
+    return ARB_7_END_DATE
+
+
 def _env_float_override(name: str) -> Optional[float]:
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -80,10 +115,10 @@ def arb_limit_pct(
 ) -> float:
     """Return BEI Auto Rejection Bawah (ARB) percentage threshold (positive number, e.g. 7.0 or 15.0).
 
-    Applies env override `BEI_ARB_PCT_OVERRIDE` if set; otherwise uses the
-    official date-aware BEI schedule:
-    - 2026-10-19 .. 2026-12-31: 7.0% (with Rp1 floor for <= Rp10 on Oct 19,
-      and <= Rp14 from Oct 20 onward per Kep-00158/BEI/10-2026).
+    Applies env override `BEI_ARB_PCT_OVERRIDE` if set (supports numeric pct like `7` / `15`
+    or `SYMMETRIC` matching ARA 35%/25%/20%); otherwise uses the official date-aware BEI schedule:
+    - 2026-10-19 .. 2026-12-31 (or `BEI_ARB_7_END_DATE_OVERRIDE`): 7.0% (with Rp1 floor for
+      <= Rp10 on Oct 19, and <= Rp14 from Oct 20 onward per Kep-00158/BEI/10-2026).
     - Other dates: 15.0% for Main/Development/New Economy boards.
     - FCA / Acceleration boards: 10.0% (or Rp1 floor for <= Rp10).
     """
@@ -96,14 +131,17 @@ def arb_limit_pct(
             return round((1.0 / prev_close) * 100.0, 2)
         return 10.0
 
-    override = _env_float_override("BEI_ARB_PCT_OVERRIDE")
-    if override is not None:
+    override_mode, override_val = _env_arb_override()
+    if override_mode == "SYMMETRIC":
+        return ara_limit_pct(prev_close, board=board)
+    if override_mode == "FIXED" and override_val is not None:
         if prev_close <= 10.0:
             return round((1.0 / prev_close) * 100.0, 2)
-        return override
+        return override_val
 
     td = (trade_date or "").strip()[:10] or datetime.now(WIB_TZ).strftime("%Y-%m-%d")
-    if td and ARB_7_START_DATE <= td <= ARB_7_END_DATE:
+    arb7_end = _effective_arb_7_end_date()
+    if td and ARB_7_START_DATE <= td <= arb7_end:
         rp1_ceiling = 14.0 if td >= ARB_7_RP14_FIX_DATE else 10.0
         if prev_close <= rp1_ceiling:
             return round((1.0 / prev_close) * 100.0, 2)
@@ -179,29 +217,41 @@ def is_fca_or_special_risk(
 def describe_active_arb_rule(trade_date: Optional[str] = None) -> dict[str, Any]:
     """Return human-readable metadata for active BEI ARB schedule (used in status endpoints)."""
     td = (trade_date or "").strip()[:10] or datetime.now(WIB_TZ).strftime("%Y-%m-%d")
-    override = _env_float_override("BEI_ARB_PCT_OVERRIDE")
-    if override is not None:
+    override_mode, override_val = _env_arb_override()
+    if override_mode == "SYMMETRIC":
         return {
-            "arb_pct": override,
+            "arb_pct": None,
+            "mode": "SYMMETRIC",
+            "tiers_pct": {"<=200": 35.0, "201..5000": 25.0, ">5000": 20.0},
+            "rule": "ENV_OVERRIDE_SYMMETRIC",
+            "trade_date": td,
+        }
+    if override_mode == "FIXED" and override_val is not None:
+        return {
+            "arb_pct": override_val,
+            "mode": "ASYMMETRIC_FIXED",
             "rule": "ENV_OVERRIDE",
             "trade_date": td,
         }
-    if td and ARB_7_START_DATE <= td <= ARB_7_END_DATE:
+    arb7_end = _effective_arb_7_end_date()
+    if td and ARB_7_START_DATE <= td <= arb7_end:
         days_remaining: Optional[int] = None
         try:
-            days_remaining = (date.fromisoformat(ARB_7_END_DATE) - date.fromisoformat(td)).days
+            days_remaining = (date.fromisoformat(arb7_end) - date.fromisoformat(td)).days
         except ValueError:
             days_remaining = None
         return {
             "arb_pct": 7.0,
+            "mode": "ASYMMETRIC_7PCT",
             "rule": "SK_BEI_Kep-00158_10-2026",
-            "effective_window": f"{ARB_7_START_DATE}..{ARB_7_END_DATE}",
+            "effective_window": f"{ARB_7_START_DATE}..{arb7_end}",
             "rp1_floor_max_price": 14 if td >= ARB_7_RP14_FIX_DATE else 10,
             "days_remaining": days_remaining,
             "trade_date": td,
         }
     return {
         "arb_pct": 15.0,
+        "mode": "ASYMMETRIC_15PCT",
         "rule": "BEI_DEFAULT_15PCT",
         "trade_date": td or None,
     }

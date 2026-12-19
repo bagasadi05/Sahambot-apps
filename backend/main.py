@@ -46,6 +46,13 @@ from gemini_ai import (
     GeminiRestClient,
     UNCONFIGURED_GEMINI_MESSAGE,
 )
+from firebase_auth import (
+    FirebaseAuthError,
+    FirebaseTokenVerifier,
+    extract_bearer_token,
+    get_firebase_auth_mode,
+    is_firebase_app_check_required,
+)
 from providers import (
     IDX_UNIVERSE,
     IDXMarketDataService,
@@ -527,6 +534,7 @@ def create_app(
     gemini_client: Optional[GeminiRestClient] = None,
     stockbit_provider: Optional[StockbitProvider] = None,
     api_key: Optional[str] = None,
+    firebase_verifier: Optional[FirebaseTokenVerifier] = None,
 ) -> FastAPI:
     if service is not None:
         market_service = service
@@ -539,6 +547,7 @@ def create_app(
     push_client = fcm_client or FcmPushClient()
     ai_client = gemini_client or GeminiRestClient()
     sb_provider = stockbit_provider or StockbitProvider()
+    fb_verifier = firebase_verifier or FirebaseTokenVerifier()
 
     prewarm_enabled = os.getenv("PREWARM_ENABLED", "false").strip().lower() == "true"
     live_scan_enabled = os.getenv("LIVE_SCAN_ENABLED", "false").strip().lower() == "true"
@@ -712,9 +721,11 @@ def create_app(
         allow_methods=["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"],
         allow_headers=[
             "Accept",
+            "Authorization",
             "Content-Type",
             "X-API-Key",
             "X-Admin-Key",
+            "X-Firebase-AppCheck",
             "X-Stockbit-Token",
             "X-Stockbit-Refresh-Token",
         ],
@@ -739,6 +750,7 @@ def create_app(
     app.state.fcm_client = push_client
     app.state.gemini_client = ai_client
     app.state.stockbit_provider = sb_provider
+    app.state.firebase_verifier = fb_verifier
     app.state.stop_event = stop_event
     app.state.prewarm_lock = prewarm_lock
     app.state.prewarm_state = {
@@ -776,7 +788,7 @@ def create_app(
     app.state.admin_job_locks = admin_job_locks
     app.state.tracker_evaluate_lock = tracker_evaluate_lock
 
-    def verify_api_key(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")) -> None:
+    def _verify_static_api_key_only(x_api_key: Optional[str]) -> None:
         expected = (
             api_key.strip()
             if (api_key is not None and api_key.strip())
@@ -795,6 +807,51 @@ def create_app(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing X-API-Key",
             )
+
+    def verify_api_key(
+        x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+        authorization: Optional[str] = Header(default=None, alias="Authorization"),
+        x_firebase_appcheck: Optional[str] = Header(default=None, alias="X-Firebase-AppCheck"),
+    ) -> None:
+        if is_firebase_app_check_required():
+            if not x_firebase_appcheck or not x_firebase_appcheck.strip():
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Missing X-Firebase-AppCheck token",
+                )
+            try:
+                fb_verifier.verify_app_check_token(x_firebase_appcheck)
+            except FirebaseAuthError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail=f"Invalid X-Firebase-AppCheck token: {exc}",
+                )
+
+        fb_mode = get_firebase_auth_mode()
+        bearer = extract_bearer_token(authorization)
+        if fb_mode == "required":
+            if not bearer:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Missing Firebase Authorization Bearer token",
+                )
+            try:
+                fb_verifier.verify_id_token(bearer)
+            except FirebaseAuthError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail=f"Invalid Firebase ID token: {exc}",
+                )
+            return
+
+        if fb_mode == "either" and bearer:
+            try:
+                fb_verifier.verify_id_token(bearer)
+                return
+            except FirebaseAuthError:
+                pass
+
+        _verify_static_api_key_only(x_api_key)
 
     def verify_admin_key(
         x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
@@ -816,7 +873,7 @@ def create_app(
                 )
             return
         if explicit_unauth_allowed:
-            verify_api_key(x_api_key=x_api_key)
+            _verify_static_api_key_only(x_api_key)
             return
         regular_expected = (
             api_key.strip()
@@ -829,7 +886,7 @@ def create_app(
                 detail="Admin endpoint dinonaktifkan: SAHAMBOT_ADMIN_API_KEY wajib diisi di environment server",
             )
         logger.warning("SAHAMBOT_ADMIN_API_KEY belum diisi; fallback sementara ke SAHAMBOT_API_KEY untuk route admin")
-        verify_api_key(x_api_key=x_api_key)
+        _verify_static_api_key_only(x_api_key)
 
     def enforce_api_rate_limit(request: Request) -> None:
         limit = _safe_int_env("API_RATE_LIMIT_PER_MIN", 120)
