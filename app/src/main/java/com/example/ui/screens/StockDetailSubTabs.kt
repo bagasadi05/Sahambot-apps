@@ -434,14 +434,14 @@ internal fun SummaryAndAiSubTab(
         // Progressive Disclosure: Gemini AI Decision & Chat (compact 1-line header, tap to expand)
         item(key = "detail_ai_decision", contentType = "ai_decision") {
             val aiBadge = when (val st = uiState.aiDecisionState) {
-                is AiUiState.Loading -> "Menganalisis..."
+                is AiUiState.Loading -> "Memuat..."
                 is AiUiState.Success -> st.data.verdict.label
-                is AiUiState.Error -> "Perlu Ulang"
-                else -> "Ketuk Analisis"
+                is AiUiState.Error -> "Ulangi"
+                else -> "Analisis"
             }
             com.example.ui.components.CollapsibleSectionCard(
-                title = "Analisis & Tanya AI",
-                subtitle = "Verdict AI, skenario entry & chat interaktif",
+                title = "Analisis AI",
+                subtitle = null,
                 icon = Icons.Rounded.AutoAwesome,
                 badgeText = aiBadge,
                 badgeColor = ElectricCyan,
@@ -475,15 +475,14 @@ internal fun SummaryAndAiSubTab(
         if (showShadowSection) {
             item(key = "detail_ml_shadow", contentType = "ml_shadow") {
                 val shadowBadge = when {
-                    shadowPred != null -> String.format(Locale.US, "P %.0f%% · R %.0f%%", shadowPred.beatIhsgProbPct, shadowPred.csRankPct)
-                    uiState.isLoadingMlShadow -> "Memuat..."
+                    shadowPred != null -> String.format(Locale.US, "P%.0f%% · R%.0f%%", shadowPred.beatIhsgProbPct, shadowPred.csRankPct)
+                    shadowAudit?.verdict != null -> shadowAudit.verdict
+                    uiState.isLoadingMlShadow -> "..."
                     else -> "SHADOW"
                 }
-                val shadowSub = shadowAudit?.verdict?.let { "Katalis AI: $it" }
-                    ?: "Skor probabilistik 20H & debat Bull vs Bear"
                 com.example.ui.components.CollapsibleSectionCard(
-                    title = "ML Shadow v2.1 & Katalis",
-                    subtitle = shadowSub,
+                    title = "ML Shadow & Katalis",
+                    subtitle = null,
                     icon = Icons.Rounded.AutoAwesome,
                     badgeText = shadowBadge,
                     badgeColor = VioletPoc,
@@ -508,8 +507,8 @@ internal fun SummaryAndAiSubTab(
         if (!isBeginnerMode && detail.pillarScores != null) {
             item(key = "detail_five_pillars", contentType = "five_pillars") {
                 com.example.ui.components.CollapsibleSectionCard(
-                    title = "Skor 5 Pilar Teknikal",
-                    subtitle = "Tren, momentum, volume, volatilitas & struktur",
+                    title = "5 Pilar Teknikal",
+                    subtitle = null,
                     icon = Icons.Rounded.Insights,
                     badgeText = detail.powerScore?.pct?.let { "$it/100" },
                     badgeColor = EmeraldBullish,
@@ -530,23 +529,33 @@ internal fun SummaryAndAiSubTab(
             }
         }
 
-        // Always render Stockbit Bandarmology & Orderbook card (never silently vanish)
+        // Always render Stockbit Bandarmology & Orderbook card (default collapsed with live Acc/Dist badge)
         item(key = "detail_stockbit_bandar", contentType = "stockbit_bandar") {
             val sbAvailable = uiState.stockbitEnrichment?.available == true
-            val sbBadge = when {
-                uiState.isLoadingStockbit -> "Memuat..."
-                sbAvailable -> "Aktif"
-                uiState.stockbitEnrichment?.reason?.contains("TOKEN", ignoreCase = true) == true -> "Token Expired"
-                else -> "Ketuk"
+            val rawAccDist = uiState.stockbitEnrichment?.bandar?.brokerAccDist.orEmpty()
+            val (sbBadge, sbAccent) = when {
+                uiState.isLoadingStockbit -> "..." to ElectricCyan
+                sbAvailable -> when {
+                    rawAccDist.contains("Acc", ignoreCase = true) || rawAccDist.contains("Akum", ignoreCase = true) ->
+                        "Akumulasi" to EmeraldBullish
+                    rawAccDist.contains("Dist", ignoreCase = true) ->
+                        "Distribusi" to CoralBearish
+                    rawAccDist.isNotBlank() ->
+                        rawAccDist.take(14) to ElectricCyan
+                    else -> "Aktif" to EmeraldBullish
+                }
+                uiState.stockbitEnrichment?.reason?.contains("TOKEN", ignoreCase = true) == true ->
+                    "Token Exp" to CoralBearish
+                else -> "Ketuk" to WarmAmber
             }
             com.example.ui.components.CollapsibleSectionCard(
                 title = "Bandarmology & Orderbook",
-                subtitle = "Broker summary, akumulasi bandar & bid/offer",
+                subtitle = null,
                 icon = Icons.Rounded.Insights,
                 badgeText = sbBadge,
-                badgeColor = if (sbAvailable) EmeraldBullish else WarmAmber,
-                iconTint = if (sbAvailable) EmeraldBullish else WarmAmber,
-                initiallyExpanded = sbAvailable,
+                badgeColor = sbAccent,
+                iconTint = sbAccent,
+                initiallyExpanded = false,
                 saveKey = "detail_stockbit_${detail.ticker}",
                 headerTestTag = "detail_stockbit_collapsible_header"
             ) {
@@ -584,13 +593,19 @@ internal fun SummaryAndAiSubTab(
         }
         if (effectiveForensicReport != null) {
             item(key = "detail_forensic_quality", contentType = "forensic_quality") {
+                val forensicAccent = when (effectiveForensicReport.grade) {
+                    ForensicGrade.A, ForensicGrade.B -> EmeraldBullish
+                    ForensicGrade.C -> WarmAmber
+                    ForensicGrade.D -> CoralBearish
+                    ForensicGrade.UNAVAILABLE -> TextMuted
+                }
                 com.example.ui.components.CollapsibleSectionCard(
-                    title = "Kualitas Forensik & Fundamental",
-                    subtitle = "Skor kesehatan keuangan & kualitas laba",
+                    title = "Forensik Fundamental",
+                    subtitle = null,
                     icon = Icons.Rounded.VerifiedUser,
                     badgeText = if (effectiveForensicReport.grade == com.example.domain.ForensicGrade.UNAVAILABLE) "N/A" else "Grade ${effectiveForensicReport.grade.name}",
-                    badgeColor = ElectricCyan,
-                    iconTint = ElectricCyan,
+                    badgeColor = forensicAccent,
+                    iconTint = forensicAccent,
                     initiallyExpanded = false,
                     saveKey = "detail_forensic_${detail.ticker}",
                     headerTestTag = "detail_forensic_collapsible_header"
@@ -619,13 +634,18 @@ internal fun SummaryAndAiSubTab(
         }
         if (effectiveEventCalendarRisk != null) {
             item(key = "detail_event_calendar", contentType = "event_calendar") {
+                val (calBadge, calColor) = when {
+                    effectiveEventCalendarRisk.hasHighRiskEvent -> "RISIKO" to CoralBearish
+                    effectiveEventCalendarRisk.hasCautionEvent -> "WASPADA" to WarmAmber
+                    else -> "AMAN" to EmeraldBullish
+                }
                 com.example.ui.components.CollapsibleSectionCard(
-                    title = "Kalender Aksi Korporasi (WIB)",
-                    subtitle = "Dividen, RUPS & jadwal katalis emiten",
+                    title = "Kalender Korporasi",
+                    subtitle = null,
                     icon = Icons.Rounded.Schedule,
-                    badgeText = when { effectiveEventCalendarRisk.hasHighRiskEvent -> "RISIKO TINGGI"; effectiveEventCalendarRisk.hasCautionEvent -> "WASPADA"; else -> "AMAN" },
-                    badgeColor = WarmAmber,
-                    iconTint = WarmAmber,
+                    badgeText = calBadge,
+                    badgeColor = calColor,
+                    iconTint = calColor,
                     initiallyExpanded = false,
                     saveKey = "detail_calendar_${detail.ticker}",
                     headerTestTag = "detail_calendar_collapsible_header"
@@ -646,8 +666,8 @@ internal fun SummaryAndAiSubTab(
                 else -> "Opsional"
             }
             com.example.ui.components.CollapsibleSectionCard(
-                title = "Kirim Sinyal ke Muse",
-                subtitle = "Catat sinyal otomatis ke ledger Muse",
+                title = "Kirim ke Muse",
+                subtitle = null,
                 icon = Icons.AutoMirrored.Rounded.Send,
                 badgeText = museBadge,
                 badgeColor = ElectricCyan,
@@ -685,7 +705,7 @@ internal fun SummaryAndAiSubTab(
                     )
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(
-                        text = if (uiState.isTrackingSubmitting) "Menyimpan ke Rapor..." else "Catat Sinyal ke Rapor",
+                        text = if (uiState.isTrackingSubmitting) "Menyimpan..." else "Catat ke Rapor",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = EmeraldBullish,
@@ -725,8 +745,8 @@ internal fun MuseSendSignalCard(
         MuseSendUiState.Ready, MuseSendUiState.Sending -> TextSecondary
     }
     val statusText = when (museSendState) {
-        MuseSendUiState.Ready -> "Siap kirim sinyal $ticker ke Muse melalui ledger deduplikasi otomatis."
-        MuseSendUiState.Sending -> "Menyinkronkan sinyal $ticker ke Muse..."
+        MuseSendUiState.Ready -> "Siap kirim sinyal $ticker ke Muse."
+        MuseSendUiState.Sending -> "Mengirim $ticker ke Muse..."
         is MuseSendUiState.AlreadySent -> {
             val prefix = if (museSendState.justSent) "Terkirim ke Muse" else "Sudah dikirim ke Muse"
             val meta = buildList {

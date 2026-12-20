@@ -81,10 +81,10 @@ fun EmpiricalRealismSection(
         // 1. Compact Data Confidence & Empirical Hit-Rate Summary Strip
         RealismSummaryPillStrip(report = report)
 
-        // 2. Accordion 1: Bukti Historis 5T Analog
+        // 2. Accordion 1: Bukti Historis 5T Analog (collapsed by default, hit-rate pill visible above)
         EmpiricalAnalogAccordion(
             analog = report.analog,
-            initiallyExpanded = isProMode
+            initiallyExpanded = false
         )
 
         // 3. Accordion 2: Peer Satu Sektor IDX-IC (with clickable tickers)

@@ -257,23 +257,17 @@ fun SettingsScreen(
         SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
     }
 
-    var expandAppearance by rememberSaveable { mutableStateOf(true) }
+    var expandAppearance by rememberSaveable { mutableStateOf(false) }
     var expandServerStockbit by rememberSaveable {
-        mutableStateOf(
-            initialExpandServerStockbit ||
-                (uiState.experienceMode == ExperienceMode.PRO && uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER)
-        )
+        mutableStateOf(initialExpandServerStockbit)
     }
-    LaunchedEffect(uiState.dataSourceMode, uiState.experienceMode, initialExpandServerStockbit) {
-        if (initialExpandServerStockbit ||
-            (uiState.experienceMode == ExperienceMode.PRO && uiState.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER)
-        ) {
+    LaunchedEffect(initialExpandServerStockbit) {
+        if (initialExpandServerStockbit) {
             expandServerStockbit = true
         }
     }
-    var expandStrategy by rememberSaveable { mutableStateOf(true) }
-    // Kept true alongside expandStrategy so ComposeUiSmokeTest (settings_layak_alarm_card) stays immediately visible
-    var expandNotifPrivacy by rememberSaveable { mutableStateOf(true) }
+    var expandStrategy by rememberSaveable { mutableStateOf(false) }
+    var expandNotifPrivacy by rememberSaveable { mutableStateOf(false) }
     var expandDataGuide by rememberSaveable { mutableStateOf(false) }
 
     val appearanceSummary = buildString {
@@ -1131,9 +1125,9 @@ fun SettingsScreen(
         item(key = "settings_card_overlay_flags", contentType = "settings_overlay") {
             if (uiState.experienceMode == ExperienceMode.PEMULA) {
                 CollapsibleSectionCard(
-                    title = "Pengaturan Lanjutan (Overlay Quant)",
+                    title = "Overlay Quant",
                     icon = Icons.Rounded.Tune,
-                    subtitle = "Bandar, forensik, likuiditas, & shadow mode — opsional untuk pemula",
+                    subtitle = null,
                     badgeText = "PRO",
                     initiallyExpanded = false,
                     saveKey = "settings_overlay_flags_pemula",
@@ -1206,12 +1200,12 @@ fun SettingsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Alarm Sinyal & Pantau Latar Belakang",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
                         )
                         Text(
-                            text = "Alarm saham baru LAYAK & pantau jam bursa Sen–Jum 08:45–16:15 WIB.",
+                            text = "Jam bursa Sen–Jum 08:45–16:15 WIB",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelSmall,
@@ -1232,7 +1226,7 @@ fun SettingsScreen(
                         ) {
                             Text("Alarm Sinyal Layak", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Bunyi alarm saat kandidat baru masuk BUY/ACCUMULATE",
+                                text = "Bunyi saat kandidat baru BUY",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall,
@@ -1271,9 +1265,9 @@ fun SettingsScreen(
                                 .padding(end = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text("Bunyi Berulang (Insistent)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text("Bunyi Berulang", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Berbunyi terus hingga ketuk 'Matikan' pada notifikasi",
+                                text = "Ulang terus hingga dimatikan",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall,
@@ -1309,9 +1303,9 @@ fun SettingsScreen(
                                 .padding(end = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text("Ikutkan Kandidat Taktis", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text("Kandidat Taktis", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Sertakan kandidat Taktis (Risk-Off) saat rezim IHSG defensif",
+                                text = "Ikutkan sinyal Risk-Off",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall,
@@ -1347,9 +1341,9 @@ fun SettingsScreen(
                                 .padding(end = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text("Mode Pantau Live", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text("Pantau Live", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Aktif tiap 15 mnt jam bursa BEI (jeda di luar jam bursa)",
+                                text = "Tiap 15 mnt saat bursa buka",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall,

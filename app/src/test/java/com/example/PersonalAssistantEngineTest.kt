@@ -877,4 +877,48 @@ class PersonalAssistantEngineTest {
         assertTrue(enforced.recommendedLots >= 1)
         assertTrue(enforced.shadowModeAdvisoryNote!!.contains("Enforcement aktif"))
     }
+
+    @Test
+    fun evaluateStockDirective_microCopyGuardrail_keepsHeadlinesAndStepsConcise() {
+        val pos = samplePosition(ticker = "TLKM", lots = 10, entryPrice = 3000.0, stopLoss = 2850.0, takeProfit1 = 3300.0)
+        val cases = listOf(
+            PersonalAssistantEngine.evaluateStockDirective(
+                detail = sampleDetail(ticker = "TLKM", price = 3000.0, verdict = "LAYAK BELI", entryPullbackMa20 = 3000.0, sl1xAtr = 2850.0, tp1 = 3300.0),
+                openPosition = null,
+                capitalIdr = 20_000_000.0,
+                riskPerTradePct = 1.5,
+                regime = riskOnRegime()
+            ),
+            PersonalAssistantEngine.evaluateStockDirective(
+                detail = sampleDetail(ticker = "TLKM", price = 2800.0, verdict = "WAIT"),
+                openPosition = pos
+            ),
+            PersonalAssistantEngine.evaluateStockDirective(
+                detail = sampleDetail(ticker = "TLKM", price = 3350.0, verdict = "BUY", trailingStopChandelier = 3180.0),
+                openPosition = pos
+            ),
+            PersonalAssistantEngine.evaluateStockDirective(
+                detail = sampleDetail(ticker = "TLKM", price = 2880.0, verdict = "WAIT"),
+                openPosition = pos
+            ),
+            PersonalAssistantEngine.evaluateStockDirective(
+                detail = sampleDetail(ticker = "ANTM", price = 1500.0, verdict = "WAIT", vetoCapped = true, vetoReasons = listOf(regimeVetoReason)),
+                openPosition = null,
+                tacticalCandidate = sampleTacticalCandidate(ticker = "ANTM", price = 1500.0, sl = 1430.0, tp1 = 1650.0),
+                regime = riskOffRegime()
+            ),
+            PersonalAssistantEngine.evaluateStockDirective(
+                detail = sampleDetail(ticker = "XYZ", price = 100.0, verdict = "HINDARI"),
+                openPosition = null
+            )
+        )
+
+        cases.forEach { d ->
+            assertTrue("Headline too long (${d.headline.length}c): ${d.headline}", d.headline.length <= 70)
+            assertTrue("Too many actionSteps (${d.actionSteps.size}) for ${d.action}", d.actionSteps.size <= 2)
+            d.actionSteps.forEach { step ->
+                assertTrue("Step too long (${step.length}c): $step", step.length <= 95)
+            }
+        }
+    }
 }

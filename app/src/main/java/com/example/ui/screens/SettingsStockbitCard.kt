@@ -401,9 +401,11 @@ internal fun SettingsStockbitIntegrationCard(
                                 color = EmeraldBullish
                             )
                             Text(
-                                text = "Sesi Stockbit dikelola & di-refresh otomatis oleh server Fly.io. Anda tidak perlu mengisi token di perangkat ini.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary
+                                text = "Token & auto-refresh dikelola server Fly.io.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -426,20 +428,20 @@ internal fun SettingsStockbitIntegrationCard(
                         ) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.Top
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.WarningAmber,
                                     contentDescription = null,
                                     tint = WarmAmber,
-                                    modifier = Modifier
-                                        .padding(top = 1.dp)
-                                        .size(18.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "Token lokal masih terisi dan dapat bentrok dengan rotasi refresh token server. Disarankan dikosongkan.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextPrimary
+                                    text = "Token lokal terisi — dapat bentrok dengan server.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             OutlinedButton(

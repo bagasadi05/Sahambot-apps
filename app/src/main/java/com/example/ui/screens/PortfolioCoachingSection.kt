@@ -313,9 +313,11 @@ internal fun BehaviorCoachCard(
 
             if (patuhReturns.isEmpty() && overrideReturns.isEmpty()) {
                 Text(
-                    text = "Catat order lewat Kalkulator Lot di Detail Saham agar aplikasi otomatis membandingkan return Patuh Sistem vs Override Manual.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    text = "Catat order via Kalkulator Lot untuk ukur Patuh vs Override.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             } else {
                 Row(
@@ -332,7 +334,7 @@ internal fun BehaviorCoachCard(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Patuh Sistem (${patuhReturns.size})",
+                                text = "Patuh (${patuhReturns.size})",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
                             )
@@ -358,7 +360,7 @@ internal fun BehaviorCoachCard(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Override Manual (${overrideReturns.size})",
+                                text = "Override (${overrideReturns.size})",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
                             )
@@ -380,18 +382,20 @@ internal fun BehaviorCoachCard(
                     patuhAvg != null && overrideAvg != null -> {
                         val delta = patuhAvg - overrideAvg
                         if (delta >= 0.0) {
-                            String.format(Locale.US, "Mengikuti sistem unggul +%.2f%% dibanding keputusan manualmu.", delta)
+                            String.format(Locale.US, "Patuh sistem unggul +%.2f%% vs manual.", delta)
                         } else {
-                            String.format(Locale.US, "Override manual sementara unggul +%.2f%% — tetap pantau risiko drawdown.", -delta)
+                            String.format(Locale.US, "Manual +%.2f%% — tetap pantau drawdown.", -delta)
                         }
                     }
-                    patuhAvg != null -> "100% disiplin mengikuti sinyal sistem — pertahankan konsistensi eksekusi."
-                    else -> "Posisi tercatat sebagai Override Manual (di luar sinyal BUY/zona entry). Gunakan alert unlock agar tidak FOMO."
+                    patuhAvg != null -> "100% disiplin patuh sinyal sistem."
+                    else -> "Semua posisi override manual — gunakan alert unlock."
                 }
                 Text(
                     text = insight,
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

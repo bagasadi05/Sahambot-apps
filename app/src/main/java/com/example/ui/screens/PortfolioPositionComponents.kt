@@ -494,8 +494,8 @@ internal fun PortfolioPositionCard(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            PositionLevelCell("Stop Loss", BeiPricing.formatPriceIdr(pos.stopLoss), CoralBearish, Modifier.weight(1f))
-                            PositionLevelCell("Target TP1", BeiPricing.formatPriceIdr(pos.takeProfit1), EmeraldBullish, Modifier.weight(1f))
+                            PositionLevelCell("SL", BeiPricing.formatPriceIdr(pos.stopLoss), CoralBearish, Modifier.weight(1f))
+                            PositionLevelCell("TP1", BeiPricing.formatPriceIdr(pos.takeProfit1), EmeraldBullish, Modifier.weight(1f))
                         }
                         PositionLevelCell("Harga", BeiPricing.formatPriceIdr(refPrice), TextSecondary, Modifier.fillMaxWidth())
                     }
@@ -506,8 +506,8 @@ internal fun PortfolioPositionCard(
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        PositionLevelCell("Stop Loss", BeiPricing.formatPriceIdr(pos.stopLoss), CoralBearish, Modifier.weight(1f))
-                        PositionLevelCell("Target TP1", BeiPricing.formatPriceIdr(pos.takeProfit1), EmeraldBullish, Modifier.weight(1f))
+                        PositionLevelCell("SL", BeiPricing.formatPriceIdr(pos.stopLoss), CoralBearish, Modifier.weight(1f))
+                        PositionLevelCell("TP1", BeiPricing.formatPriceIdr(pos.takeProfit1), EmeraldBullish, Modifier.weight(1f))
                         PositionLevelCell("Harga", BeiPricing.formatPriceIdr(refPrice), TextSecondary, Modifier.weight(1f))
                     }
                 }
@@ -546,16 +546,16 @@ internal fun PortfolioPositionCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = when {
-                                pos.lots == 1 && partialHit -> "Target 100% tercapai • $targetPriceText"
-                                partialHit -> "TP 50% tercapai • $targetPriceText + Trail"
-                                pos.lots == 1 -> "Exit 100%: $targetPriceText"
-                                else -> "TP 50%: $targetPriceText • Trail"
+                                pos.lots == 1 && partialHit -> "TP 100% ✓ · $targetPriceText"
+                                partialHit -> "TP 50% ✓ · $targetPriceText + Trail"
+                                pos.lots == 1 -> "Exit 100% · $targetPriceText"
+                                else -> "TP 50% · $targetPriceText"
                             },
                             style = MonoLabelSmallStyle,
                             fontWeight = if (partialHit) FontWeight.Bold else FontWeight.Medium,
@@ -572,7 +572,7 @@ internal fun PortfolioPositionCard(
                                 shape = CircleShape
                             ) {
                                 Text(
-                                    text = "H$heldTradingDays • Cek",
+                                    text = "H$heldTradingDays",
                                     style = MonoLabelSmallStyle,
                                     color = WarmAmber,
                                     fontWeight = FontWeight.SemiBold,
@@ -589,7 +589,7 @@ internal fun PortfolioPositionCard(
                     text = pos.notes,
                     style = MaterialTheme.typography.bodySmall,
                     color = TextMuted,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 4.dp)
                 )
@@ -622,7 +622,7 @@ internal fun PortfolioPositionCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            "Edit / Avg",
+                            "Edit",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,

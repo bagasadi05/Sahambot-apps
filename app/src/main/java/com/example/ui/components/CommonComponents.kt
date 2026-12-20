@@ -449,7 +449,9 @@ fun CompactRegimePillCard(
     regime: RegimeResponse,
     isFromCache: Boolean,
     onRefresh: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    quickActionLabel: String? = null,
+    onQuickAction: (() -> Unit)? = null
 ) {
     val colors = LocalTerminalColors.current
     val isDark = colors.isDark
@@ -507,14 +509,14 @@ fun CompactRegimePillCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
+                        .heightIn(min = 54.dp)
                         .clip(MaterialTheme.shapes.large)
                         .semantics {
                             role = Role.Button
                             stateDescription = if (expanded) "Detail IHSG terbuka" else "Detail IHSG tertutup"
                         }
                         .clickable { expanded = !expanded }
-                        .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -527,7 +529,7 @@ fun CompactRegimePillCard(
                             color = if (isDark) accentBg else SlateSurface.copy(alpha = 0.94f),
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (isRiskOn) {
@@ -535,26 +537,26 @@ fun CompactRegimePillCard(
                                         painter = painterResource(id = R.drawable.ic_market_wave),
                                         contentDescription = null,
                                         tint = Color.Unspecified,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 } else {
                                     Icon(
                                         imageVector = Icons.Rounded.Shield,
                                         contentDescription = null,
                                         tint = accent,
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
                                     text = "IHSG ${BeiPricing.formatDecimal(regime.close)}",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary,
                                     maxLines = 1,
@@ -571,7 +573,7 @@ fun CompactRegimePillCard(
                                         color = accent,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
                                 }
                             }
@@ -585,11 +587,30 @@ fun CompactRegimePillCard(
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (!quickActionLabel.isNullOrBlank() && onQuickAction != null) {
+                            Surface(
+                                onClick = onQuickAction,
+                                color = WarmAmber,
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = quickActionLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDark) ObsidianBg else TextPrimary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = onRefresh,
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(44.dp)
                                 .testTag("refresh_regime_button")
                         ) {
                             Icon(

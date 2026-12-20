@@ -348,19 +348,12 @@ internal fun SettingsOverlayFlagsCard(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Overlay Analisis & Shadow Mode (v23.1)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "Kill-switch lokal untuk overlay aditif tanpa menyentuh verdict v1.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
+                    Text(
+                        text = "Overlay Analisis & Shadow Mode (v23.1)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -375,9 +368,11 @@ internal fun SettingsOverlayFlagsCard(
                         ) {
                             Text("Bandarmologi 3D/5D", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Tren akumulasi/distribusi broker & foreign flow 5 sesi",
+                                text = "Broker & asing 5 sesi",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Switch(
@@ -411,9 +406,11 @@ internal fun SettingsOverlayFlagsCard(
                         ) {
                             Text("Forensik Fundamental", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Cek kas OCF/FCF, payout, utang & valuasi vs median sektor",
+                                text = "Kas OCF/FCF, utang & valuasi",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Switch(
@@ -447,9 +444,11 @@ internal fun SettingsOverlayFlagsCard(
                         ) {
                             Text("Guard Likuiditas", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Peringatan ADTV 20D tipis, spread lebar & papan FCA/UMA",
+                                text = "ADTV tipis, spread & FCA/UMA",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Switch(
@@ -481,11 +480,13 @@ internal fun SettingsOverlayFlagsCard(
                                 .padding(end = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text("Shadow Mode (Advisory-Only)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text("Shadow Mode", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Tampilkan warning & catat log counterfactual tanpa mengubah verdict/lot v1",
+                                text = "Warning & log tanpa ubah v1",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Switch(
@@ -517,11 +518,13 @@ internal fun SettingsOverlayFlagsCard(
                                 .padding(end = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text("Regime Sektor Pure-Market", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text("Regime Sektor", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Peta akumulasi/distribusi sektor IDX berbasis MA20 & RS20D murni",
+                                text = "MA20 & RS20D per sektor IDX",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Switch(
@@ -555,9 +558,11 @@ internal fun SettingsOverlayFlagsCard(
                         ) {
                             Text("Kalender Event WIB", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Countdown Ex-Date dividen, rilis laba & aksi korporasi hari bursa WIB",
+                                text = "Ex-Date dividen & rilis laba",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Switch(
@@ -589,11 +594,13 @@ internal fun SettingsOverlayFlagsCard(
                                 .padding(end = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text("Guard Risiko Portofolio", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text("Guard Portofolio", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                text = "Cek beta exposure, korelasi ≥0.70 & sektor >40%",
+                                text = "Beta, korelasi ≥0.7 & sektor >40%",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Switch(

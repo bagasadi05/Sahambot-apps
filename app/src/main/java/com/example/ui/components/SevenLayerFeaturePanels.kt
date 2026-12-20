@@ -217,9 +217,11 @@ fun BuyPackageSubTab(
                         )
                     }
                     Text(
-                        text = "Alokasi multi-saham otomatis berbasis volatilitas terbalik & batas risiko rezim IHSG.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                        text = "Alokasi otomatis berbasis volatilitas & rezim IHSG.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Button(
                         onClick = {
@@ -248,7 +250,7 @@ fun BuyPackageSubTab(
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Text(
-                        text = "Belum ada kandidat Paket Beli bebas Veto. Muat ulang Screener untuk memindai emiten terbaru.",
+                        text = "Belum ada kandidat bebas veto. Segarkan Screener.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted,
                         modifier = Modifier.padding(16.dp)
@@ -664,11 +666,11 @@ fun AnalysisSevenLayerDeepPanel(
             }
 
             AccordionSectionCard(
-                title = "Valuasi 5-Model & Fair Value",
+                title = "Valuasi 5-Model",
                 kpiText = valBadgeText,
                 kpiFg = valFg,
                 kpiBg = valBg,
-                initiallyExpanded = isProMode
+                initiallyExpanded = false
             ) {
                 val fairValDisplay = qVal?.blendedIntrinsicValueIdr ?: fv.fairValueIdr
                 val statusLabel = (qVal?.valuationStatus ?: fv.valuationStatus).replace('_', ' ')
@@ -705,7 +707,7 @@ fun AnalysisSevenLayerDeepPanel(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Rentang Target", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                            Text("Target", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                             Text(
                                 text = "${BeiPricing.formatPriceIdr(qVal.targetLowIdr)} – ${BeiPricing.formatPriceIdr(qVal.targetHighIdr)}$upsideStr",
                                 style = MonoLabelSmallStyle,
@@ -734,7 +736,7 @@ fun AnalysisSevenLayerDeepPanel(
                     }
                 } else {
                     Text(
-                        text = "${fv.methodLabel} • Median Sektor PER ${String.format(Locale.US, "%.1fx", fv.sectorMedianPer)} / PBV ${String.format(Locale.US, "%.1fx", fv.sectorMedianPbv)}",
+                        text = "${fv.methodLabel} • PER ${String.format(Locale.US, "%.1fx", fv.sectorMedianPer)} / PBV ${String.format(Locale.US, "%.1fx", fv.sectorMedianPbv)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -742,7 +744,7 @@ fun AnalysisSevenLayerDeepPanel(
             }
         }
 
-        // 3. ACCORDION 2: Piotroski F-Score & Altman Z'' (Expanded by default in PRO mode #2)
+        // 3. ACCORDION 2: Piotroski F-Score & Altman Z'' (Collapsed by default, KPI pill on header)
         item(key = "acc_quality_${report.ticker}_${experienceMode.name}", contentType = "accordion_quality") {
             val f = report.forensicAudit
             val q = quantReport?.quality
@@ -754,11 +756,11 @@ fun AnalysisSevenLayerDeepPanel(
             }
 
             AccordionSectionCard(
-                title = "Piotroski F-Score & Altman Z''",
+                title = "Piotroski & Altman Z''",
                 kpiText = fKpiText,
                 kpiFg = fFg,
                 kpiBg = fBg,
-                initiallyExpanded = isProMode
+                initiallyExpanded = false
             ) {
                 if (q != null) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1664,15 +1666,15 @@ fun PortfolioRiskAndJournalSubTab(
             }
         }
 
-        // 2b. Grafik Portofolio Institusional (Expandable Card)
+        // 2b. Grafik Portofolio Institusional (Expandable Card — collapsed by default)
         riskAnalytics?.let { r ->
             item(key = "portfolio_pro_charts", contentType = "portfolio_pro_charts") {
                 AccordionSectionCard(
-                    title = "Grafik Portofolio Institusional",
+                    title = "Grafik Portofolio",
                     kpiText = "3 Grafik",
                     kpiFg = ElectricCyan,
                     kpiBg = CyanMuted,
-                    initiallyExpanded = true
+                    initiallyExpanded = false
                 ) {
                     PortfolioProChartsSection(riskAnalytics = r, hideBalance = hideBalance)
                 }

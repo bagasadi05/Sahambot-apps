@@ -429,7 +429,11 @@ class ComposeUiSmokeTest {
             }
         }
 
-        // Scroll to Ringkasan Eksekusi Bulanan card in Positions/Journal view
+        // Expand Ringkasan Eksekusi Bulanan card in Positions/Journal view (collapsed by default)
+        composeRule.onNode(hasScrollToIndexAction())
+            .performScrollToNode(hasTestTag("portfolio_monthly_summary_collapsible_header"))
+        composeRule.onNodeWithTag("portfolio_monthly_summary_collapsible_header").performClick()
+        composeRule.waitForIdle()
         composeRule.onNode(hasScrollToIndexAction())
             .performScrollToNode(hasText("Ringkasan Eksekusi Bulanan"))
         composeRule.onNodeWithTag("monthly_execution_summary_card").assertIsDisplayed()
@@ -1320,6 +1324,10 @@ class ComposeUiSmokeTest {
         }
 
         composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_group_notif_privacy"))
+        composeRule.onNodeWithTag("settings_group_notif_privacy").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list")
             .performScrollToNode(hasTestTag("settings_layak_alarm_card"))
         composeRule.onNodeWithTag("settings_layak_alarm_card").assertIsDisplayed()
         composeRule.onNodeWithText("Alarm Sinyal & Pantau Latar Belakang").assertIsDisplayed()
@@ -1817,6 +1825,10 @@ class ComposeUiSmokeTest {
         }
 
         composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_group_strategy"))
+        composeRule.onNodeWithTag("settings_group_strategy").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_list")
             .performScrollToNode(hasTestTag("settings_overlay_flags_card"))
         composeRule.onNodeWithTag("settings_overlay_flags_card").assertIsDisplayed()
         composeRule.onNodeWithText("Overlay Analisis & Shadow Mode (v23.1)").assertIsDisplayed()
@@ -2130,6 +2142,10 @@ class ComposeUiSmokeTest {
         }
 
         composeRule.onNodeWithTag("portfolio_positions_list")
+            .performScrollToNode(hasTestTag("portfolio_setup_calibration_collapsible_header"))
+        composeRule.onNodeWithTag("portfolio_setup_calibration_collapsible_header").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("portfolio_positions_list")
             .performScrollToNode(hasTestTag("portfolio_setup_calibration_card"))
         composeRule.onNodeWithTag("portfolio_setup_calibration_card").assertExists()
         composeRule.onNodeWithText("Kalibrasi Setup & Counterfactual (v23.3)").assertExists()
@@ -2284,6 +2300,10 @@ class ComposeUiSmokeTest {
             }
         }
 
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_group_strategy"))
+        composeRule.onNodeWithTag("settings_group_strategy").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_list")
             .performScrollToNode(hasTestTag("settings_overlay_flags_card"))
         composeRule.onNodeWithTag("settings_list")
@@ -2523,8 +2543,12 @@ class ComposeUiSmokeTest {
             }
         }
 
-        // In PEMULA mode, Server & Stockbit starts collapsed and Quant Overlay flags are collapsed inside CollapsibleSectionCard
+        // In PEMULA mode, Server & Stockbit and Strategy groups start collapsed; Quant Overlay flags are collapsed inside CollapsibleSectionCard
         composeRule.onNodeWithTag("settings_base_url_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_group_strategy"))
+        composeRule.onNodeWithTag("settings_group_strategy").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_list")
             .performScrollToNode(hasTestTag("settings_overlay_collapsible_header"))
         composeRule.onNodeWithTag("settings_overlay_collapsible_header").assertIsDisplayed()

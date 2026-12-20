@@ -445,77 +445,20 @@ fun ScreenerScreen(
                 when (val rState = uiState.regimeState) {
                     is UiLoadState.Loading -> RegimeBannerSkeleton()
                     is UiLoadState.Ready -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CompactRegimePillCard(
-                                regime = rState.data,
-                                isFromCache = rState.isFromCache,
-                                onRefresh = onRefreshAll
-                            )
-                            val isRiskOff = uiState.tacticalSummary.isRiskOffRegime
-                            if (isRiskOff && !showSmartZeroLayak) {
-                                Surface(
-                                    color = CoralSurface.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, CoralBearish.copy(alpha = 0.35f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .padding(end = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Surface(
-                                                    color = WarmAmber.copy(alpha = 0.18f),
-                                                    shape = CircleShape
-                                                ) {
-                                                    Text(
-                                                        text = "RISK OFF",
-                                                        style = MonoLabelSmallStyle,
-                                                        color = WarmAmber,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                                Text(
-                                                    text = "Tahan beli",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = CoralBearish,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            if (!nearValidOnly) {
-                                                Surface(
-                                                    onClick = {
-                                                        nearValidOnly = true
-                                                        onSelectVerdict("ALL")
-                                                    },
-                                                    color = WarmAmber,
-                                                    shape = CircleShape
-                                                ) {
-                                                    Text(
-                                                        text = "≤3%",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (LocalTerminalColors.current.isDark) ObsidianBg else TextPrimary,
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
+                        val isRiskOff = uiState.tacticalSummary.isRiskOffRegime
+                        val showNearValidShortcut = isRiskOff && !showSmartZeroLayak && !nearValidOnly
+                        CompactRegimePillCard(
+                            regime = rState.data,
+                            isFromCache = rState.isFromCache,
+                            onRefresh = onRefreshAll,
+                            quickActionLabel = if (showNearValidShortcut) "≤3%" else null,
+                            onQuickAction = if (showNearValidShortcut) {
+                                {
+                                    nearValidOnly = true
+                                    onSelectVerdict("ALL")
                                 }
-                            }
-                        }
+                            } else null
+                        )
                     }
                     is UiLoadState.StandaloneNotice -> OfflineCacheBanner(message = rState.message)
                     is UiLoadState.NeedsConfig -> {

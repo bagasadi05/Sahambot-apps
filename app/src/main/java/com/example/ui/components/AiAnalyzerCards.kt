@@ -382,9 +382,11 @@ fun AiTradingProfileSelector(
 
         if (!compact) {
             Text(
-                text = "${selectedProfile.shortDesc} • Ambang Skor ≥ ${selectedProfile.minPowerScoreRiskOn}/${selectedProfile.minPowerScoreDefensive}",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextMuted
+                text = "Skor ≥ ${selectedProfile.minPowerScoreRiskOn}/${selectedProfile.minPowerScoreDefensive} · ${selectedProfile.shortDesc}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -654,7 +656,9 @@ fun AiStockDecisionCard(
                         }
                     }
 
-                    // (b) Ringkasan Eksekutif (Subtle Tinted Editorial Sub-Container)
+                    // (b) Ringkasan Eksekutif (Compact 3-line preview with expand toggle)
+                    var expandAiSummary by remember(decision.executiveSummary) { mutableStateOf(false) }
+                    val isLongSummary = decision.executiveSummary.length > 180
                     Surface(
                         color = SubtleSurface,
                         shape = MaterialTheme.shapes.medium,
@@ -664,22 +668,36 @@ fun AiStockDecisionCard(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Ringkasan Eksekutif",
-                                style = MaterialTheme.typography.labelLarge,
+                                text = "Ringkasan",
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = ElectricCyan
                             )
                             Text(
                                 text = rememberCleanAiMarkdown(decision.executiveSummary),
-                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
                                 textAlign = TextAlign.Start,
                                 color = TextPrimary,
+                                maxLines = if (expandAiSummary || !isLongSummary) Int.MAX_VALUE else 3,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            if (isLongSummary) {
+                                Text(
+                                    text = if (expandAiSummary) "Ringkas" else "Selengkapnya",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ElectricCyan,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { expandAiSummary = !expandAiSummary }
+                                        .padding(vertical = 2.dp)
+                                )
+                            }
                         }
                     }
 

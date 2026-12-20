@@ -234,35 +234,31 @@ fun BeiLotCalculatorSheet(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Kalkulator Lot & Fee BEI — $ticker",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = TextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { showRiskInfoDialog = true },
-                        modifier = Modifier.testTag("lot_calc_risk_info_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = "Info Risiko per Trade dan Net R:R",
-                            tint = ElectricCyan,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "Otomatis membulatkan harga ke fraksi Peraturan II-A BEI serta menghitung fee beli 0,15% & fee jual 0,25%.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    text = "Kalkulator Lot — $ticker",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                IconButton(
+                    onClick = { showRiskInfoDialog = true },
+                    modifier = Modifier.testTag("lot_calc_risk_info_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = "Info Risiko per Trade dan Net R:R",
+                        tint = ElectricCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -305,7 +301,7 @@ fun BeiLotCalculatorSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Preset Risiko & Sizing (Monte Carlo / ML Shadow v2.1)",
+                    text = "Preset Risiko",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     fontWeight = FontWeight.SemiBold
@@ -326,7 +322,7 @@ fun BeiLotCalculatorSheet(
                         shape = CircleShape,
                         label = {
                             Text(
-                                text = "0,5% Konservatif (~12% DD)",
+                                text = "0,5% (~12% DD)",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (isHalf) FontWeight.Bold else FontWeight.Medium
                             )
@@ -349,7 +345,7 @@ fun BeiLotCalculatorSheet(
                         shape = CircleShape,
                         label = {
                             Text(
-                                text = "1,0% Moderat (~23% DD)",
+                                text = "1,0% (~23% DD)",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (isOne) FontWeight.Bold else FontWeight.Medium
                             )
@@ -387,7 +383,7 @@ fun BeiLotCalculatorSheet(
                             shape = CircleShape,
                             label = {
                                 Text(
-                                    text = "Preset ML Defensif ($multLabel • SL-10%)",
+                                    text = "ML Defensif ($multLabel)",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (isMlDefensivePresetActive) FontWeight.Bold else FontWeight.Medium
                                 )
@@ -403,25 +399,24 @@ fun BeiLotCalculatorSheet(
                         )
                     }
                 }
-                Surface(
-                    color = ElevatedNavy.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val presetInfoText = if (isMlDefensivePresetActive && mlShadowPrediction != null) {
-                        val multPct = (mlShadowPrediction.exposureMultiplier.coerceIn(0.15, 1.0) * 100.0).toInt()
-                        val capPct = (activePositionCapPct * 100.0).toInt()
-                        val reg = mlShadowPrediction.regimeIhsg ?: "NEUTRAL"
-                        "Preset ML Defensif aktif (Rezim IHSG $reg • Eksposur $multPct% • Batas posisi $capPct% modal • Close SL -10% di Rp${slStr})."
-                    } else {
-                        "Horizon swing ideal: 5–15 hari • Exit 2-segmen (50% di TP1/4%, 50% trailing Chandelier)."
+                if (isMlDefensivePresetActive && mlShadowPrediction != null) {
+                    val multPct = (mlShadowPrediction.exposureMultiplier.coerceIn(0.15, 1.0) * 100.0).toInt()
+                    val capPct = (activePositionCapPct * 100.0).toInt()
+                    val reg = mlShadowPrediction.regimeIhsg ?: "NEUTRAL"
+                    Surface(
+                        color = ElevatedNavy.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "ML $reg • Eksposur $multPct% • Cap $capPct% • SL Rp$slStr",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VioletPoc,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
                     }
-                    Text(
-                        text = presetInfoText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isMlDefensivePresetActive) VioletPoc else TextSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
                 }
             }
 
@@ -441,7 +436,7 @@ fun BeiLotCalculatorSheet(
                         OutlinedTextField(
                             value = slStr,
                             onValueChange = onSlChange,
-                            label = { Text("Stop Loss") },
+                            label = { Text("SL") },
                             textStyle = MetricValueStyle,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
@@ -472,7 +467,7 @@ fun BeiLotCalculatorSheet(
                     OutlinedTextField(
                         value = slStr,
                         onValueChange = onSlChange,
-                        label = { Text("Stop Loss") },
+                        label = { Text("SL") },
                         textStyle = MetricValueStyle,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
@@ -499,12 +494,12 @@ fun BeiLotCalculatorSheet(
                 val slDistPct = if (plan.roundedEntry > 0.0 && plan.roundedStopLoss > 0.0) {
                     ((plan.roundedEntry - plan.roundedStopLoss) / plan.roundedEntry) * 100.0
                 } else 0.0
-                val boardLabel = if (isFca) "Papan FCA ($arbPctInt%)" else "ARB BEI $arbPctInt%"
+                val boardLabel = if (isFca) "FCA $arbPctInt%" else "ARB $arbPctInt%"
                 WarningBanner(
-                    title = if (isFca) "Peringatan Risiko Gap Papan FCA $arbPctInt%" else "Peringatan Risiko Gap ARB $arbPctInt%",
+                    title = "Risiko Gap $boardLabel",
                     message = String.format(
                         Locale.US,
-                        "Jarak Entry ke Stop Loss (%.1f%%) mendekati batas %s (ambang %.1f%%). Risiko gap dapat melampaui batas rugi rencana Anda.",
+                        "Jarak SL %.1f%% mendekati batas %s (≥%.1f%%).",
                         slDistPct,
                         boardLabel,
                         arbLimitPct * 0.75
@@ -515,7 +510,7 @@ fun BeiLotCalculatorSheet(
 
             if (plan.validationError != null) {
                 WarningBanner(
-                    title = "Periksa Input Harga/Modal",
+                    title = "Periksa Input",
                     message = plan.validationError,
                     isCritical = false
                 )
@@ -528,34 +523,30 @@ fun BeiLotCalculatorSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    CalcRow("Entry / SL / TP1 (BEI)", "${plan.roundedEntry.toInt()} / ${plan.roundedStopLoss.toInt()} / ${plan.roundedTp1.toInt()}")
-                    CalcRow("Harga BEP (+0,40%)", BeiPricing.formatPriceIdr(plan.bepPrice), valueColor = WarmAmber)
+                    CalcRow("Entry / SL / TP1", "${plan.roundedEntry.toInt()} / ${plan.roundedStopLoss.toInt()} / ${plan.roundedTp1.toInt()}")
+                    CalcRow("BEP (+0,40%)", BeiPricing.formatPriceIdr(plan.bepPrice), valueColor = WarmAmber)
                     if (effectivePositionBudget > 0.0 && (freeBalanceIdr > 0.0 || maxPositionCapPct < 1.0)) {
-                        val capLabel = if (freeBalanceIdr > 0.0) {
-                            "Batas Posisi (${(maxPositionCapPct * 100).toInt()}% / Saldo)"
-                        } else {
-                            "Batas Posisi Maks (${(maxPositionCapPct * 100).toInt()}%)"
-                        }
+                        val capLabel = "Batas (${(maxPositionCapPct * 100).toInt()}%)"
                         CalcRow(capLabel, BeiPricing.formatIdr(effectivePositionBudget), valueColor = TextSecondary)
                     }
                     CalcRow(
-                        "Rekomendasi Lot",
+                        "Lot Rekomendasi",
                         "${plan.recommendedLots} lot (${plan.recommendedLots * 100} lbr)",
                         valueColor = ElectricCyan
                     )
                     val strategyLabel = when (plan.strategy) {
-                        ScalingStrategy.SCALING_40_60 -> "Scaling 40/60 (${plan.tranche1Lots} + ${plan.tranche2Lots} lot)"
-                        ScalingStrategy.SINGLE_BULLET -> "Single-Bullet (1 lot)"
-                        ScalingStrategy.INSUFFICIENT_CAPITAL -> "Modal tidak mencukupi"
+                        ScalingStrategy.SCALING_40_60 -> "40/60 (${plan.tranche1Lots} + ${plan.tranche2Lots} lot)"
+                        ScalingStrategy.SINGLE_BULLET -> "1 Bullet (1 lot)"
+                        ScalingStrategy.INSUFFICIENT_CAPITAL -> "Modal belum cukup"
                     }
-                    CalcRow("Strategi Eksekusi", strategyLabel, valueColor = WarmAmber)
-                    CalcRow("Dana + Fee Beli (0,15%)", BeiPricing.formatIdr(plan.totalCashRequiredIdr))
-                    CalcRow("Estimasi Rugi Maks (Net)", "-${BeiPricing.formatIdr(plan.maxLossNetIdr)}", valueColor = CoralBearish)
-                    CalcRow("Estimasi Untung TP1 (Net)", BeiPricing.formatIdr(plan.targetProfitNetIdr), valueColor = EmeraldBullish)
-                    CalcRow("Risk : Reward Net", String.format(Locale.US, "1 : %.2f", plan.riskRewardRatio))
+                    CalcRow("Strategi", strategyLabel, valueColor = WarmAmber)
+                    CalcRow("Kas (+0,15%)", BeiPricing.formatIdr(plan.totalCashRequiredIdr))
+                    CalcRow("Maks Rugi Net", "-${BeiPricing.formatIdr(plan.maxLossNetIdr)}", valueColor = CoralBearish)
+                    CalcRow("Target TP1 Net", BeiPricing.formatIdr(plan.targetProfitNetIdr), valueColor = EmeraldBullish)
+                    CalcRow("Net R:R", String.format(Locale.US, "1 : %.2f", plan.riskRewardRatio))
                 }
             }
 

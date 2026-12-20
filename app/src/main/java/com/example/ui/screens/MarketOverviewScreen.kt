@@ -689,110 +689,113 @@ fun MarketOverviewScreen(
             }
         }
 
-        // 3. Compact Market Breadth Segmented Bar (collapsed in PEMULA mode to keep above-the-fold focused)
+        // 3. Compact Market Breadth (collapsed by default in both modes; badge % answers breadth visually)
         if (breadth != null) {
             item(key = "market_breadth_card", contentType = "market_breadth") {
                 val isPositiveBreadth = breadth.breadthRatioPct >= 50.0
-                if (experienceMode == ExperienceMode.PEMULA) {
-                    com.example.ui.components.CollapsibleSectionCard(
-                        title = "Naik / Turun",
-                        subtitle = null,
-                        icon = Icons.AutoMirrored.Rounded.TrendingUp,
-                        badgeText = "${String.format(Locale.US, "%.0f", breadth.breadthRatioPct)}% ↑",
-                        badgeColor = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
-                        badgeBg = if (isPositiveBreadth) EmeraldSurface else CoralSurface,
-                        iconTint = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
-                        initiallyExpanded = false,
-                        saveKey = "market_breadth_pemula",
-                        headerTestTag = "market_breadth_collapsible_header"
-                    ) {
-                        MarketBreadthCard(breadth = breadth)
-                    }
-                } else {
+                com.example.ui.components.CollapsibleSectionCard(
+                    title = "Naik / Turun",
+                    subtitle = null,
+                    icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                    badgeText = "${String.format(Locale.US, "%.0f", breadth.breadthRatioPct)}% ↑",
+                    badgeColor = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
+                    badgeBg = if (isPositiveBreadth) EmeraldSurface else CoralSurface,
+                    iconTint = if (isPositiveBreadth) EmeraldBullish else CoralBearish,
+                    initiallyExpanded = false,
+                    saveKey = "market_breadth_unified",
+                    headerTestTag = "market_breadth_collapsible_header"
+                ) {
                     MarketBreadthCard(breadth = breadth)
                 }
             }
         }
 
-        // 3b. Peta Regime Sektor IDX (Collapsible so it does not visually duplicate Sector Heatmap)
-        if (showSectorRegime) {
-            item(key = "market_sector_regime_card", contentType = "sector_regime") {
-                com.example.ui.components.CollapsibleSectionCard(
-                    title = "Sektor IDX",
-                    subtitle = null,
-                    icon = Icons.AutoMirrored.Rounded.TrendingUp,
-                    badgeText = "${sectorRegimeList.size}",
-                    badgeColor = EmeraldBullish,
-                    iconTint = EmeraldBullish,
-                    initiallyExpanded = false,
-                    saveKey = "market_sector_regime",
-                    headerTestTag = "market_sector_regime_collapsible_header"
-                ) {
-                    PureMarketSectorRegimeCard(
-                        sectorRegimeList = sectorRegimeList
-                    )
-                }
-            }
-        }
-
-        // 4. 11-Sector IDX-IC 2-Column Visual Heatmap Tile Grid (Collapsible secondary detail)
-        item(key = "sector_heatmap_card", contentType = "sector_heatmap") {
+        // 3b & 4. Unified Sektor IDX (Regime + 11-Sector Heatmap in 1 clean collapsible card)
+        item(key = "market_sector_unified_card", contentType = "sector_unified") {
             val strongSectorsCount = remember(activeSectors) {
                 activeSectors.count {
                     it.quadrant == SectorQuadrant.LEADING || it.quadrant == SectorQuadrant.IMPROVING
                 }
             }
-            val summaryText = if (activeSectors.isEmpty()) {
-                "..."
-            } else {
-                "$strongSectorsCount/${activeSectors.size} Kuat"
+            val summaryText = when {
+                activeSectors.isNotEmpty() -> "$strongSectorsCount/${activeSectors.size} Kuat"
+                showSectorRegime -> "${sectorRegimeList.size} Sektor"
+                else -> "..."
             }
             val summaryColor = when {
-                activeSectors.isEmpty() -> TextMuted
-                strongSectorsCount > 0 -> EmeraldBullish
+                activeSectors.isEmpty() && !showSectorRegime -> TextMuted
+                strongSectorsCount > 0 || showSectorRegime -> EmeraldBullish
                 else -> WarmAmber
             }
             val summaryBg = when {
-                activeSectors.isEmpty() -> ElevatedNavy
-                strongSectorsCount > 0 -> EmeraldSurface
+                activeSectors.isEmpty() && !showSectorRegime -> ElevatedNavy
+                strongSectorsCount > 0 || showSectorRegime -> EmeraldSurface
                 else -> AmberSurface
             }
+            var sectorSubView by rememberSaveable(showSectorRegime) {
+                mutableStateOf(if (showSectorRegime) "REGIME" else "HEATMAP")
+            }
 
-            if (experienceMode == ExperienceMode.PEMULA) {
-                com.example.ui.components.CollapsibleSectionCard(
-                    title = "Rotasi Sektor",
-                    subtitle = null,
-                    icon = Icons.Rounded.AutoGraph,
-                    badgeText = summaryText,
-                    badgeColor = summaryColor,
-                    badgeBg = summaryBg.copy(alpha = 0.7f),
-                    iconTint = VioletPoc,
-                    initiallyExpanded = false,
-                    saveKey = "market_sector_heatmap_pemula",
-                    headerTestTag = "market_sector_heatmap_collapsible_header"
-                ) {
-                    SectorHeatmapCard(
-                        activeSectors = activeSectors,
-                        summaryText = summaryText,
-                        summaryColor = summaryColor,
-                        summaryBg = summaryBg,
-                        expanded = true,
-                        onToggleExpanded = null,
-                        onRefreshMarket = onRefreshMarket,
-                        onOpenTicker = onOpenTicker
-                    )
+            com.example.ui.components.CollapsibleSectionCard(
+                title = "Sektor IDX",
+                subtitle = null,
+                icon = Icons.Rounded.AutoGraph,
+                badgeText = summaryText,
+                badgeColor = summaryColor,
+                badgeBg = summaryBg.copy(alpha = 0.7f),
+                iconTint = VioletPoc,
+                initiallyExpanded = false,
+                saveKey = "market_sector_unified",
+                headerTestTag = "market_sector_regime_collapsible_header"
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (showSectorRegime && activeSectors.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = sectorSubView == "REGIME",
+                                onClick = { sectorSubView = "REGIME" },
+                                shape = CircleShape,
+                                label = { Text("Regime", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CyanMuted,
+                                    selectedLabelColor = ElectricCyan
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = sectorSubView == "HEATMAP",
+                                onClick = { sectorSubView = "HEATMAP" },
+                                shape = CircleShape,
+                                label = { Text("Heatmap 11", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CyanMuted,
+                                    selectedLabelColor = ElectricCyan
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    if (showSectorRegime && (sectorSubView == "REGIME" || activeSectors.isEmpty())) {
+                        PureMarketSectorRegimeCard(
+                            sectorRegimeList = sectorRegimeList
+                        )
+                    } else {
+                        SectorHeatmapCard(
+                            activeSectors = activeSectors,
+                            summaryText = summaryText,
+                            summaryColor = summaryColor,
+                            summaryBg = summaryBg,
+                            expanded = true,
+                            onToggleExpanded = null,
+                            onRefreshMarket = onRefreshMarket,
+                            onOpenTicker = onOpenTicker
+                        )
+                    }
                 }
-            } else {
-                SectorHeatmapCard(
-                    activeSectors = activeSectors,
-                    summaryText = summaryText,
-                    summaryColor = summaryColor,
-                    summaryBg = summaryBg,
-                    expanded = sectorHeatmapExpanded,
-                    onToggleExpanded = { sectorHeatmapExpanded = !sectorHeatmapExpanded },
-                    onRefreshMarket = onRefreshMarket,
-                    onOpenTicker = onOpenTicker
-                )
             }
         }
 
@@ -881,43 +884,42 @@ fun MarketOverviewScreen(
             }
         }
 
-        // 6. Kalender Agenda & Ex-Date Dividen 14 Hari ke Depan
+        // 6. Kalender Agenda & Ex-Date Dividen 14 Hari ke Depan (Collapsed when empty)
         item(key = "upcoming_dividends_card", contentType = "upcoming_dividends") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SlateSurface),
-                border = null,
-                shape = RoundedCornerShape(18.dp)
+            val divBadge = when {
+                upcomingDividends.isNotEmpty() -> "${upcomingDividends.size} Agenda"
+                dividends.isNotEmpty() -> "${dividends.size} Catatan"
+                else -> "Kosong"
+            }
+            com.example.ui.components.CollapsibleSectionCard(
+                title = "Dividen 14 Hari",
+                subtitle = null,
+                icon = Icons.AutoMirrored.Rounded.EventNote,
+                badgeText = divBadge,
+                badgeColor = if (upcomingDividends.isNotEmpty()) WarmAmber else TextSecondary,
+                badgeBg = if (upcomingDividends.isNotEmpty()) AmberSurface else ElevatedNavy,
+                iconTint = WarmAmber,
+                initiallyExpanded = upcomingDividends.isNotEmpty(),
+                saveKey = "market_dividends_14d",
+                headerTestTag = "market_dividends_collapsible_header"
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (onAddDividend != null) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.EventNote,
-                                contentDescription = null,
-                                tint = WarmAmber,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Dividen 14 Hari",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = if (upcomingDividends.isEmpty()) {
+                                    if (dividends.isEmpty()) "Belum ada agenda 14 hari." else "${dividends.size} dividen tercatat."
+                                } else {
+                                    "${upcomingDividends.size} jadwal dalam 14 hari"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted,
+                                modifier = Modifier.weight(1f)
                             )
-                        }
-                        if (onAddDividend != null) {
                             Surface(
                                 color = AmberSurface,
                                 shape = RoundedCornerShape(999.dp),
@@ -951,13 +953,7 @@ fun MarketOverviewScreen(
                         }
                     }
 
-                    if (upcomingDividends.isEmpty()) {
-                        Text(
-                            text = if (dividends.isEmpty()) "Kosong 14 hari." else "${dividends.size} tercatat.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted
-                        )
-                    } else {
+                    if (upcomingDividends.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             upcomingDividends.forEach { (div, dLeft) ->
                                 Row(

@@ -1229,25 +1229,21 @@ internal fun PortfolioTabContent(
 
         if (effectiveCalibrationReport != null) {
             item(key = "portfolio_setup_calibration", contentType = "setup_calibration") {
-                if (experienceMode == ExperienceMode.PEMULA) {
-                    CollapsibleSectionCard(
-                        title = "Kalibrasi",
-                        subtitle = null,
-                        icon = Icons.Rounded.Assessment,
-                        badgeText = if (effectiveCalibrationReport.isEnforcementReady) {
-                            "Siap ${effectiveCalibrationReport.counterfactualObservedN}/${effectiveCalibrationReport.minCounterfactualN}"
-                        } else {
-                            "Shadow ${effectiveCalibrationReport.counterfactualObservedN}/${effectiveCalibrationReport.minCounterfactualN}"
-                        },
-                        badgeColor = if (effectiveCalibrationReport.isEnforcementReady) EmeraldBullish else WarmAmber,
-                        iconTint = ElectricCyan,
-                        initiallyExpanded = false,
-                        saveKey = "portfolio_setup_calibration_card_${experienceMode.name}",
-                        headerTestTag = "portfolio_setup_calibration_collapsible_header"
-                    ) {
-                        SetupCalibrationCard(report = effectiveCalibrationReport)
-                    }
-                } else {
+                CollapsibleSectionCard(
+                    title = "Kalibrasi",
+                    subtitle = null,
+                    icon = Icons.Rounded.Assessment,
+                    badgeText = if (effectiveCalibrationReport.isEnforcementReady) {
+                        "Siap ${effectiveCalibrationReport.counterfactualObservedN}/${effectiveCalibrationReport.minCounterfactualN}"
+                    } else {
+                        "Shadow ${effectiveCalibrationReport.counterfactualObservedN}/${effectiveCalibrationReport.minCounterfactualN}"
+                    },
+                    badgeColor = if (effectiveCalibrationReport.isEnforcementReady) EmeraldBullish else WarmAmber,
+                    iconTint = ElectricCyan,
+                    initiallyExpanded = false,
+                    saveKey = "portfolio_setup_calibration_card_${experienceMode.name}",
+                    headerTestTag = "portfolio_setup_calibration_collapsible_header"
+                ) {
                     SetupCalibrationCard(report = effectiveCalibrationReport)
                 }
             }
@@ -1262,10 +1258,26 @@ internal fun PortfolioTabContent(
                 )
             }
             item(key = "monthly_execution_summary", contentType = "monthly_execution_summary") {
-                MonthlyExecutionSummaryCard(
-                    realizedTrades = summary.realizedTrades,
-                    hideBalance = hideBalance
-                )
+                val wins = summary.realizedTrades.count { it.realizedPnlIdr > 0.0 }
+                val wrPct = if (summary.realizedTrades.isNotEmpty()) {
+                    (wins * 100.0 / summary.realizedTrades.size).toInt()
+                } else 0
+                CollapsibleSectionCard(
+                    title = "Eksekusi Bulanan",
+                    subtitle = null,
+                    icon = Icons.Rounded.Insights,
+                    badgeText = "WR $wrPct% · ${summary.realizedTrades.size}T",
+                    badgeColor = if (wrPct >= 50) EmeraldBullish else WarmAmber,
+                    iconTint = ElectricCyan,
+                    initiallyExpanded = false,
+                    saveKey = "portfolio_monthly_summary_card",
+                    headerTestTag = "portfolio_monthly_summary_collapsible_header"
+                ) {
+                    MonthlyExecutionSummaryCard(
+                        realizedTrades = summary.realizedTrades,
+                        hideBalance = hideBalance
+                    )
+                }
             }
             items(
                 items = summary.realizedTrades,

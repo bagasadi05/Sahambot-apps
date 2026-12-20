@@ -402,16 +402,16 @@ object PersonalAssistantEngine {
                 effectiveLots = reducedLots
                 val levelsText = defensiveWarnings.map { it.level }.distinct().sorted().joinToString("/")
                 advisoryNote = if (reducedLots < origLots) {
-                    "Enforcement aktif (N >= ${SetupCalibrationEngine.MIN_COUNTERFACTUAL_N}): ukuran lot dipangkas defensif dari $origLots lot ke $reducedLots lot karena peringatan risiko Level $levelsText."
+                    "Enforcement aktif (N≥${SetupCalibrationEngine.MIN_COUNTERFACTUAL_N}): lot dipangkas $origLots→$reducedLots (risiko Lv.$levelsText)."
                 } else {
-                    "Enforcement aktif (N >= ${SetupCalibrationEngine.MIN_COUNTERFACTUAL_N}): peringatan risiko Level $levelsText terdeteksi pada posisi minimum 1 lot."
+                    "Enforcement aktif (N≥${SetupCalibrationEngine.MIN_COUNTERFACTUAL_N}): risiko Lv.$levelsText pada batas min 1 lot."
                 }
             }
         } else if (overlayWarnings.isNotEmpty()) {
             advisoryNote = if (shadowMode) {
-                "Shadow Mode aktif: peringatan overlay bersifat informatif tanpa mengubah verdict atau ukuran lot v1."
+                "Shadow Mode: informatif, tidak mengubah verdict/lot v1."
             } else {
-                "Mode advisory aktif: butuh minimal ${SetupCalibrationEngine.MIN_COUNTERFACTUAL_N} observasi counterfactual sebelum pemangkasan lot otomatis dibuka."
+                "Advisory: butuh ≥${SetupCalibrationEngine.MIN_COUNTERFACTUAL_N} observasi sebelum pangkas lot otomatis."
             }
         }
 
@@ -893,15 +893,15 @@ object PersonalAssistantEngine {
             }.distinct().take(3)
 
             val steps = listOf(
-                "Jual seluruh posisi $lots lot $ticker di sekitar ${BeiPricing.formatPriceIdr(currentPrice.takeIf { hasValidPrice })} (est. PnL bersih ${BeiPricing.formatIdr(pnlIdr)} / ${BeiPricing.formatPercent(pnlPct)}).",
-                "Eksekusi disiplin cut loss untuk melindungi modal; jangan menunda atau menambah muatan (no average down)."
+                "Jual $lots lot $ticker di ~${BeiPricing.formatPriceIdr(currentPrice.takeIf { hasValidPrice })} (PnL ${BeiPricing.formatPercent(pnlPct)}).",
+                "Disiplin cut loss, hindari average down."
             )
 
             return AssistantStockDirective(
                 ticker = ticker,
                 action = AssistantAction.JUAL_CUT_LOSS,
                 hasOpenPosition = true,
-                headline = "Jual $lots lot $ticker sekarang — batas risiko/tesis terlanggar",
+                headline = "Cut loss $lots lot $ticker — risiko terlanggar",
                 actionSteps = steps,
                 reasons = reasons,
                 stopLossIdr = roundedSl,
@@ -924,30 +924,30 @@ object PersonalAssistantEngine {
                 candidates = listOfNotNull(bepPrice, chandelier, swingSupport)
             )
             val steps = buildList {
-                add("Jual $sellLots lot dari $lots lot $ticker di sekitar ${BeiPricing.formatPriceIdr(currentPrice)} (TP1 ${BeiPricing.formatPriceIdr(roundedTp1)} tercapai, PnL ${BeiPricing.formatPercent(pnlPct)}).")
+                add("Jual $sellLots/$lots lot $ticker di ~${BeiPricing.formatPriceIdr(currentPrice)} (TP1 tercapai).")
                 if (remainingLots > 0 && trailingStop != null) {
-                    add("Sisa $remainingLots lot tetap ditahan; naikkan Stop Loss ke ${BeiPricing.formatPriceIdr(trailingStop)} untuk mengunci profit.")
+                    add("Tahan $remainingLots lot, naikkan SL ke ${BeiPricing.formatPriceIdr(trailingStop)}.")
                 } else if (remainingLots > 0) {
-                    add("Sisa $remainingLots lot tetap dipantau dengan trailing stop ketat di bawah support terdekat.")
+                    add("Tahan $remainingLots lot dengan trailing SL ketat.")
                 } else {
-                    add("Realisasikan seluruh profit 1 lot sesuai rencana TP1.")
+                    add("Ambil penuh profit 1 lot sesuai target TP1.")
                 }
             }
             val reasons = buildList {
-                add("Harga ${BeiPricing.formatPriceIdr(currentPrice)} mencapai/melampaui target TP1 ${BeiPricing.formatPriceIdr(roundedTp1)}.")
+                add("Harga ${BeiPricing.formatPriceIdr(currentPrice)} ≥ TP1 ${BeiPricing.formatPriceIdr(roundedTp1)}.")
                 if (trailingStop != null && remainingLots > 0) {
-                    add("Trailing SL ${BeiPricing.formatPriceIdr(trailingStop)} melindungi sisa posisi di atas BEP ${BeiPricing.formatPriceIdr(bepPrice)}.")
+                    add("Trailing SL ${BeiPricing.formatPriceIdr(trailingStop)} kunci profit di atas BEP.")
                 }
                 if (regimeOnlyVeto) {
-                    add("IHSG sedang mode Risk-Off; realisasi profit parsial membantu menjaga kas portofolio.")
+                    add("IHSG Risk-Off — amankan profit parsial.")
                 }
-            }.take(3)
+            }.take(2)
 
             return AssistantStockDirective(
                 ticker = ticker,
                 action = AssistantAction.JUAL_AMBIL_PROFIT,
                 hasOpenPosition = true,
-                headline = "Ambil profit $sellLots lot $ticker — TP1 tercapai (${BeiPricing.formatPercent(pnlPct)})",
+                headline = "Ambil profit $sellLots lot $ticker (${BeiPricing.formatPercent(pnlPct)})",
                 actionSteps = steps,
                 reasons = reasons,
                 stopLossIdr = roundedSl,
@@ -979,32 +979,33 @@ object PersonalAssistantEngine {
 
         if (shouldRaiseSl) {
             val steps = buildList {
-                add("Tahan $lots lot $ticker (PnL bersih ${BeiPricing.formatPercent(pnlPct)} / ${BeiPricing.formatIdr(pnlIdr)}).")
-                val prevSlText = roundedSl?.let { " dari ${BeiPricing.formatPriceIdr(it)}" }.orEmpty()
-                add("Naikkan Stop Loss$prevSlText ke ${BeiPricing.formatPriceIdr(candidateTrailingSl)} untuk mengunci profit / memangkas risiko.")
+                val prevSlText = roundedSl?.let { "${BeiPricing.formatPriceIdr(it)} → " }.orEmpty()
+                add("Naikkan SL $prevSlText${BeiPricing.formatPriceIdr(candidateTrailingSl)} untuk kunci profit.")
                 if (roundedTp1 != null) {
-                    add("Pertahankan target TP1 di ${BeiPricing.formatPriceIdr(roundedTp1)}.")
+                    add("Tahan $lots lot, target TP1 ${BeiPricing.formatPriceIdr(roundedTp1)}.")
+                } else {
+                    add("Tahan $lots lot $ticker (PnL ${BeiPricing.formatPercent(pnlPct)}).")
                 }
             }
             val reasons = buildList {
                 if (pnlPct >= TRAILING_PROFIT_TRIGGER_PCT) {
-                    add("Posisi sudah profit ${BeiPricing.formatPercent(pnlPct)} (>= +3%), layak menggeser SL ke area aman.")
+                    add("Profit ${BeiPricing.formatPercent(pnlPct)} (≥+3%), geser SL ke zona aman.")
                 }
                 if (bepPrice != null && candidateTrailingSl >= bepPrice) {
-                    add("Trailing SL ${BeiPricing.formatPriceIdr(candidateTrailingSl)} sudah berada di atas BEP+0,40% (${BeiPricing.formatPriceIdr(bepPrice)}).")
+                    add("Trailing SL ${BeiPricing.formatPriceIdr(candidateTrailingSl)} di atas BEP ${BeiPricing.formatPriceIdr(bepPrice)}.")
                 } else if (chandelier != null) {
-                    add("Level Chandelier Stop naik ke ${BeiPricing.formatPriceIdr(candidateTrailingSl)} di atas SL lama.")
+                    add("Chandelier Stop naik ke ${BeiPricing.formatPriceIdr(candidateTrailingSl)}.")
                 }
                 if (regimeOnlyVeto) {
-                    add("Rezim IHSG sedang Risk-Off — kunci profit lewat trailing SL tanpa panik cut loss.")
+                    add("IHSG Risk-Off — kunci profit via trailing SL.")
                 }
-            }.take(3)
+            }.take(2)
 
             return AssistantStockDirective(
                 ticker = ticker,
                 action = AssistantAction.TAHAN_NAIKKAN_SL,
                 hasOpenPosition = true,
-                headline = "Tahan $lots lot $ticker & naikkan SL ke ${BeiPricing.formatPriceIdr(candidateTrailingSl)}",
+                headline = "Naikkan SL $ticker ke ${BeiPricing.formatPriceIdr(candidateTrailingSl)}",
                 actionSteps = steps,
                 reasons = reasons,
                 stopLossIdr = roundedSl,
@@ -1020,31 +1021,30 @@ object PersonalAssistantEngine {
 
         // 4. TAHAN_PANTAU (default holding state)
         val steps = buildList {
-            add("Tahan $lots lot $ticker (avg ${BeiPricing.formatPriceIdr(avgEntry)}, PnL bersih ${BeiPricing.formatPercent(pnlPct)}).")
             if (roundedSl != null) {
-                add("Jaga disiplin Stop Loss di ${BeiPricing.formatPriceIdr(roundedSl)}${roundedTp1?.let { " dan target TP1 ${BeiPricing.formatPriceIdr(it)}" }.orEmpty()}.")
+                add("Jaga SL ${BeiPricing.formatPriceIdr(roundedSl)}${roundedTp1?.let { " · TP1 ${BeiPricing.formatPriceIdr(it)}" }.orEmpty()}.")
             } else {
-                add("Segera pasang Stop Loss pelindung di portofolio agar risiko tetap terkendali.")
+                add("Pasang Stop Loss pelindung di portofolio.")
             }
             if (pnlPct <= NO_AVG_DOWN_WARNING_PCT) {
-                add("Posisi sedang minus ${BeiPricing.formatPercent(pnlPct)} — JANGAN average down sebelum tren berbalik valid.")
+                add("Minus ${BeiPricing.formatPercent(pnlPct)} — jangan average down dulu.")
             }
         }
         val reasons = buildList {
             if (thesis.reason.isNotBlank()) add(thesis.reason)
             if (regimeOnlyVeto) {
-                add("IHSG sedang mode Risk-Off (${vetoReasons.firstOrNull().orEmpty()}); tahan selama SL dan tesis emiten belum jebol.")
+                add("IHSG Risk-Off — tahan selama SL belum jebol.")
             }
             if (pnlPct <= NO_AVG_DOWN_WARNING_PCT) {
-                add("Drawdown posisi sudah melewati -3%, utamakan disiplin SL dan hindari menambah risiko.")
+                add("Drawdown ≤-3%, fokus disiplin SL.")
             }
-        }.distinct().take(3)
+        }.distinct().take(2)
 
         return AssistantStockDirective(
             ticker = ticker,
             action = AssistantAction.TAHAN_PANTAU,
             hasOpenPosition = true,
-            headline = "Tahan & pantau $lots lot $ticker (${BeiPricing.formatPercent(pnlPct)})",
+            headline = "Tahan $lots lot $ticker (${BeiPricing.formatPercent(pnlPct)})",
             actionSteps = steps,
             reasons = reasons,
             stopLossIdr = roundedSl,
@@ -1116,37 +1116,36 @@ object PersonalAssistantEngine {
             val steps = buildList {
                 if (lotPlan.recommendedLots > 0) {
                     val scalingNote = if (lotPlan.strategy == ScalingStrategy.SCALING_40_60) {
-                        " (cicil ${lotPlan.tranche1Lots} lot + ${lotPlan.tranche2Lots} lot)"
+                        " (${lotPlan.tranche1Lots}+${lotPlan.tranche2Lots} lot)"
                     } else {
                         ""
                     }
                     add(
-                        "Beli ${lotPlan.recommendedLots} lot $ticker$scalingNote di sekitar ${BeiPricing.formatPriceIdr(roundedEntry)} " +
-                            "(est. kas ${BeiPricing.formatIdr(lotPlan.totalCashRequiredIdr)} incl. fee 0,15%)."
+                        "Beli ${lotPlan.recommendedLots} lot$scalingNote di ~${BeiPricing.formatPriceIdr(roundedEntry)} (${BeiPricing.formatIdr(lotPlan.totalCashRequiredIdr)})."
                     )
                 } else {
-                    add(lotPlan.validationError ?: "Modal atau parameter SL belum mencukupi untuk minimal 1 lot.")
+                    add(lotPlan.validationError ?: "Modal/SL belum cukup untuk 1 lot.")
                 }
-                add("Pasang Stop Loss di ${BeiPricing.formatPriceIdr(roundedSl)} dan target TP1 di ${BeiPricing.formatPriceIdr(roundedTp1)} (BEP ${BeiPricing.formatPriceIdr(lotPlan.bepPrice.takeIf { it > 0.0 })}).")
+                add("SL ${BeiPricing.formatPriceIdr(roundedSl)} · TP1 ${BeiPricing.formatPriceIdr(roundedTp1)} · BEP ${BeiPricing.formatPriceIdr(lotPlan.bepPrice.takeIf { it > 0.0 })}.")
             }
             val reasons = buildList {
                 detail.powerScore?.pct?.let { ps ->
-                    add("PowerScore $ps (${detail.powerScore.rating ?: "LAYAK"}) dengan verdict ${originalVerdict ?: "BUY"}.")
+                    add("Power $ps (${detail.powerScore.rating ?: "LAYAK"}) · ${originalVerdict ?: "BUY"}.")
                 }
                 if (lotPlan.riskRewardRatio.isFinite() && lotPlan.riskRewardRatio > 0.0) {
-                    add("Net Risk:Reward ${BeiPricing.formatDecimal(lotPlan.riskRewardRatio, "x")} setelah fee transaksi BEI.")
+                    add("Net R:R ${BeiPricing.formatDecimal(lotPlan.riskRewardRatio, "x")} (net fee BEI).")
                 }
-                addAll(detail.cek?.bullPoints.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.take(2))
-            }.distinct().take(3)
+                addAll(detail.cek?.bullPoints.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.take(1))
+            }.distinct().take(2)
 
             return AssistantStockDirective(
                 ticker = ticker,
                 action = AssistantAction.BELI,
                 hasOpenPosition = false,
                 headline = if (lotPlan.recommendedLots > 0) {
-                    "Beli ${lotPlan.recommendedLots} lot $ticker di ${BeiPricing.formatPriceIdr(roundedEntry)}"
+                    "Beli ${lotPlan.recommendedLots} lot $ticker @ ${BeiPricing.formatPriceIdr(roundedEntry)}"
                 } else {
-                    "Sinyal BELI $ticker — sesuaikan modal/risiko"
+                    "BELI $ticker — cek modal/risiko"
                 },
                 actionSteps = steps,
                 reasons = reasons,
@@ -1162,29 +1161,29 @@ object PersonalAssistantEngine {
         if (verdictAvoid || nonRegimeFatalVeto || arbGapRisk) {
             val reasons = buildList {
                 if (verdictAvoid) {
-                    add("Verdict sinyal adalah ${originalVerdict ?: "HINDARI"} — risiko penurunan masih dominan.")
+                    add("Verdict ${originalVerdict ?: "HINDARI"} — risiko turun dominan.")
                 }
                 if (nonRegimeFatalVeto) {
                     if (nonRegimeVetoReasons.isNotEmpty()) {
                         addAll(nonRegimeVetoReasons.take(2))
                     } else {
-                        add("Terkena veto risiko keras pada sistem scoring.")
+                        add("Veto risiko keras aktif.")
                     }
                 }
                 if (arbGapRisk) {
-                    add("Jarak Stop Loss terlalu lebar dan berisiko terkena ARB Gap Risk.")
+                    add("SL terlalu lebar — risiko ARB Gap.")
                 }
-                addAll(detail.cek?.warnings.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.take(2))
-            }.distinct().take(3)
+                addAll(detail.cek?.warnings.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.take(1))
+            }.distinct().take(2)
 
             return AssistantStockDirective(
                 ticker = ticker,
                 action = AssistantAction.HINDARI,
                 hasOpenPosition = false,
-                headline = "Hindari beli $ticker — risiko veto/struktur tidak layak",
+                headline = "Hindari $ticker — veto/struktur lemah",
                 actionSteps = listOf(
-                    "Jangan buka posisi baru di $ticker saat ini.",
-                    "Tunggu perbaikan struktur tren dan hilangnya veto risiko sebelum evaluasi ulang."
+                    "Jangan buka posisi baru di $ticker.",
+                    "Tunggu struktur pulih & veto hilang."
                 ),
                 reasons = reasons,
                 recommendedLots = 0,
@@ -1223,33 +1222,28 @@ object PersonalAssistantEngine {
             val steps = buildList {
                 if (scaledLots > 0) {
                     add(
-                        "Opsi Beli Taktis $scaledLots lot (${tacticalCandidate.lotScaleLabel} dari ${basePlan.recommendedLots} lot normal) " +
-                            "di ${BeiPricing.formatPriceIdr(roundedEntry)} (est. kas ${BeiPricing.formatIdr(tacticalCash)})."
+                        "Taktis $scaledLots lot (${tacticalCandidate.lotScaleLabel}) @ ${BeiPricing.formatPriceIdr(roundedEntry)} (${BeiPricing.formatIdr(tacticalCash)})."
                     )
                 } else {
-                    add(basePlan.validationError ?: "Modal tidak mencukupi untuk 1 lot opsi taktis.")
+                    add(basePlan.validationError ?: "Modal belum cukup untuk 1 lot taktis.")
                 }
-                add("${tacticalCandidate.tightStopLossNote}; TP1 di ${BeiPricing.formatPriceIdr(roundedTp1)}.")
-                add("Disclaimer Risk-Off: bukan sinyal BUY reguler — verdict asli tetap ${originalVerdict ?: "WAIT"}.")
+                add("SL ketat ${BeiPricing.formatPriceIdr(roundedSl)} · TP1 ${BeiPricing.formatPriceIdr(roundedTp1)} (verdict ${originalVerdict ?: "WAIT"}).")
             }
             val reasons = buildList {
-                add("Raw Power ${tacticalCandidate.effectiveRawPower} & RS vs IHSG +${BeiPricing.formatDecimal(tacticalCandidate.rsIhsg20d, "%")} mengungguli pasar.")
+                add("RawPower ${tacticalCandidate.effectiveRawPower} · RS +${BeiPricing.formatDecimal(tacticalCandidate.rsIhsg20d, "%")} > IHSG.")
                 if (tacticalCandidate.regimeVetoReason.isNotBlank()) {
-                    add("Satu-satunya veto adalah rezim IHSG (${tacticalCandidate.regimeVetoReason}).")
+                    add("Tertahan rezim IHSG (${tacticalCandidate.regimeVetoReason}).")
                 }
-                if (TacticalCandidateEvaluator.isRiskOffRegime(regime)) {
-                    add("Rezim IHSG ${regime?.label ?: regime?.status ?: "Risk-Off"} mewajibkan ukuran lot kecil dan SL ketat.")
-                }
-            }.distinct().take(3)
+            }.distinct().take(2)
 
             return AssistantStockDirective(
                 ticker = ticker,
                 action = AssistantAction.BELI_TAKTIS,
                 hasOpenPosition = false,
                 headline = if (scaledLots > 0) {
-                    "Beli Taktis $scaledLots lot $ticker (${tacticalCandidate.lotScaleLabel}) — Mode Risk-Off"
+                    "Taktis $scaledLots lot $ticker (${tacticalCandidate.lotScaleLabel})"
                 } else {
-                    "Kandidat Taktis $ticker (${tacticalCandidate.lotScaleLabel}) — sesuaikan modal"
+                    "Taktis $ticker (${tacticalCandidate.lotScaleLabel}) — cek modal"
                 },
                 actionSteps = steps,
                 reasons = reasons,
@@ -1268,28 +1262,27 @@ object PersonalAssistantEngine {
 
         val steps = buildList {
             if (roundedEntry != null) {
-                add("Tunggu konfirmasi sinyal atau pullback ke area ${BeiPricing.formatPriceIdr(roundedEntry)} sebelum membuka posisi $ticker.")
+                add("Tunggu pullback ke ~${BeiPricing.formatPriceIdr(roundedEntry)} sebelum entry.")
             } else {
-                add("Tunggu konfirmasi tren & momentum valid sebelum membuka posisi baru di $ticker.")
+                add("Tunggu konfirmasi tren & momentum valid.")
             }
             if (regimeOnlyVeto || TacticalCandidateEvaluator.isRiskOffRegime(regime)) {
-                add("IHSG sedang mode defensif/Risk-Off — jaga kas dan hindari entry agresif.")
+                add("IHSG Risk-Off — jaga kas, hindari entry agresif.")
             }
         }
         val reasons = buildList {
             if (vetoReasons.isNotEmpty()) addAll(vetoReasons.take(2))
-            addAll(detail.cek?.warnings.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.take(2))
-            addAll(detail.cek?.bearPoints.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.take(2))
+            addAll(detail.cek?.warnings.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.take(1))
             if (isEmpty()) {
-                add("Verdict saat ini ${originalVerdict ?: "WAIT"} — belum memenuhi syarat beli penuh.")
+                add("Verdict ${originalVerdict ?: "WAIT"} — belum memenuhi syarat beli.")
             }
-        }.distinct().take(3)
+        }.distinct().take(2)
 
         return AssistantStockDirective(
             ticker = ticker,
             action = AssistantAction.TAHAN_TUNGGU,
             hasOpenPosition = false,
-            headline = "Tunggu konfirmasi di $ticker (${originalVerdict ?: "WAIT"})",
+            headline = "Tunggu $ticker (${originalVerdict ?: "WAIT"})",
             actionSteps = steps,
             reasons = reasons,
             recommendedLots = 0,

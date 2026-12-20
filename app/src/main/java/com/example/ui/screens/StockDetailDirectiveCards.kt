@@ -284,7 +284,10 @@ internal fun PersonalAssistantDirectiveCard(
         }
     }
     val topReasons = remember(directive.reasons) {
-        directive.reasons.map { it.trim() }.filter { it.isNotEmpty() }.take(3)
+        directive.reasons.map { it.trim() }.filter { it.isNotEmpty() }.take(2)
+    }
+    val topSteps = remember(directive.actionSteps) {
+        directive.actionSteps.map { it.trim() }.filter { it.isNotEmpty() }.take(2)
     }
 
     Surface(
@@ -298,24 +301,23 @@ internal fun PersonalAssistantDirectiveCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Ringkasan Keputusan",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = accentColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "Ringkasan Keputusan",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     color = accentColor,
@@ -339,14 +341,16 @@ internal fun PersonalAssistantDirectiveCard(
                 text = directive.headline,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = TextPrimary
+                color = TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
 
             if (summaryChips.isNotEmpty()) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     summaryChips.forEach { chip ->
                         Surface(
@@ -360,37 +364,38 @@ internal fun PersonalAssistantDirectiveCard(
                                 fontWeight = FontWeight.SemiBold,
                                 color = TextPrimary,
                                 maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
                 }
             }
 
-            if (directive.actionSteps.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    directive.actionSteps.forEachIndexed { idx, step ->
-                        val cleanStep = step.trim()
-                        if (cleanStep.isNotEmpty()) {
-                            Text(
-                                text = "${idx + 1}. $cleanStep",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                                color = TextPrimary
-                            )
-                        }
+            if (topSteps.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    topSteps.forEachIndexed { idx, cleanStep ->
+                        Text(
+                            text = "${idx + 1}. $cleanStep",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
 
             if (topReasons.isNotEmpty()) {
-                HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.7f))
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.6f))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     topReasons.forEach { reason ->
                         Text(
                             text = "• $reason",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -414,19 +419,19 @@ internal fun PersonalAssistantDirectiveCard(
             var expandTechnicalDetails by rememberSaveable(directive.ticker) { mutableStateOf(false) }
 
             if (hasExtraTechnicalDetails) {
-                HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.6f))
+                HorizontalDivider(thickness = 0.75.dp, color = HairlineBorder.copy(alpha = 0.55f))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { expandTechnicalDetails = !expandTechnicalDetails }
-                        .padding(vertical = 4.dp)
+                        .padding(vertical = 3.dp)
                         .testTag("assistant_directive_details_toggle"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (expandTechnicalDetails) "Sembunyikan Detail Risiko & Teknis" else "Lihat Detail Risiko & Teknis",
+                        text = if (expandTechnicalDetails) "Tutup Detail Teknis" else "Detail Risiko & Teknis",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = ElectricCyan
@@ -953,14 +958,18 @@ internal fun DetailTacticalBanner(
                     text = candidate.tightStopLossNote,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
             Text(
-                text = "Bukan sinyal BUY reguler — disiplin ukuran lot defensif (25–50% lot normal) dan Stop Loss ketat selama rezim IHSG Risk-Off.",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
+                text = "Bukan sinyal BUY reguler · Lot 25–50% & SL ketat.",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

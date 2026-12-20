@@ -168,21 +168,21 @@ internal fun SmartZeroLayakRiskOffHeaderCard(
 ) {
     val isDark = LocalTerminalColors.current.isDark
     val vetoReasonText = summary.primaryRegimeVetoReason?.takeIf { it.isNotBlank() }
-        ?: "Regime IHSG defensif: sinyal BUY reguler ditahan untuk melindungi modal dari drawdown."
+        ?: "IHSG defensif: BUY reguler ditahan untuk jaga modal."
 
     Card(
         modifier = modifier
             .fillMaxWidth()
             .testTag("smart_zero_layak_risk_off_card"),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = SlateSurface),
         border = BorderStroke(1.dp, CoralBearish.copy(alpha = 0.42f))
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -191,7 +191,7 @@ internal fun SmartZeroLayakRiskOffHeaderCard(
             ) {
                 Text(
                     text = "0 Sinyal Layak — Mode Defensif IHSG",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
                     modifier = Modifier
@@ -223,20 +223,24 @@ internal fun SmartZeroLayakRiskOffHeaderCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
                         text = vetoReasonText,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
-                        color = TextPrimary
+                        color = TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${summary.regimeVetoedHighPowerCount} saham ber-RawPower ≥65 tertahan veto rezim IHSG",
                         style = MonoLabelSmallStyle,
                         fontWeight = FontWeight.SemiBold,
-                        color = WarmAmber
+                        color = WarmAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -256,11 +260,11 @@ internal fun SmartZeroLayakRiskOffHeaderCard(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 46.dp)
                         .testTag("zero_layak_jump_near_valid")
                 ) {
                     Text(
-                        text = "Pantau Hampir Valid (≤3%)",
+                        text = "Hampir Valid (≤3%)",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -273,11 +277,11 @@ internal fun SmartZeroLayakRiskOffHeaderCard(
                     border = BorderStroke(1.dp, HairlineBorder),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 46.dp)
                         .testTag("zero_layak_reset_filter")
                 ) {
                     Text(
-                        text = "Reset Filter",
+                        text = "Reset",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = TextSecondary,
@@ -306,19 +310,21 @@ internal fun TacticalDisclaimerBanner(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = "DISCLAIMER MODE TAKTIS RISK-OFF",
+                text = "MODE TAKTIS RISK-OFF",
                 style = MonoLabelSmallStyle,
                 fontWeight = FontWeight.Bold,
                 color = WarmAmber
             )
             Text(
                 text = disclaimer,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

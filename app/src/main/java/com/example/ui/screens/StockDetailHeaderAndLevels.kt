@@ -759,142 +759,10 @@ internal fun EligibilityAndLevelsCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Audit Kelayakan & Sinyal",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    VerdictChip(verdict = cek?.verdict)
-                    Surface(
-                        color = ElevatedNavy,
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = "Power ${ps?.pct ?: "—"} (${ps?.rating ?: "—"})",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ElectricCyan,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            var expandSignals by remember(detail.ticker) { mutableStateOf(false) }
-            val vetos = ps?.vetoReasons.orEmpty()
-            val warnings = cek?.warnings.orEmpty()
-            val bulls = cek?.bullPoints.orEmpty()
-            val bears = cek?.bearPoints.orEmpty()
-            val hasOverflowSignals = warnings.size > 2 || bulls.size > 2 || bears.size > 2
-
-            if (vetos.isNotEmpty() || ps?.vetoCapped == true) {
-                Surface(
-                    color = CoralSurface.copy(alpha = 0.72f),
-                    shape = MaterialTheme.shapes.medium
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = if (ps?.vetoCapped == true) "Veto Aktif • Skor Dibatasi" else "Peringatan Veto",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = CoralBearish,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        (if (expandSignals) vetos else vetos.take(2)).forEach { reason ->
-                            Text(
-                                text = "• $reason",
-                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
-                                textAlign = TextAlign.Start,
-                                color = TextPrimary,
-                                maxLines = if (expandSignals) 4 else 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (warnings.isNotEmpty()) {
-                SignalBulletSection(
-                    title = "Risiko",
-                    badgeCount = warnings.size,
-                    accentColor = WarmAmber,
-                    prefix = "!",
-                    items = if (expandSignals) warnings else warnings.take(2),
-                    expanded = expandSignals
-                )
-            }
-
-            if (bulls.isNotEmpty()) {
-                SignalBulletSection(
-                    title = "Kekuatan",
-                    badgeCount = bulls.size,
-                    accentColor = EmeraldBullish,
-                    prefix = "+",
-                    items = if (expandSignals) bulls else bulls.take(2),
-                    expanded = expandSignals
-                )
-            }
-
-            if (bears.isNotEmpty()) {
-                SignalBulletSection(
-                    title = "Perhatian",
-                    badgeCount = bears.size,
-                    accentColor = CoralBearish,
-                    prefix = "−",
-                    items = if (expandSignals) bears else bears.take(2),
-                    expanded = expandSignals
-                )
-            }
-
-            if (hasOverflowSignals) {
-                Surface(
-                    color = SubtleSurface,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(CircleShape)
-                        .clickable { expandSignals = !expandSignals }
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = if (expandSignals) "Ringkas poin" else "Lihat semua poin",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ElectricCyan,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(color = HairlineBorder)
-
             var showLevelsInfoDialog by remember(detail.ticker) { mutableStateOf(false) }
-
             if (showLevelsInfoDialog) {
                 AlertDialog(
                     onDismissRequest = { showLevelsInfoDialog = false },
@@ -926,29 +794,53 @@ internal fun EligibilityAndLevelsCard(
                 )
             }
 
+            // Header: Title + Verdict + Power + Info(?)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isBeginnerMode) "Rencana Harga Pemula (Entry / SL / TP1)" else "Level Teknikal & Fraksi BEI",
+                    text = if (isBeginnerMode) "Rencana Harga" else "Level & Sinyal",
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
                     color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(
-                    onClick = { showLevelsInfoDialog = true },
-                    modifier = Modifier.testTag("detail_levels_info_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Info,
-                        contentDescription = "Info Entry, Stop Loss, Take Profit, dan Net R:R",
-                        tint = ElectricCyan,
-                        modifier = Modifier.size(18.dp)
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    VerdictChip(verdict = cek?.verdict)
+                    Surface(
+                        color = ElevatedNavy,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = "P ${ps?.pct ?: "—"}",
+                            style = MonoLabelSmallStyle,
+                            fontWeight = FontWeight.Bold,
+                            color = ElectricCyan,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { showLevelsInfoDialog = true },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("detail_levels_info_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = "Info Entry, Stop Loss, Take Profit, dan Net R:R",
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
+
+            // Visual Levels FIRST so numbers immediately answer the setup
             if (isBeginnerMode) {
                 BeginnerPlanAndBandarSummary(
                     detail = detail,
@@ -957,13 +849,15 @@ internal fun EligibilityAndLevelsCard(
             } else {
                 TradeLevelsGrid(detail = detail)
             }
+
             if (estimatedLots != null && estimatedLots <= 0) {
                 WarningBanner(
-                    title = "Batas 25% Modal / Saldo Bebas (0 lot)",
-                    message = "Modal / saldo bebas tidak mencukupi untuk 1 lot (batas maks 25% modal).",
+                    title = "Batas 25% Modal (0 lot)",
+                    message = "Saldo bebas belum cukup untuk 1 lot.",
                     isCritical = false
                 )
             }
+
             if (onCopyOrderTicket != null) {
                 FilledTonalButton(
                     onClick = onCopyOrderTicket,
@@ -974,13 +868,13 @@ internal fun EligibilityAndLevelsCard(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 46.dp)
                         .testTag("summary_copy_stockbit_ticket_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -994,6 +888,189 @@ internal fun EligibilityAndLevelsCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+
+            // Visual Bull/Bear/Veto Balance Bar + Interactive Chips (bullets expand on tap)
+            var expandSignals by remember(detail.ticker) { mutableStateOf(false) }
+            val vetos = ps?.vetoReasons.orEmpty()
+            val warnings = cek?.warnings.orEmpty()
+            val bulls = cek?.bullPoints.orEmpty()
+            val bears = cek?.bearPoints.orEmpty()
+            val hasAnySignals = vetos.isNotEmpty() || ps?.vetoCapped == true || warnings.isNotEmpty() || bulls.isNotEmpty() || bears.isNotEmpty()
+
+            if (hasAnySignals) {
+                HorizontalDivider(color = HairlineBorder.copy(alpha = 0.6f))
+
+                val bullCount = bulls.size
+                val riskCount = bears.size + warnings.size + vetos.size
+                val totalCount = (bullCount + riskCount).coerceAtLeast(1)
+                val bullFrac = (bullCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { expandSignals = !expandSignals }
+                        .padding(vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (vetos.isNotEmpty() || ps?.vetoCapped == true) {
+                                Surface(color = CoralSurface.copy(alpha = 0.85f), shape = CircleShape) {
+                                    Text(
+                                        text = "Veto ${vetos.size.coerceAtLeast(1)}",
+                                        style = MonoLabelSmallStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CoralBearish,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            if (bulls.isNotEmpty()) {
+                                Surface(color = EmeraldSurface.copy(alpha = 0.7f), shape = CircleShape) {
+                                    Text(
+                                        text = "+${bulls.size} Kuat",
+                                        style = MonoLabelSmallStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldBullish,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            if (warnings.isNotEmpty()) {
+                                Surface(color = AmberSurface.copy(alpha = 0.7f), shape = CircleShape) {
+                                    Text(
+                                        text = "!${warnings.size} Risiko",
+                                        style = MonoLabelSmallStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = WarmAmber,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            if (bears.isNotEmpty()) {
+                                Surface(color = CoralSurface.copy(alpha = 0.55f), shape = CircleShape) {
+                                    Text(
+                                        text = "−${bears.size} Lemah",
+                                        style = MonoLabelSmallStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CoralBearish,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Icon(
+                            imageVector = if (expandSignals) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (expandSignals) "Ringkas poin" else "Lihat poin",
+                            tint = ElectricCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    // Proportional Bull vs Risk visual bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(CoralBearish.copy(alpha = 0.45f))
+                    ) {
+                        if (bullFrac > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(bullFrac)
+                                    .height(5.dp)
+                                    .background(EmeraldBullish)
+                            )
+                        }
+                    }
+
+                    // Always show concise 1-line primary veto if veto is active & collapsed
+                    if (!expandSignals && vetos.isNotEmpty()) {
+                        Text(
+                            text = "⚠ ${vetos.first()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CoralBearish,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = expandSignals) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (vetos.isNotEmpty() || ps?.vetoCapped == true) {
+                            Surface(
+                                color = CoralSurface.copy(alpha = 0.72f),
+                                shape = MaterialTheme.shapes.medium
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = if (ps?.vetoCapped == true) "Veto Aktif • Skor Dibatasi" else "Peringatan Veto",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CoralBearish,
+                                        maxLines = 1
+                                    )
+                                    vetos.forEach { reason ->
+                                        Text(
+                                            text = "• $reason",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (warnings.isNotEmpty()) {
+                            SignalBulletSection(
+                                title = "Risiko",
+                                badgeCount = warnings.size,
+                                accentColor = WarmAmber,
+                                prefix = "!",
+                                items = warnings,
+                                expanded = true
+                            )
+                        }
+                        if (bulls.isNotEmpty()) {
+                            SignalBulletSection(
+                                title = "Kekuatan",
+                                badgeCount = bulls.size,
+                                accentColor = EmeraldBullish,
+                                prefix = "+",
+                                items = bulls,
+                                expanded = true
+                            )
+                        }
+                        if (bears.isNotEmpty()) {
+                            SignalBulletSection(
+                                title = "Perhatian",
+                                badgeCount = bears.size,
+                                accentColor = CoralBearish,
+                                prefix = "−",
+                                items = bears,
+                                expanded = true
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1016,35 +1093,30 @@ internal fun BeginnerPlanAndBandarSummary(
     val slPrice = levels?.sl1xAtr
     val tp1Price = levels?.tp1
 
-    val bandarText = when {
+    val (bandarShort, bandarFg, bandarBg) = when {
         !stockbitBandarLabel.isNullOrBlank() -> {
             val lower = stockbitBandarLabel.lowercase(Locale.US)
             when {
-                lower.contains("big acc") -> "Bandar ($stockbitBandarLabel): Broker besar terpantau aktif mengakumulasi."
-                lower.contains("acc") -> "Bandar ($stockbitBandarLabel): Aliran dana broker cenderung masuk (akumulasi)."
-                lower.contains("big dist") -> "Bandar ($stockbitBandarLabel): Waspada jualan besar dari top broker, hindari kejar harga."
-                lower.contains("dist") -> "Bandar ($stockbitBandarLabel): Tekanan jual broker dominan, tunggu stabil."
-                else -> "Bandar ($stockbitBandarLabel): Aliran dana broker masih seimbang/netral."
+                lower.contains("acc") -> Triple("Bandar · Akum", EmeraldBullish, EmeraldSurface.copy(alpha = 0.72f))
+                lower.contains("dist") -> Triple("Bandar · Dist", CoralBearish, CoralSurface.copy(alpha = 0.78f))
+                else -> Triple("Bandar · Netral", TextSecondary, ElevatedNavy)
             }
         }
         detail.bandarmologi != null -> {
-            val phase = detail.bandarmologi.phase ?: "NETRAL"
-            val note = detail.bandarmologi.summaryNote?.takeIf { it.isNotBlank() }
-            if (note != null) "Aliran Dana ($phase): $note"
-            else when (phase.uppercase(Locale.US)) {
-                "AKUMULASI" -> "Aliran Dana (AKUMULASI): Volume beli lebih kuat dari tekanan jual."
-                "DISTRIBUSI" -> "Aliran Dana (DISTRIBUSI): Tekanan jual dominan, waspada lanjut turun."
-                else -> "Aliran Dana (NETRAL): Belum ada dorongan volume besar yang jelas."
+            when ((detail.bandarmologi.phase ?: "NETRAL").uppercase(Locale.US)) {
+                "AKUMULASI" -> Triple("Dana · Akum", EmeraldBullish, EmeraldSurface.copy(alpha = 0.72f))
+                "DISTRIBUSI" -> Triple("Dana · Dist", CoralBearish, CoralSurface.copy(alpha = 0.78f))
+                else -> Triple("Dana · Netral", TextSecondary, ElevatedNavy)
             }
         }
-        else -> "Aliran Dana: Data bandarmologi belum tersedia untuk sesi ini."
+        else -> Triple("Bandar · N/A", TextMuted, ElevatedNavy)
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("beginner_plan_bandar_summary"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Surface(
             color = SubtleSurface,
@@ -1053,49 +1125,56 @@ internal fun BeginnerPlanAndBandarSummary(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
+                    .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                LevelMetric("Area Beli", BeiPricing.formatPriceIdr(entryPrice), ElectricCyan, Modifier.weight(1f))
-                LevelMetric("Batas Rugi (SL)", BeiPricing.formatPriceIdr(slPrice), CoralBearish, Modifier.weight(1f))
-                LevelMetric("Target TP1", BeiPricing.formatPriceIdr(tp1Price), EmeraldBullish, Modifier.weight(1f))
+                LevelMetric("Entry", BeiPricing.formatPriceIdr(entryPrice), ElectricCyan, Modifier.weight(1f))
+                LevelMetric("SL", BeiPricing.formatPriceIdr(slPrice), CoralBearish, Modifier.weight(1f))
+                LevelMetric("TP1", BeiPricing.formatPriceIdr(tp1Price), EmeraldBullish, Modifier.weight(1f))
             }
         }
 
-        Surface(
-            color = rrBg,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, rrFg.copy(alpha = 0.35f)),
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val rrHint = when {
-                rrSafe >= 1.5 -> "Rasio potensi untung vs rugi sehat."
-                rrSafe >= 1.2 -> "Rasio untung vs rugi tipis — pertimbangkan tunggu pullback."
-                else -> "Rasio untung vs rugi kurang layak (< 1,2x) — risiko terlalu besar."
+            val rrStatus = when {
+                rrSafe >= 1.5 -> "Sehat"
+                rrSafe >= 1.2 -> "Tipis"
+                else -> "Kurang"
             }
-            Text(
-                text = String.format(Locale.US, "Net R:R %.2fx • %s", rrSafe, rrHint),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = rrFg,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-            )
-        }
-
-        Surface(
-            color = ElevatedNavy,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = bandarText,
-                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
-                textAlign = TextAlign.Start,
-                color = TextSecondary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-            )
+            Surface(
+                color = rrBg,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, rrFg.copy(alpha = 0.35f)),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = String.format(Locale.US, "R:R %.2fx · %s", rrSafe, rrStatus),
+                    style = MonoLabelSmallStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = rrFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
+            Surface(
+                color = bandarBg,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, bandarFg.copy(alpha = 0.30f)),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = bandarShort,
+                    style = MonoLabelSmallStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = bandarFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
         }
     }
 }
