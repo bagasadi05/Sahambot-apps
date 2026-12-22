@@ -159,18 +159,18 @@ enum class StockbitKeepAliveOutcome {
 }
 
 class StockRepository(
-    private val context: Context,
-    private val settingsDataStore: SettingsDataStore,
-    private val watchlistDao: WatchlistDao,
-    private val portfolioDao: PortfolioDao,
-    private val realizedTradeDao: RealizedTradeDao,
-    private val dividendDao: DividendDao,
-    private val syariahOverrideDao: SyariahOverrideDao,
-    private val cacheDao: CacheDao,
-    private val backtestDao: BacktestDao,
-    private val priceAlertDao: PriceAlertDao,
+    internal val context: Context,
+    internal val settingsDataStore: SettingsDataStore,
+    internal val watchlistDao: WatchlistDao,
+    internal val portfolioDao: PortfolioDao,
+    internal val realizedTradeDao: RealizedTradeDao,
+    internal val dividendDao: DividendDao,
+    internal val syariahOverrideDao: SyariahOverrideDao,
+    internal val cacheDao: CacheDao,
+    internal val backtestDao: BacktestDao,
+    internal val priceAlertDao: PriceAlertDao,
     private val cloudSyncRepository: CloudSyncRepository? = null,
-    private val database: SahamBotDatabase = SahamBotDatabase.getInstance(context)
+    internal val database: SahamBotDatabase = SahamBotDatabase.getInstance(context)
 ) {
     val settingsFlow: Flow<UserSettings> = settingsDataStore.settingsFlow
     val museSentLedgerFlow: Flow<Map<String, MuseSignalDispatcher.SentEntry>> =
@@ -203,13 +203,13 @@ class StockRepository(
     private var cachedIhsgBars: List<RawBar> = emptyList()
     private var cachedIhsgFetchedAt: Long = 0L
     private val ihsgMutex = Mutex()
-    private val stockbitTokenMutex = Mutex()
-    private val museDispatchMutex = Mutex()
-    private val forensicCache = ConcurrentHashMap<String, Pair<Long, ForensicFundamentalDto>>()
-    private val brokerTrendCache = ConcurrentHashMap<String, Pair<Long, StockbitBrokerTrendDto>>()
-    private val calendarEventsCache = ConcurrentHashMap<String, Pair<Long, StockCalendarEventsDto>>()
-    private val mlShadowTickerCache = ConcurrentHashMap<String, Pair<Long, MlShadowTickerResponseDto>>()
-    @Volatile private var mlShadowRankingsCache: Triple<Long, Int, MlShadowRankingsResponseDto>? = null
+    internal val stockbitTokenMutex = Mutex()
+    internal val museDispatchMutex = Mutex()
+    internal val forensicCache = ConcurrentHashMap<String, Pair<Long, ForensicFundamentalDto>>()
+    internal val brokerTrendCache = ConcurrentHashMap<String, Pair<Long, StockbitBrokerTrendDto>>()
+    internal val calendarEventsCache = ConcurrentHashMap<String, Pair<Long, StockCalendarEventsDto>>()
+    internal val mlShadowTickerCache = ConcurrentHashMap<String, Pair<Long, MlShadowTickerResponseDto>>()
+    @Volatile internal var mlShadowRankingsCache: Triple<Long, Int, MlShadowRankingsResponseDto>? = null
 
     private val cloudSyncCoordinator by lazy {
         CloudSyncCoordinator(
@@ -241,11 +241,11 @@ class StockRepository(
     }
 
     companion object {
-        private const val STOCKBIT_SERVER_REQUIRED_MSG =
+        internal const val STOCKBIT_SERVER_REQUIRED_MSG =
             "Aktifkan mode Server Pribadi & isi URL Server untuk menggunakan Stockbit."
         private const val SERVER_DETAIL_CACHE_TTL_MS = 2L * 60L * 1000L
-        private const val FORENSIC_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
-        private const val CALENDAR_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
+        internal const val FORENSIC_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+        internal const val CALENDAR_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
         private const val BROKER_TREND_MARKET_TTL_MS = 15L * 60L * 1000L
         private const val BROKER_TREND_OFF_HOURS_TTL_MS = 6L * 60L * 60L * 1000L
 
@@ -279,7 +279,7 @@ class StockRepository(
         }
     }
 
-    private inline fun <T> runSuspendCatching(block: () -> T): Result<T> =
+    internal inline fun <T> runSuspendCatching(block: () -> T): Result<T> =
         try {
             Result.success(block())
         } catch (e: CancellationException) {
@@ -322,7 +322,7 @@ class StockRepository(
     fun observeIsWatchlisted(ticker: String): Flow<Boolean> =
         watchlistDao.observeIsWatchlisted(ticker.uppercase().trim())
 
-    private fun isNetworkAvailable(): Boolean {
+    internal fun isNetworkAvailable(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return true
         val network = cm.activeNetwork ?: return false
@@ -342,7 +342,7 @@ class StockRepository(
         return if (isIdxMarketHoursNow()) 15L * 60L * 1000L else 4L * 60L * 60L * 1000L
     }
 
-    private fun currentBrokerTrendTtlMs(): Long {
+    internal fun currentBrokerTrendTtlMs(): Long {
         return if (isIdxMarketHoursNow()) BROKER_TREND_MARKET_TTL_MS else BROKER_TREND_OFF_HOURS_TTL_MS
     }
 
@@ -370,14 +370,14 @@ class StockRepository(
         }
     }
 
-    private fun stockbitServerRequiredStatus(): StockbitStatusDto = StockbitStatusDto(
+    internal fun stockbitServerRequiredStatus(): StockbitStatusDto = StockbitStatusDto(
         configured = false,
         valid = false,
         circuitState = "SERVER_REQUIRED",
         message = STOCKBIT_SERVER_REQUIRED_MSG
     )
 
-    private suspend fun persistRefreshedStockbitTokensLocked(refreshed: StockbitRefreshedTokensDto?) {
+    internal suspend fun persistRefreshedStockbitTokensLocked(refreshed: StockbitRefreshedTokensDto?) {
         val newAccess = refreshed?.accessToken?.trim().orEmpty()
         if (newAccess.isEmpty()) return
         val newRefresh = refreshed?.refreshToken?.trim()?.takeIf { it.isNotEmpty() }
@@ -429,96 +429,13 @@ class StockRepository(
         StockbitKeepAliveScheduler.syncSchedule(context, enabled = false)
     }
 
-    suspend fun checkStockbitStatus(): StockbitStatusDto? = withContext(Dispatchers.IO) {
-        stockbitTokenMutex.withLock {
-            val settings = settingsDataStore.settingsFlow.first()
-            if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
-                return@withLock stockbitServerRequiredStatus()
-            }
-            if (!isNetworkAvailable()) return@withLock null
-            try {
-                val status = DynamicServerClient.getStockbitStatus(
-                    baseUrl = settings.baseUrl,
-                    apiKey = settings.apiKey,
-                    stockbitToken = settings.stockbitAccessToken.takeIf { it.isNotBlank() },
-                    stockbitRefreshToken = settings.stockbitRefreshToken.takeIf { it.isNotBlank() }
-                )
-                persistRefreshedStockbitTokensLocked(status.refreshedTokens)
-                status
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                null
-            }
-        }
-    }
+    suspend fun checkStockbitStatus(): StockbitStatusDto? = checkStockbitStatusImpl()
 
-    suspend fun fetchStockbitEnrichment(ticker: String): StockbitEnrichmentDto? = withContext(Dispatchers.IO) {
-        val cleanTicker = ticker.uppercase().trim().removeSuffix(".JK")
-        if (cleanTicker.isEmpty()) return@withContext null
-        stockbitTokenMutex.withLock {
-            val settings = settingsDataStore.settingsFlow.first()
-            if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
-                return@withLock StockbitEnrichmentDto(
-                    ticker = cleanTicker,
-                    available = false,
-                    reason = "SERVER_REQUIRED",
-                    status = stockbitServerRequiredStatus()
-                )
-            }
-            if (!isNetworkAvailable()) return@withLock null
-            try {
-                val enrichment = DynamicServerClient.getStockbitEnrichment(
-                    baseUrl = settings.baseUrl,
-                    apiKey = settings.apiKey,
-                    ticker = cleanTicker,
-                    stockbitToken = settings.stockbitAccessToken.takeIf { it.isNotBlank() },
-                    stockbitRefreshToken = settings.stockbitRefreshToken.takeIf { it.isNotBlank() }
-                )
-                persistRefreshedStockbitTokensLocked(enrichment.refreshedTokens ?: enrichment.status?.refreshedTokens)
-                enrichment
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                null
-            }
-        }
-    }
+    suspend fun fetchStockbitEnrichment(ticker: String): StockbitEnrichmentDto? =
+        fetchStockbitEnrichmentImpl(ticker)
 
-    suspend fun refreshStockbitSessionNow(): StockbitRefreshResponseDto? = withContext(Dispatchers.IO) {
-        stockbitTokenMutex.withLock {
-            val settings = settingsDataStore.settingsFlow.first()
-            if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
-                return@withLock StockbitRefreshResponseDto(
-                    refreshed = false,
-                    status = stockbitServerRequiredStatus(),
-                    message = STOCKBIT_SERVER_REQUIRED_MSG
-                )
-            }
-            if (settings.stockbitRefreshToken.isBlank() || !isNetworkAvailable()) {
-                return@withLock null
-            }
-            try {
-                val response = DynamicServerClient.refreshStockbitToken(
-                    baseUrl = settings.baseUrl,
-                    apiKey = settings.apiKey,
-                    stockbitRefreshToken = settings.stockbitRefreshToken
-                )
-                if (response.refreshed && !response.accessToken.isNullOrBlank()) {
-                    settingsDataStore.updateStockbitTokens(
-                        accessToken = response.accessToken,
-                        refreshToken = response.refreshToken?.takeIf { it.isNotBlank() }
-                    )
-                    brokerTrendCache.clear()
-                }
-                response
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                null
-            }
-        }
-    }
+    suspend fun refreshStockbitSessionNow(): StockbitRefreshResponseDto? =
+        refreshStockbitSessionNowImpl()
 
     /**
      * Proactively keeps the user's Android Stockbit session alive in the background
@@ -526,75 +443,7 @@ class StockRepository(
      */
     suspend fun keepAliveStockbitSessionIfNeeded(
         forceCheck: Boolean = false
-    ): StockbitKeepAliveOutcome = withContext(Dispatchers.IO) {
-        val settings = settingsDataStore.settingsFlow.first()
-        val (lastAttemptMs, lastWasTerminalError) = StockbitKeepAliveScheduler.getLastAttemptState(context)
-        val evaluation = StockbitKeepAlivePolicy.evaluate(
-            dataSourceMode = settings.dataSourceMode,
-            baseUrl = settings.baseUrl,
-            accessToken = settings.stockbitAccessToken,
-            refreshToken = settings.stockbitRefreshToken,
-            lastAttemptMs = lastAttemptMs,
-            lastWasTerminalError = lastWasTerminalError,
-            forceCheck = forceCheck
-        )
-        when (evaluation.action) {
-            StockbitKeepAliveAction.SKIP_NOT_CONFIGURED -> StockbitKeepAliveOutcome.SKIPPED_NOT_CONFIGURED
-            StockbitKeepAliveAction.SKIP_COOLDOWN -> StockbitKeepAliveOutcome.SKIPPED_COOLDOWN
-            StockbitKeepAliveAction.SKIP_FRESH -> StockbitKeepAliveOutcome.SKIPPED_FRESH
-            StockbitKeepAliveAction.NOTIFY_REFRESH_EXPIRED -> {
-                StockbitKeepAliveScheduler.recordAttempt(
-                    context = context,
-                    outcomeLabel = "Refresh Token habis (perlu login ulang)",
-                    isTerminalError = true
-                )
-                StockbitKeepAliveScheduler.maybeNotifySessionExpiredOncePerDay(
-                    context = context,
-                    title = "Sesi Stockbit Kadaluwarsa",
-                    body = "Refresh Token Stockbit sudah habis. Login ulang Stockbit di tab Incognito lalu tempel pasangan token baru di Pengaturan."
-                )
-                StockbitKeepAliveOutcome.REFRESH_EXPIRED_LOCALLY
-            }
-            StockbitKeepAliveAction.REFRESH_NOW -> {
-                if (!isNetworkAvailable()) {
-                    return@withContext StockbitKeepAliveOutcome.TRANSIENT_ERROR
-                }
-                val response = refreshStockbitSessionNow()
-                if (response == null) {
-                    StockbitKeepAliveOutcome.TRANSIENT_ERROR
-                } else if (response.refreshed && !response.accessToken.isNullOrBlank()) {
-                    StockbitKeepAliveScheduler.recordAttempt(
-                        context = context,
-                        outcomeLabel = "Sesi diperpanjang otomatis",
-                        isTerminalError = false
-                    )
-                    StockbitKeepAliveOutcome.REFRESHED
-                } else {
-                    val circuit = response.status?.circuitState?.uppercase(Locale.US).orEmpty()
-                    if (circuit == "TOKEN_EXPIRED") {
-                        StockbitKeepAliveScheduler.recordAttempt(
-                            context = context,
-                            outcomeLabel = "Ditolak Stockbit (perlu token baru)",
-                            isTerminalError = true
-                        )
-                        StockbitKeepAliveScheduler.maybeNotifySessionExpiredOncePerDay(
-                            context = context,
-                            title = "Sesi Stockbit Perlu Diperbarui",
-                            body = "Refresh Token ditolak Stockbit (sesi terotasi/logout di browser lain). Login ulang di tab Incognito lalu tempel token baru di Pengaturan."
-                        )
-                        StockbitKeepAliveOutcome.TOKEN_EXPIRED
-                    } else {
-                        StockbitKeepAliveScheduler.recordAttempt(
-                            context = context,
-                            outcomeLabel = "Gagal sementara (${circuit.ifBlank { "NETWORK" }})",
-                            isTerminalError = false
-                        )
-                        StockbitKeepAliveOutcome.TRANSIENT_ERROR
-                    }
-                }
-            }
-        }
-    }
+    ): StockbitKeepAliveOutcome = keepAliveStockbitSessionIfNeededImpl(forceCheck)
 
     suspend fun setOverlayConfig(
         bandarEnabled: Boolean? = null,
@@ -618,328 +467,58 @@ class StockRepository(
 
     /**
      * Fetches 3D/5D Stockbit broker trend overlay with 15m (IDX hours) / 6h (off-hours) TTL cache.
-     * Gracefully returns an explicit UNAVAILABLE DTO in Standalone mode or on network/server failure.
      */
     suspend fun fetchStockbitBrokerTrend(
         ticker: String,
         days: Int = 5,
         forceRefresh: Boolean = false
-    ): StockbitBrokerTrendDto? = withContext(Dispatchers.IO) {
-        val cleanTicker = ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
-        if (cleanTicker.isEmpty()) return@withContext null
-        val safeDays = days.coerceIn(1, 20)
-        val cacheKey = "$cleanTicker|$safeDays"
-        val now = System.currentTimeMillis()
-        val cached = brokerTrendCache[cacheKey]
-        if (!forceRefresh && cached != null && (now - cached.first) < currentBrokerTrendTtlMs()) {
-            return@withContext cached.second
-        }
-
-        val settings = settingsDataStore.settingsFlow.first()
-        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
-            return@withContext StockbitBrokerTrendDto(
-                ticker = cleanTicker,
-                daysRequested = safeDays,
-                dataStatus = "UNAVAILABLE",
-                summaryNote = "Mode Standalone — data broker 3D/5D membutuhkan Server saham-bot."
-            )
-        }
-        if (!isNetworkAvailable()) {
-            return@withContext cached?.second ?: StockbitBrokerTrendDto(
-                ticker = cleanTicker,
-                daysRequested = safeDays,
-                dataStatus = "UNAVAILABLE",
-                summaryNote = "Perangkat sedang offline."
-            )
-        }
-        try {
-            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-            val fresh = api.getStockbitBrokerTrend(ticker = cleanTicker, days = safeDays)
-            brokerTrendCache[cacheKey] = now to fresh
-            fresh
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            cached?.second ?: StockbitBrokerTrendDto(
-                ticker = cleanTicker,
-                daysRequested = safeDays,
-                dataStatus = "UNAVAILABLE",
-                summaryNote = "Tren broker Stockbit belum tersedia saat ini."
-            )
-        }
-    }
+    ): StockbitBrokerTrendDto? = fetchStockbitBrokerTrendImpl(ticker, days, forceRefresh)
 
     /**
-     * Reads last persisted ML Shadow v2.1 rankings from DataStore for instant cold-start rendering
-     * before the remote Fly.io server wakes up.
+     * Reads last persisted ML Shadow v2.1 rankings from DataStore for instant cold-start rendering.
      */
-    suspend fun loadCachedMlShadowRankings(): MlShadowRankingsResponseDto? = withContext(Dispatchers.IO) {
-        mlShadowRankingsCache?.third?.let { return@withContext it }
-        val settings = settingsDataStore.settingsFlow.first()
-        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
-            return@withContext null
-        }
-        val raw = runCatching { settingsDataStore.getMlShadowRankingsCacheJson() }.getOrDefault("")
-        if (raw.isBlank()) return@withContext null
-        val parsed = runCatching {
-            DynamicServerClient.moshi.adapter(MlShadowRankingsResponseDto::class.java).fromJson(raw)
-        }.getOrNull()
-        if (parsed != null && parsed.rankings.isNotEmpty()) {
-            // Seed with timestamp 0L so network refresh still triggers when online
-            mlShadowRankingsCache = Triple(0L, parsed.rankings.size, parsed)
-        }
-        parsed
-    }
+    suspend fun loadCachedMlShadowRankings(): MlShadowRankingsResponseDto? =
+        loadCachedMlShadowRankingsImpl()
 
     /**
-     * Fetches latest Fase 2 ML Shadow v2.1 Top-N rankings (plus cached Fase 4 catalyst verdict badges)
-     * from GET /api/ml-shadow/rankings with 15-minute in-memory TTL + persistent DataStore cache.
+     * Fetches latest Fase 2 ML Shadow v2.1 Top-N rankings from GET /api/ml-shadow/rankings.
      */
     suspend fun fetchMlShadowRankings(
         limit: Int = 120,
         forceRefresh: Boolean = false
-    ): MlShadowRankingsResponseDto? = withContext(Dispatchers.IO) {
-        val safeLimit = limit.coerceIn(1, 200)
-        val now = System.currentTimeMillis()
-        val cached = mlShadowRankingsCache
-        if (!forceRefresh && cached != null && cached.first > 0L && (now - cached.first) < 15L * 60L * 1000L && cached.second >= safeLimit) {
-            return@withContext cached.third
-        }
-        val settings = settingsDataStore.settingsFlow.first()
-        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
-            return@withContext null
-        }
-        if (!isNetworkAvailable()) {
-            return@withContext cached?.third ?: loadCachedMlShadowRankings()
-        }
-        try {
-            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-            val fresh = api.getMlShadowRankings(date = "latest", limit = safeLimit)
-            mlShadowRankingsCache = Triple(now, safeLimit, fresh)
-            if (fresh.rankings.isNotEmpty()) {
-                runCatching {
-                    val json = DynamicServerClient.moshi
-                        .adapter(MlShadowRankingsResponseDto::class.java)
-                        .toJson(fresh)
-                    settingsDataStore.saveMlShadowRankingsCacheJson(json)
-                }
-            }
-            fresh
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            cached?.third ?: loadCachedMlShadowRankings()
-        }
-    }
+    ): MlShadowRankingsResponseDto? = fetchMlShadowRankingsImpl(limit, forceRefresh)
 
     /**
-     * Fetches latest Fase 2 ML Shadow v2.1 probabilistic prediction & cached Fase 4 Bull-vs-Bear catalyst audit
-     * for a single ticker via GET /api/ml-shadow/ticker/{ticker}.
+     * Fetches latest Fase 2 ML Shadow v2.1 prediction & cached Fase 4 catalyst audit for a single ticker.
      */
     suspend fun fetchMlShadowTicker(
         ticker: String,
         forceRefresh: Boolean = false
-    ): MlShadowTickerResponseDto? = withContext(Dispatchers.IO) {
-        val cleanTicker = ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
-        if (cleanTicker.isEmpty()) return@withContext null
-        val now = System.currentTimeMillis()
-        val cached = mlShadowTickerCache[cleanTicker]
-        if (!forceRefresh && cached != null && (now - cached.first) < 15L * 60L * 1000L) {
-            return@withContext cached.second
-        }
-        val settings = settingsDataStore.settingsFlow.first()
-        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
-            return@withContext null
-        }
-        if (!isNetworkAvailable()) {
-            return@withContext cached?.second
-        }
-        try {
-            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-            val fresh = api.getMlShadowTicker(cleanTicker)
-            mlShadowTickerCache[cleanTicker] = now to fresh
-            fresh
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            cached?.second
-        }
-    }
+    ): MlShadowTickerResponseDto? = fetchMlShadowTickerImpl(ticker, forceRefresh)
 
     /**
-     * Triggers on-demand Fase 4 Gemini Bull-vs-Bear Catalyst Audit via POST /api/ml-shadow/catalyst/{ticker}/audit
-     * and updates the in-memory ML Shadow ticker cache on success.
+     * Triggers on-demand Fase 4 Gemini Bull-vs-Bear Catalyst Audit via POST /api/ml-shadow/catalyst/{ticker}/audit.
      */
     suspend fun runMlCatalystAudit(
         ticker: String,
         forceRefresh: Boolean = false
-    ): Result<MlCatalystAuditDto> = withContext(Dispatchers.IO) {
-        val cleanTicker = ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
-        if (cleanTicker.isEmpty()) {
-            return@withContext Result.failure(IllegalArgumentException("Ticker tidak valid."))
-        }
-        val settings = settingsDataStore.settingsFlow.first()
-        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
-            return@withContext Result.failure(
-                IllegalStateException("Audit Katalis AI memerlukan koneksi Server SahamBot.")
-            )
-        }
-        if (!isNetworkAvailable()) {
-            return@withContext Result.failure(
-                IllegalStateException("Perangkat sedang offline — tidak dapat menjalankan Audit Katalis AI.")
-            )
-        }
-        try {
-            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-            val resp = api.runMlCatalystAudit(ticker = cleanTicker, force = forceRefresh)
-            val audit = resp.audit
-                ?: return@withContext Result.failure(IllegalStateException("Server tidak mengembalikan hasil audit katalis."))
-            val now = System.currentTimeMillis()
-            val prev = mlShadowTickerCache[cleanTicker]?.second
-            if (prev != null) {
-                mlShadowTickerCache[cleanTicker] = now to prev.copy(catalystAudit = audit)
-            }
-            mlShadowRankingsCache?.let { (ts, lim, respCached) ->
-                if (respCached.rankings.any { it.ticker.equals(cleanTicker, ignoreCase = true) }) {
-                    val updatedList = respCached.rankings.map { item ->
-                        if (item.ticker.equals(cleanTicker, ignoreCase = true)) {
-                            item.copy(
-                                catalystVerdict = audit.verdict,
-                                catalystBias = audit.sentimentBias,
-                                catalystSource = audit.auditSource
-                            )
-                        } else {
-                            item
-                        }
-                    }
-                    mlShadowRankingsCache = Triple(ts, lim, respCached.copy(rankings = updatedList))
-                }
-            }
-            Result.success(audit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Result.failure(IllegalStateException(e.message ?: "Gagal menjalankan Audit Katalis AI."))
-        }
-    }
+    ): Result<MlCatalystAuditDto> = runMlCatalystAuditImpl(ticker, forceRefresh)
 
     /**
      * Fetches forensic fundamental overlay with 24h TTL cache.
-     * In Server mode queries GET /api/stocks/{ticker}/forensic; in Standalone mode (or server fallback)
-     * extracts operatingCashflow, netIncome, totalDebt, payoutRatio, and ebitda from Yahoo quoteSummary.
      */
     suspend fun fetchStockForensic(
         ticker: String,
         forceRefresh: Boolean = false
-    ): ForensicFundamentalDto? = withContext(Dispatchers.IO) {
-        val cleanTicker = ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
-        if (cleanTicker.isEmpty()) return@withContext null
-        val now = System.currentTimeMillis()
-        val cached = forensicCache[cleanTicker]
-        if (!forceRefresh && cached != null && (now - cached.first) < FORENSIC_CACHE_TTL_MS) {
-            return@withContext cached.second
-        }
-
-        val settings = settingsDataStore.settingsFlow.first()
-        val sectorFallback = IdxSyariahUniverse.findMeta(cleanTicker)?.sector
-
-        if (settings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER && settings.baseUrl.isNotBlank()) {
-            if (isNetworkAvailable()) {
-                try {
-                    val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-                    val fresh = api.getStockForensic(cleanTicker)
-                    forensicCache[cleanTicker] = now to fresh
-                    return@withContext fresh
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Fall through to cached or standalone Yahoo best-effort
-                }
-            }
-            if (cached != null) return@withContext cached.second
-        }
-
-        if (!isNetworkAvailable()) {
-            return@withContext cached?.second
-        }
-
-        try {
-            val yahooSymbol = YahooFinanceClient.toYahooIdxSymbol(cleanTicker)
-            val fundamental = YahooFinanceClient.fetchFundamentalSummary(yahooSymbol)
-            val rawSummary = YahooFinanceMapper.findRawSummaryFor(fundamental)
-            val mapped = if (rawSummary != null) {
-                YahooFinanceMapper.toForensicFundamentalDto(
-                    ticker = cleanTicker,
-                    summary = rawSummary,
-                    sectorFallback = sectorFallback
-                )
-            } else {
-                YahooFinanceMapper.toForensicFundamentalDtoFromFundamental(
-                    ticker = cleanTicker,
-                    fundamental = fundamental,
-                    sectorFallback = sectorFallback
-                )
-            }
-            forensicCache[cleanTicker] = now to mapped
-            mapped
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            cached?.second
-        }
-    }
+    ): ForensicFundamentalDto? = fetchStockForensicImpl(ticker, forceRefresh)
 
     /**
-     * Fetches stock event & corporate action calendar (Ex-Date, Earnings, Splits, etc.) with 12h TTL cache.
-     * In Server mode queries GET /api/stocks/{ticker}/calendar; in Standalone mode (or server fallback)
-     * uses YahooFinanceMapper.fetchCalendarEvents().
+     * Fetches stock event & corporate action calendar with 12h TTL cache.
      */
     suspend fun fetchStockCalendarEvents(
         ticker: String,
         forceRefresh: Boolean = false
-    ): StockCalendarEventsDto? = withContext(Dispatchers.IO) {
-        val cleanTicker = ticker.uppercase(Locale.US).trim().removeSuffix(".JK")
-        if (cleanTicker.isEmpty()) return@withContext null
-        val now = System.currentTimeMillis()
-        val cached = calendarEventsCache[cleanTicker]
-        if (!forceRefresh && cached != null && (now - cached.first) < CALENDAR_CACHE_TTL_MS) {
-            return@withContext cached.second
-        }
-
-        val settings = settingsDataStore.settingsFlow.first()
-        // Validate known universe metadata using IdxSyariahUniverse.findMeta (never findByTicker)
-        IdxSyariahUniverse.findMeta(cleanTicker)
-
-        if (settings.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER && settings.baseUrl.isNotBlank()) {
-            if (isNetworkAvailable()) {
-                try {
-                    val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-                    val fresh = api.getStockCalendarEvents(cleanTicker)
-                    calendarEventsCache[cleanTicker] = now to fresh
-                    return@withContext fresh
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Fall through to cached or standalone Yahoo best-effort
-                }
-            }
-            if (cached != null) return@withContext cached.second
-        }
-
-        if (!isNetworkAvailable()) {
-            return@withContext cached?.second
-        }
-
-        try {
-            val mapped = YahooFinanceMapper.fetchCalendarEvents(cleanTicker, forceRefresh = forceRefresh)
-            calendarEventsCache[cleanTicker] = now to mapped
-            mapped
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            cached?.second
-        }
-    }
+    ): StockCalendarEventsDto? = fetchStockCalendarEventsImpl(ticker, forceRefresh)
 
     suspend fun saveTradingProfile(profile: TradingProfile) {
         settingsDataStore.saveTradingProfile(profile)
@@ -1027,7 +606,7 @@ class StockRepository(
         return if (fresh.isNotEmpty()) fresh else cached
     }
 
-    private suspend fun recordAndTryCloudDelete(collection: String, rawDocId: String) {
+    internal suspend fun recordAndTryCloudDelete(collection: String, rawDocId: String) {
         runSuspendCatching { settingsDataStore.recordCloudDeletionTombstone(collection, rawDocId) }
         if (!isNetworkAvailable()) return
         val deleted = runSuspendCatching {
@@ -1818,73 +1397,13 @@ class StockRepository(
         return if (needsConfig) RepoResult.NeedsConfiguration(reason) else RepoResult.Error(reason)
     }
 
-    suspend fun fetchTrackerReport(): RepoResult<TrackerReportResponse> {
-        val settings = settingsDataStore.settingsFlow.first()
-        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
-            return RepoResult.StandaloneModeNotice(
-                "Mode Standalone aktif. Pelacak Akurasi H+5/H+20 berjalan di server REST API saham-bot (opsional di tab Pengaturan)."
-            )
-        }
-        if (settings.baseUrl.isBlank()) {
-            return RepoResult.NeedsConfiguration("Hubungkan Base URL server saham-bot di Pengaturan untuk melihat Rapor Akurasi.")
-        }
-        if (!isNetworkAvailable()) {
-            return RepoResult.Error("Perangkat sedang offline.")
-        }
-        return try {
-            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-            RepoResult.Success(api.getTrackerReport())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            RepoResult.Error(DynamicServerClient.toDiagnosticMessage(e).message ?: "Gagal memuat rapor akurasi")
-        }
-    }
+    suspend fun fetchTrackerReport(): RepoResult<TrackerReportResponse> = fetchTrackerReportImpl()
 
     suspend fun recordToTracker(
         detail: StockDetailResponse,
         regime: String?,
         overlaySnapshot: String? = null
-    ): Result<TrackerActionResponse> {
-        val settings = settingsDataStore.settingsFlow.first()
-        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
-            return Result.failure(
-                IllegalStateException("Mode Standalone aktif. Pencatatan Pelacak Akurasi membutuhkan Server saham-bot di Pengaturan.")
-            )
-        }
-        if (settings.baseUrl.isBlank()) {
-            return Result.failure(IllegalStateException("Base URL belum diatur di Pengaturan."))
-        }
-        if (!isNetworkAvailable()) {
-            return Result.failure(IllegalStateException("Perangkat sedang offline."))
-        }
-        return try {
-            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-            val nowMillis = System.currentTimeMillis()
-            val req = MuseSignalDispatcher.buildRecordRequest(
-                detail = detail,
-                regime = regime,
-                nowMillis = nowMillis
-            ).copy(overlaySnapshot = overlaySnapshot?.takeIf { it.isNotBlank() }?.take(2048))
-            val response = api.recordToTracker(req)
-            val serverScope = museServerScope(settings.baseUrl)
-            museDispatchMutex.withLock {
-                val prev = MuseSignalDispatcher.parseLedgerJson(settingsDataStore.getMuseSentLedgerJson())
-                val updated = MuseSignalDispatcher.updateLedger(
-                    previous = prev,
-                    sentItems = listOf(req),
-                    nowMillis = nowMillis,
-                    serverScope = serverScope
-                )
-                settingsDataStore.saveMuseSentLedgerJson(MuseSignalDispatcher.serializeLedgerJson(updated))
-            }
-            Result.success(response)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Result.failure(DynamicServerClient.toDiagnosticMessage(e))
-        }
-    }
+    ): Result<TrackerActionResponse> = recordToTrackerImpl(detail, regime, overlaySnapshot)
 
     /**
      * Explicit single-stock dispatch from StockDetailScreen routed strictly through
@@ -1894,171 +1413,18 @@ class StockRepository(
         detail: StockDetailResponse,
         regime: String?,
         overlaySnapshot: String? = null
-    ): MuseDispatchResult = withContext(Dispatchers.IO) {
-        val cleanTicker = MuseSignalDispatcher.normalizeTicker(detail.ticker)
-        if (cleanTicker.isEmpty()) {
-            return@withContext MuseDispatchResult.Error("Kode ticker tidak valid.")
-        }
-        val settings = settingsDataStore.settingsFlow.first()
-        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
-            return@withContext MuseDispatchResult.StandaloneMode(
-                "Mode Standalone aktif. Kirim ke Muse membutuhkan Server saham-bot di Pengaturan."
-            )
-        }
-        if (settings.baseUrl.isBlank()) {
-            return@withContext MuseDispatchResult.NeedsConfiguration(
-                "Base URL server belum diatur di Pengaturan."
-            )
-        }
-
-        val serverScope = museServerScope(settings.baseUrl)
-        museDispatchMutex.withLock {
-            val prevLedger = MuseSignalDispatcher.parseLedgerJson(settingsDataStore.getMuseSentLedgerJson())
-            when (val decision = MuseSignalDispatcher.evaluateDetailDispatch(detail, prevLedger, serverScope = serverScope)) {
-                is MuseSignalDispatcher.DetailDedupDecision.AlreadySent -> {
-                    val sentLabel = MuseSignalDispatcher.formatWibDisplay(decision.entry.sentAtMillis)
-                    return@withLock MuseDispatchResult.AlreadySent(
-                        entry = decision.entry,
-                        message = "$cleanTicker sudah dikirim ke Muse ($sentLabel)."
-                    )
-                }
-                is MuseSignalDispatcher.DetailDedupDecision.Dispatch -> Unit
-            }
-
-            if (!isNetworkAvailable()) {
-                return@withLock MuseDispatchResult.Offline(
-                    "Perangkat sedang offline. Periksa koneksi internet Anda lalu coba lagi."
-                )
-            }
-
-            try {
-                val nowMillis = System.currentTimeMillis()
-                val req = MuseSignalDispatcher.buildRecordRequest(
-                    detail = detail,
-                    regime = regime,
-                    nowMillis = nowMillis
-                ).copy(overlaySnapshot = overlaySnapshot?.takeIf { it.isNotBlank() }?.take(2048))
-                val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-                val response = api.recordToTracker(req)
-                val nextLedger = MuseSignalDispatcher.updateLedger(
-                    previous = prevLedger,
-                    sentItems = listOf(req),
-                    nowMillis = nowMillis,
-                    serverScope = serverScope
-                )
-                settingsDataStore.saveMuseSentLedgerJson(MuseSignalDispatcher.serializeLedgerJson(nextLedger))
-                val savedKey = MuseSignalDispatcher.ledgerKey(cleanTicker, serverScope)
-                val savedEntry = nextLedger[savedKey] ?: MuseSignalDispatcher.SentEntry(
-                    verdict = MuseSignalDispatcher.normalizeVerdict(req.verdict),
-                    priceDate = MuseSignalDispatcher.normalizePriceDate(req.priceTime),
-                    sentAtMillis = nowMillis
-                )
-                val msg = response.message?.takeIf { it.isNotBlank() }
-                    ?: "$cleanTicker berhasil dikirim ke Muse."
-                MuseDispatchResult.Sent(entry = savedEntry, message = msg)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                MuseDispatchResult.Error(
-                    DynamicServerClient.toDiagnosticMessage(e).message
-                        ?: "Gagal mengirim sinyal $cleanTicker ke Muse."
-                )
-            }
-        }
-    }
+    ): MuseDispatchResult = dispatchDetailSignalToMuseImpl(detail, regime, overlaySnapshot)
 
     /**
      * Dispatch top 8 candidates by PowerScore (any verdict) plus all BUY verdicts outside top 8
      * to backend POST /api/tracker/record (header X-API-Key) for asynchronous Muse agent polling.
-     * Deduplicated against persisted on-device ledger (scoped per backend URL) so identical scans
-     * are never re-sent to the same backend, while switching servers dispatches fresh signals.
      */
     suspend fun syncScreenerSignalsToMuse(
         response: ScreenerResponse,
         fallbackRegime: String? = null
-    ): Int = withContext(Dispatchers.IO) {
-        if (response.items.isEmpty()) return@withContext 0
-        val settings = settingsDataStore.settingsFlow.first()
-        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO || settings.baseUrl.isBlank()) {
-            return@withContext 0
-        }
-        if (!isNetworkAvailable()) return@withContext 0
+    ): Int = syncScreenerSignalsToMuseImpl(response, fallbackRegime)
 
-        val serverScope = museServerScope(settings.baseUrl)
-        museDispatchMutex.withLock {
-            val candidates = MuseSignalDispatcher.selectCandidates(
-                items = response.items,
-                topN = MuseSignalDispatcher.DEFAULT_TOP_N
-            )
-            if (candidates.isEmpty()) return@withLock 0
-
-            val prevLedger = MuseSignalDispatcher.parseLedgerJson(settingsDataStore.getMuseSentLedgerJson())
-            val fallbackPriceTime = response.updatedAt?.trim()?.takeIf { it.isNotEmpty() }
-            val toSend = MuseSignalDispatcher.filterNewOrChanged(
-                candidates = candidates,
-                ledger = prevLedger,
-                fallbackPriceTime = fallbackPriceTime,
-                serverScope = serverScope
-            )
-            if (toSend.isEmpty()) return@withLock 0
-
-            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-            val effectiveRegime = response.regime?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackRegime
-            val nowMillis = System.currentTimeMillis()
-            val succeeded = mutableListOf<TrackerRecordRequest>()
-
-            for (item in toSend) {
-                val req = MuseSignalDispatcher.buildRecordRequest(
-                    item = item,
-                    regime = effectiveRegime,
-                    fallbackPriceTime = fallbackPriceTime,
-                    nowMillis = nowMillis
-                )
-                try {
-                    api.recordToTracker(req)
-                    succeeded.add(req)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    // Best-effort per item: leave unsent items out of ledger so next scan retries cleanly
-                }
-            }
-
-            if (succeeded.isNotEmpty()) {
-                val nextLedger = MuseSignalDispatcher.updateLedger(
-                    previous = prevLedger,
-                    sentItems = succeeded,
-                    nowMillis = nowMillis,
-                    serverScope = serverScope
-                )
-                settingsDataStore.saveMuseSentLedgerJson(MuseSignalDispatcher.serializeLedgerJson(nextLedger))
-            }
-            succeeded.size
-        }
-    }
-
-    suspend fun evaluateTracker(): Result<TrackerActionResponse> {
-        val settings = settingsDataStore.settingsFlow.first()
-        if (settings.dataSourceMode == DataSourceMode.STANDALONE_YAHOO) {
-            return Result.failure(
-                IllegalStateException("Mode Standalone aktif. Evaluasi Pelacak Akurasi membutuhkan Server saham-bot di Pengaturan.")
-            )
-        }
-        if (settings.baseUrl.isBlank()) {
-            return Result.failure(IllegalStateException("Base URL belum diatur di Pengaturan."))
-        }
-        if (!isNetworkAvailable()) {
-            return Result.failure(IllegalStateException("Perangkat sedang offline."))
-        }
-        return try {
-            val api = DynamicServerClient.getApi(settings.baseUrl, settings.apiKey)
-            Result.success(api.evaluateTracker())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Result.failure(DynamicServerClient.toDiagnosticMessage(e))
-        }
-    }
+    suspend fun evaluateTracker(): Result<TrackerActionResponse> = evaluateTrackerImpl()
 
     // --- Local Watchlist & Portfolio Actions ---
 
@@ -2385,7 +1751,7 @@ class StockRepository(
         cacheDao.clearDetailCache()
     }
 
-    private suspend fun refreshSyariahOverridesInMemory() {
+    internal suspend fun refreshSyariahOverridesInMemory() {
         val all = syariahOverrideDao.getAllOnce()
         IdxSyariahUniverse.applyOverrides(all.associate { it.ticker to it.isSyariah })
     }
@@ -2463,281 +1829,11 @@ class StockRepository(
 
     // --- Local Backup & Restore (SAF JSON & CSV) ---
 
-    suspend fun exportBackupJson(uri: Uri): Result<BackupRestoreSummary> = withContext(Dispatchers.IO) {
-        val watchlist = watchlistDao.getAllOnce()
-        val positions = portfolioDao.getAllOnce()
-        val realized = realizedTradeDao.getAllOnce()
-        val dividends = dividendDao.getAllOnce()
-        val alerts = priceAlertDao.getAllOnce()
-        val overrides = syariahOverrideDao.getAllOnce()
-        val currentSettings = BackupAppSettings.fromUserSettings(settingsDataStore.settingsFlow.first())
-        val json = LocalBackupManager.buildJsonBackup(
-            watchlist = watchlist,
-            positions = positions,
-            realizedTrades = realized,
-            alerts = alerts,
-            dividends = dividends,
-            syariahOverrides = overrides,
-            settings = currentSettings
-        )
-        LocalBackupManager.writeTextToUri(context, uri, json).map {
-            BackupRestoreSummary(
-                watchlistCount = watchlist.size,
-                positionsCount = positions.size,
-                realizedCount = realized.size,
-                alertsCount = alerts.size,
-                dividendsCount = dividends.size,
-                syariahOverridesCount = overrides.size,
-                settingsRestored = true
-            )
-        }
-    }
+    suspend fun exportBackupJson(uri: Uri): Result<BackupRestoreSummary> = exportBackupJsonImpl(uri)
 
-    suspend fun exportPortfolioCsv(uri: Uri): Result<Int> {
-        val positions = portfolioDao.getAllOnce()
-        val realized = realizedTradeDao.getAllOnce()
-        val dividends = dividendDao.getAllOnce()
-        val csv = LocalBackupManager.buildPortfolioCsv(positions, realized, dividends)
-        return LocalBackupManager.writeTextToUri(context, uri, csv).map {
-            positions.size + realized.size + dividends.size
-        }
-    }
+    suspend fun exportPortfolioCsv(uri: Uri): Result<Int> = exportPortfolioCsvImpl(uri)
 
-    suspend fun importBackupJson(uri: Uri): Result<BackupRestoreSummary> = withContext(Dispatchers.IO) {
-        val readResult = LocalBackupManager.readTextFromUri(context, uri)
-        val rawJson = readResult.getOrElse { return@withContext Result.failure(it) }
-        runSuspendCatching {
-            val payload = LocalBackupManager.parseJsonBackup(rawJson)
-            val fallbackDate = BeiPricing.currentWibDateIso()
-
-            var importedWatchlist = 0
-            var importedPositions = 0
-            var importedRealized = 0
-            var importedAlerts = 0
-            var importedDividends = 0
-            var importedOverrides = 0
-
-            database.withTransaction {
-                payload.watchlist.forEach { w ->
-                    val cleanTicker = w.ticker.uppercase().trim().removeSuffix(".JK")
-                    if (cleanTicker.length !in 2..12) return@forEach
-                    watchlistDao.upsert(
-                        WatchlistEntity(
-                            ticker = cleanTicker,
-                            name = w.name.trim().ifBlank { cleanTicker }.take(140),
-                            isSyariah = w.isSyariah,
-                            lastPrice = w.lastPrice?.takeIf { it.isFinite() && it >= 0.0 },
-                            changePercent = w.changePercent?.takeIf { it.isFinite() }?.coerceIn(-100.0, 1000.0),
-                            verdict = w.verdict?.take(40),
-                            powerScore = w.powerScore?.coerceIn(-100, 100),
-                            asOf = w.asOf?.take(40),
-                            addedAt = w.addedAt.coerceAtLeast(0L)
-                        )
-                    )
-                    importedWatchlist++
-                }
-
-                val existingPosKeys = portfolioDao.getAllOnce()
-                    .map { "${it.ticker}_${it.status}_${it.lots}_${it.entryPrice}_${it.createdAt}" }
-                    .toHashSet()
-                payload.portfolioPositions.forEach { p ->
-                    val cleanTicker = p.ticker.uppercase().trim().removeSuffix(".JK")
-                    if (cleanTicker.length !in 2..12 || p.lots <= 0 || !p.entryPrice.isFinite() || p.entryPrice <= 0.0) {
-                        return@forEach
-                    }
-                    val normStatus = if (p.status.equals("OPEN", ignoreCase = true)) "OPEN" else "MATCHED"
-                    val normValidity = if (p.orderValidity.equals("DAY", ignoreCase = true)) "DAY" else "GTC"
-                    val safeLots = p.lots.coerceIn(1, 10_000_000)
-                    val safeCreatedAt = p.createdAt.coerceAtLeast(0L)
-                    val key = "${cleanTicker}_${normStatus}_${safeLots}_${p.entryPrice}_$safeCreatedAt"
-                    if (existingPosKeys.add(key)) {
-                        portfolioDao.insert(
-                            PortfolioPositionEntity(
-                                ticker = cleanTicker,
-                                name = p.name.trim().ifBlank { cleanTicker }.take(140),
-                                isSyariah = p.isSyariah,
-                                status = normStatus,
-                                orderValidity = normValidity,
-                                lots = safeLots,
-                                entryPrice = p.entryPrice,
-                                stopLoss = p.stopLoss.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
-                                takeProfit1 = p.takeProfit1.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
-                                orderDateWib = p.orderDateWib.trim().takeIf { it.length >= 8 }?.take(24) ?: fallbackDate,
-                                lastPrice = p.lastPrice?.takeIf { it.isFinite() && it >= 0.0 },
-                                notes = p.notes.take(400),
-                                createdAt = safeCreatedAt
-                            )
-                        )
-                        importedPositions++
-                    }
-                }
-
-                val existingRealizedKeys = realizedTradeDao.getAllOnce()
-                    .map { "${it.ticker}_${it.lots}_${it.entryPrice}_${it.exitPrice}_${it.closedAt}" }
-                    .toHashSet()
-                payload.realizedTrades.forEach { t ->
-                    val cleanTicker = t.ticker.uppercase().trim().removeSuffix(".JK")
-                    if (cleanTicker.length !in 2..12 ||
-                        t.lots <= 0 ||
-                        !t.entryPrice.isFinite() || t.entryPrice <= 0.0 ||
-                        !t.exitPrice.isFinite() || t.exitPrice <= 0.0
-                    ) {
-                        return@forEach
-                    }
-                    val safeLots = t.lots.coerceIn(1, 10_000_000)
-                    val safeClosedAt = t.closedAt.coerceAtLeast(0L)
-                    val key = "${cleanTicker}_${safeLots}_${t.entryPrice}_${t.exitPrice}_$safeClosedAt"
-                    if (existingRealizedKeys.add(key)) {
-                        realizedTradeDao.insert(
-                            RealizedTradeEntity(
-                                ticker = cleanTicker,
-                                name = t.name.trim().ifBlank { cleanTicker }.take(140),
-                                isSyariah = t.isSyariah,
-                                lots = safeLots,
-                                entryPrice = t.entryPrice,
-                                exitPrice = t.exitPrice,
-                                buyCostIdr = t.buyCostIdr.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
-                                sellProceedsNetIdr = t.sellProceedsNetIdr.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
-                                realizedPnlIdr = t.realizedPnlIdr.takeIf { it.isFinite() } ?: 0.0,
-                                realizedPnlPct = t.realizedPnlPct.takeIf { it.isFinite() } ?: 0.0,
-                                buyDateWib = t.buyDateWib.trim().takeIf { it.length >= 8 }?.take(24) ?: fallbackDate,
-                                sellDateWib = t.sellDateWib.trim().takeIf { it.length >= 8 }?.take(24) ?: fallbackDate,
-                                notes = t.notes.take(400),
-                                closedAt = safeClosedAt,
-                                signalPrice = t.signalPrice?.takeIf { it.isFinite() && it > 0.0 },
-                                slippagePct = t.slippagePct?.takeIf { it.isFinite() },
-                                maePct = t.maePct?.takeIf { it.isFinite() },
-                                mfePct = t.mfePct?.takeIf { it.isFinite() },
-                                rMultiple = t.rMultiple?.takeIf { it.isFinite() },
-                                alphaVsIhsgPct = t.alphaVsIhsgPct?.takeIf { it.isFinite() },
-                                initialStopLoss = t.initialStopLoss?.takeIf { it.isFinite() && it > 0.0 },
-                                thesisSummary = t.thesisSummary.take(240)
-                            )
-                        )
-                        importedRealized++
-                    }
-                }
-
-                val existingAlertKeys = priceAlertDao.getAllOnce()
-                    .map { "${it.ticker}_${it.condition}_${it.targetPrice}_${it.createdAt}" }
-                    .toHashSet()
-                payload.priceAlerts.forEach { a ->
-                    val cleanTicker = a.ticker.uppercase().trim().removeSuffix(".JK")
-                    if (cleanTicker.length !in 2..12 || !a.targetPrice.isFinite() || a.targetPrice <= 0.0) {
-                        return@forEach
-                    }
-                    val normCondition = if (a.condition.equals("BELOW", ignoreCase = true)) "BELOW" else "ABOVE"
-                    val safeCreatedAt = a.createdAt.coerceAtLeast(0L)
-                    val key = "${cleanTicker}_${normCondition}_${a.targetPrice}_$safeCreatedAt"
-                    if (existingAlertKeys.add(key)) {
-                        priceAlertDao.insert(
-                            PriceAlertEntity(
-                                ticker = cleanTicker,
-                                stockName = a.stockName.trim().ifBlank { cleanTicker }.take(140),
-                                condition = normCondition,
-                                targetPrice = a.targetPrice,
-                                isActive = a.isActive,
-                                triggeredAt = a.triggeredAt?.takeIf { it >= 0L },
-                                triggeredPrice = a.triggeredPrice?.takeIf { it.isFinite() && it >= 0.0 },
-                                notes = a.notes.take(400),
-                                createdAt = safeCreatedAt,
-                                alertType = a.alertType.ifBlank { "PRICE_TARGET" },
-                                lastKnownState = a.lastKnownState
-                            )
-                        )
-                        importedAlerts++
-                    }
-                }
-
-                val existingDivKeys = dividendDao.getAllOnce()
-                    .map { "${it.ticker}_${it.lots}_${it.dividendPerShare}_${it.payDateWib}_${it.recordedAt}" }
-                    .toHashSet()
-                payload.dividends.forEach { d ->
-                    val cleanTicker = d.ticker.uppercase().trim().removeSuffix(".JK")
-                    if (cleanTicker.length !in 2..12 ||
-                        d.lots <= 0 ||
-                        !d.dividendPerShare.isFinite() || d.dividendPerShare <= 0.0
-                    ) {
-                        return@forEach
-                    }
-                    val safeLots = d.lots.coerceIn(1, 10_000_000)
-                    val safePayDate = d.payDateWib.trim().takeIf { it.length >= 8 }?.take(24) ?: fallbackDate
-                    val safeRecordedAt = d.recordedAt.coerceAtLeast(0L)
-                    val key = "${cleanTicker}_${safeLots}_${d.dividendPerShare}_${safePayDate}_$safeRecordedAt"
-                    if (existingDivKeys.add(key)) {
-                        dividendDao.insert(
-                            DividendEntity(
-                                ticker = cleanTicker,
-                                name = d.name.trim().ifBlank { cleanTicker }.take(140),
-                                lots = safeLots,
-                                dividendPerShare = d.dividendPerShare,
-                                grossAmountIdr = d.grossAmountIdr.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
-                                taxPct = d.taxPct.takeIf { it.isFinite() }?.coerceIn(0.0, 50.0) ?: 0.0,
-                                netAmountIdr = d.netAmountIdr.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0,
-                                payDateWib = safePayDate,
-                                notes = d.notes.take(400),
-                                recordedAt = safeRecordedAt
-                            )
-                        )
-                        importedDividends++
-                    }
-                }
-
-                payload.syariahOverrides.forEach { o ->
-                    val cleanTicker = o.ticker.uppercase().trim().removeSuffix(".JK")
-                    if (cleanTicker.length !in 2..12) return@forEach
-                    syariahOverrideDao.upsert(
-                        SyariahOverrideEntity(
-                            ticker = cleanTicker,
-                            isSyariah = o.isSyariah,
-                            desPeriod = o.desPeriod.trim().ifBlank { "DES OJK Kustom" }.take(60),
-                            notes = o.notes.take(300),
-                            updatedAt = o.updatedAt.coerceAtLeast(0L)
-                        )
-                    )
-                    importedOverrides++
-                }
-            }
-            if (importedOverrides > 0) {
-                refreshSyariahOverridesInMemory()
-                cacheDao.clearScreenerCache()
-                cacheDao.clearDetailCache()
-            }
-
-            var settingsRestored = false
-            payload.settings?.let { backupSettings ->
-                val effectiveSettings = if (backupSettings.apiKey.isBlank()) {
-                    val existingApiKey = settingsDataStore.settingsFlow.first().apiKey
-                    backupSettings.copy(apiKey = existingApiKey)
-                } else {
-                    backupSettings
-                }
-                settingsDataStore.restoreSettings(effectiveSettings)
-                val restoredSettings = settingsDataStore.settingsFlow.first()
-                DynamicServerClient.configureFailover(
-                    restoredSettings.backupBaseUrl,
-                    restoredSettings.backupApiKey
-                )
-                runSuspendCatching {
-                    PriceAlertWorkScheduler.syncSchedule(context, restoredSettings.backgroundAlertsEnabled)
-                    MarketAutomationScheduler.syncAll(context, restoredSettings)
-                    StockbitKeepAliveScheduler.syncSchedule(context, restoredSettings)
-                }
-                settingsRestored = true
-            }
-
-            SahamBotWidgetProvider.requestUpdate(context)
-            BackupRestoreSummary(
-                watchlistCount = importedWatchlist,
-                positionsCount = importedPositions,
-                realizedCount = importedRealized,
-                alertsCount = importedAlerts,
-                dividendsCount = importedDividends,
-                syariahOverridesCount = importedOverrides,
-                settingsRestored = settingsRestored
-            )
-        }
-    }
+    suspend fun importBackupJson(uri: Uri): Result<BackupRestoreSummary> = importBackupJsonImpl(uri)
 
     suspend fun clearAllCaches() {
         cachedIhsgBars = emptyList()
@@ -2755,196 +1851,20 @@ class StockRepository(
         cacheDao.clearRegimeCache()
     }
 
-    // --- Local Room Backtest Simulations ---
+    // --- Local Room Backtest Simulations (implemented in StockRepositoryBacktestAndAlerts.kt) ---
 
     suspend fun runAndPersistBacktest(
         rawTicker: String,
         profile: TradingProfile
-    ): Result<BacktestRunEntity> = withContext(Dispatchers.IO) {
-        val ticker = rawTicker.uppercase().trim().removeSuffix(".JK")
-        if (ticker.length < 3) {
-            return@withContext Result.failure(IllegalArgumentException("Kode saham tidak valid (cth: BRIS, TLKM)."))
-        }
-        if (!isNetworkAvailable()) {
-            return@withContext Result.failure(IllegalStateException("Perangkat offline — koneksi internet diperlukan untuk mengunduh data historis 2 tahun."))
-        }
-        try {
-            val symbol = YahooFinanceClient.toYahooIdxSymbol(ticker)
-            val payload = YahooFinanceClient.fetchHistoricalOhlcv(
-                symbol = symbol,
-                range = "2y",
-                interval = "1d"
-            )
-            val dailyBars = YahooFinanceMapper.toRawBars(payload.candles)
-            if (dailyBars.size < 75) {
-                return@withContext Result.failure(IllegalStateException("Data historis $ticker terlalu pendek (${dailyBars.size} hari bursa, minimal 75 hari)."))
-            }
-
-            val sim = withContext(Dispatchers.Default) {
-                LocalAnalyticsEngine.runDetailedWalkForwardBacktest(dailyBars, profile)
-            }
-            val now = System.currentTimeMillis()
-            val runId = "${ticker}_${profile.name}_$now"
-            val summary = sim.summary
-
-            val runEntity = BacktestRunEntity(
-                runId = runId,
-                ticker = ticker,
-                strategyProfile = profile.name,
-                sampleDays = summary.sampleDays,
-                totalTrades = summary.totalTrades,
-                wins = summary.wins,
-                losses = summary.losses,
-                winRatePct = summary.winRatePct ?: 0.0,
-                profitFactor = summary.profitFactor ?: 0.0,
-                avgReturnNetPct = summary.avgReturnNetPct ?: 0.0,
-                cumulativeReturnPct = summary.cumulativeReturnPct ?: 0.0,
-                maxDrawdownPct = summary.maxDrawdownPct ?: 0.0,
-                expectancyPct = summary.expectancyPct ?: 0.0,
-                createdAt = now
-            )
-
-            val tradeEntities = sim.trades.map { t ->
-                BacktestTradeEntity(
-                    runId = runId,
-                    ticker = ticker,
-                    strategyProfile = profile.name,
-                    entryDate = t.entryDate,
-                    exitDate = t.exitDate,
-                    entryPrice = t.entryPrice,
-                    stopLossPrice = t.stopLossPrice,
-                    takeProfitPrice = t.takeProfitPrice,
-                    exitPrice = t.exitPrice,
-                    exitReason = t.exitReason,
-                    holdingDays = t.holdingDays,
-                    netReturnPct = t.netReturnPct,
-                    isWin = t.isWin,
-                    createdAt = now
-                )
-            }
-
-            // Replace prior simulation for the same ticker + strategy so aggregate metrics stay accurate
-            database.withTransaction {
-                backtestDao.deleteTradesForTickerAndStrategy(ticker, profile.name)
-                backtestDao.deleteRunsForTickerAndStrategy(ticker, profile.name)
-                backtestDao.insertRun(runEntity)
-                if (tradeEntities.isNotEmpty()) {
-                    backtestDao.insertTrades(tradeEntities)
-                }
-            }
-            Result.success(runEntity)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Result.failure(
-                IllegalStateException(e.message ?: "Gagal menjalankan simulasi backtest untuk $ticker.", e)
-            )
-        }
-    }
+    ): Result<BacktestRunEntity> = runAndPersistBacktestImpl(rawTicker, profile)
 
     suspend fun runAndPersistBacktestAllProfiles(
         rawTicker: String
-    ): Result<List<BacktestRunEntity>> = withContext(Dispatchers.IO) {
-        val ticker = rawTicker.uppercase().trim().removeSuffix(".JK")
-        if (ticker.length < 3) {
-            return@withContext Result.failure(IllegalArgumentException("Kode saham tidak valid (cth: BRIS, TLKM)."))
-        }
-        if (!isNetworkAvailable()) {
-            return@withContext Result.failure(IllegalStateException("Perangkat offline — koneksi internet diperlukan untuk mengunduh data historis 2 tahun."))
-        }
-        try {
-            val symbol = YahooFinanceClient.toYahooIdxSymbol(ticker)
-            val payload = YahooFinanceClient.fetchHistoricalOhlcv(
-                symbol = symbol,
-                range = "2y",
-                interval = "1d"
-            )
-            val dailyBars = YahooFinanceMapper.toRawBars(payload.candles)
-            if (dailyBars.size < 75) {
-                return@withContext Result.failure(IllegalStateException("Data historis $ticker terlalu pendek (${dailyBars.size} hari bursa, minimal 75 hari)."))
-            }
+    ): Result<List<BacktestRunEntity>> = runAndPersistBacktestAllProfilesImpl(rawTicker)
 
-            val baseNow = System.currentTimeMillis()
-            val pendingWrites = withContext(Dispatchers.Default) {
-                TradingProfile.entries.mapIndexed { idx, profile ->
-                    val sim = LocalAnalyticsEngine.runDetailedWalkForwardBacktest(dailyBars, profile)
-                val now = baseNow + idx
-                val runId = "${ticker}_${profile.name}_$now"
-                val summary = sim.summary
+    suspend fun deleteBacktestRun(runId: String) = deleteBacktestRunImpl(runId)
 
-                val runEntity = BacktestRunEntity(
-                    runId = runId,
-                    ticker = ticker,
-                    strategyProfile = profile.name,
-                    sampleDays = summary.sampleDays,
-                    totalTrades = summary.totalTrades,
-                    wins = summary.wins,
-                    losses = summary.losses,
-                    winRatePct = summary.winRatePct ?: 0.0,
-                    profitFactor = summary.profitFactor ?: 0.0,
-                    avgReturnNetPct = summary.avgReturnNetPct ?: 0.0,
-                    cumulativeReturnPct = summary.cumulativeReturnPct ?: 0.0,
-                    maxDrawdownPct = summary.maxDrawdownPct ?: 0.0,
-                    expectancyPct = summary.expectancyPct ?: 0.0,
-                    createdAt = now
-                )
-
-                val tradeEntities = sim.trades.map { t ->
-                    BacktestTradeEntity(
-                        runId = runId,
-                        ticker = ticker,
-                        strategyProfile = profile.name,
-                        entryDate = t.entryDate,
-                        exitDate = t.exitDate,
-                        entryPrice = t.entryPrice,
-                        stopLossPrice = t.stopLossPrice,
-                        takeProfitPrice = t.takeProfitPrice,
-                        exitPrice = t.exitPrice,
-                        exitReason = t.exitReason,
-                        holdingDays = t.holdingDays,
-                        netReturnPct = t.netReturnPct,
-                        isWin = t.isWin,
-                        createdAt = now
-                    )
-                }
-
-                    Triple(profile, runEntity, tradeEntities)
-                }
-            }
-
-            database.withTransaction {
-                pendingWrites.forEach { (profile, runEntity, tradeEntities) ->
-                    backtestDao.deleteTradesForTickerAndStrategy(ticker, profile.name)
-                    backtestDao.deleteRunsForTickerAndStrategy(ticker, profile.name)
-                    backtestDao.insertRun(runEntity)
-                    if (tradeEntities.isNotEmpty()) {
-                        backtestDao.insertTrades(tradeEntities)
-                    }
-                }
-            }
-            Result.success(pendingWrites.map { it.second })
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Result.failure(
-                IllegalStateException(e.message ?: "Gagal menjalankan perbandingan 3 profil untuk $ticker.", e)
-            )
-        }
-    }
-
-    suspend fun deleteBacktestRun(runId: String) {
-        database.withTransaction {
-            backtestDao.deleteTradesByRunId(runId)
-            backtestDao.deleteRunById(runId)
-        }
-    }
-
-    suspend fun clearStrategyBacktests(profile: TradingProfile) {
-        database.withTransaction {
-            backtestDao.clearTradesForStrategy(profile.name)
-            backtestDao.clearRunsForStrategy(profile.name)
-        }
-    }
+    suspend fun clearStrategyBacktests(profile: TradingProfile) = clearStrategyBacktestsImpl(profile)
 
     // --- Local Price Alerts (Room + Live Yahoo Finance Evaluation + Notifications) ---
 
@@ -2954,46 +1874,11 @@ class StockRepository(
         condition: String,
         targetPrice: Double,
         notes: String = ""
-    ): Long {
-        val cleanTicker = rawTicker.uppercase().trim().removeSuffix(".JK")
-        val normalizedCond = if (condition.equals("BELOW", ignoreCase = true)) "BELOW" else "ABOVE"
-        val entity = PriceAlertEntity(
-            ticker = cleanTicker,
-            stockName = stockName.ifBlank { cleanTicker },
-            condition = normalizedCond,
-            targetPrice = targetPrice,
-            isActive = true,
-            notes = notes.trim()
-        )
-        return priceAlertDao.insert(entity)
-    }
+    ): Long = createPriceAlertImpl(rawTicker, stockName, condition, targetPrice, notes)
 
-    suspend fun togglePriceAlert(id: Long, active: Boolean) {
-        if (active) {
-            val existing = priceAlertDao.getById(id)
-            priceAlertDao.reactivate(id)
-            if (existing != null) {
-                val cleanTicker = existing.ticker.uppercase().trim().removeSuffix(".JK")
-                runSuspendCatching {
-                    database.alertStatusLogDao().deleteByKey("PRICE_TARGET_${cleanTicker}_$id")
-                }
-            }
-        } else {
-            priceAlertDao.setActive(id, false)
-        }
-    }
+    suspend fun togglePriceAlert(id: Long, active: Boolean) = togglePriceAlertImpl(id, active)
 
-    suspend fun deletePriceAlert(id: Long) {
-        val existing = priceAlertDao.getById(id)
-        priceAlertDao.deleteById(id)
-        if (existing != null) {
-            val cleanTicker = existing.ticker.uppercase().trim().removeSuffix(".JK")
-            runSuspendCatching {
-                database.alertStatusLogDao().deleteByKey("PRICE_TARGET_${cleanTicker}_$id")
-            }
-            recordAndTryCloudDelete(CloudSyncRepository.COL_PRICE_ALERTS, "al_${existing.ticker}_${existing.createdAt}")
-        }
-    }
+    suspend fun deletePriceAlert(id: Long) = deletePriceAlertImpl(id)
 
     suspend fun evaluatePriceAlertsWithSnapshots(priceMap: Map<String, Double>): List<PriceAlertEntity> =
         portfolioAlertEvaluator.evaluatePriceAlertsWithSnapshots(priceMap)

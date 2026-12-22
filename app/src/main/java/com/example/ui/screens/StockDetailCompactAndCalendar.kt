@@ -423,8 +423,10 @@ internal fun EventCalendarWibCard(
                                 }
                                 Text(
                                     text = flag.explanation,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -432,11 +434,15 @@ internal fun EventCalendarWibCard(
                 }
             }
 
-            Text(
-                text = risk.statusNote,
-                style = MaterialTheme.typography.labelSmall,
-                color = TextMuted
-            )
+            if (risk.statusNote.isNotBlank()) {
+                Text(
+                    text = risk.statusNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
                 }
             }
         }
@@ -526,17 +532,17 @@ internal fun DetailCompactSignalCard(
 
     val riskyBuySummary: String = when {
         tacticalCandidate != null -> {
-            "Beli Berisiko (${tacticalCandidate.lotScaleLabel}) • ${tacticalCandidate.regimeVetoReason.ifBlank { "Pakai batas rugi ketat." }}"
+            "Taktis (${tacticalCandidate.lotScaleLabel}) • ${tacticalCandidate.regimeVetoReason.ifBlank { "SL ketat" }}"
         }
         assistantDirective?.action == AssistantAction.BELI_TAKTIS -> {
-            assistantDirective.reasons.firstOrNull() ?: "Porsi kecil & batas rugi ketat."
+            assistantDirective.reasons.firstOrNull() ?: "Lot kecil & SL ketat"
         }
         hasRiskyBuySignal -> {
             buildList {
-                if (hasArbRisk) add("Risiko gap ARB")
+                if (hasArbRisk) add("Gap ARB")
                 if (isNonSyariahWarn) add("Non-Syariah")
                 addAll(allVetos.take(2))
-            }.joinToString(" • ").ifBlank { "Ada catatan risiko pada sinyal ini." }
+            }.joinToString(" • ").ifBlank { "Ada catatan risiko" }
         }
         else -> "Risiko Terjaga"
     }
@@ -627,7 +633,7 @@ internal fun DetailCompactSignalCard(
                 }
             }
 
-            // Compact 3-key-level strip (Entry / Stop Loss / Target)
+            // Compact 3-key-level strip (Entry / SL / TP1)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -641,7 +647,7 @@ internal fun DetailCompactSignalCard(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text("Area Beli", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text("Entry", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         Text(
                             text = BeiPricing.formatPriceIdr(entryPrice),
                             style = MetricValueStyle,
@@ -660,7 +666,7 @@ internal fun DetailCompactSignalCard(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text("Batas Rugi", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text("SL", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         Text(
                             text = slPrice?.let { BeiPricing.formatPriceIdr(it) } ?: "-",
                             style = MetricValueStyle,
@@ -679,7 +685,7 @@ internal fun DetailCompactSignalCard(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text("Target", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text("TP1", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         Text(
                             text = tp1Price?.let { BeiPricing.formatPriceIdr(it) } ?: "-",
                             style = MetricValueStyle,

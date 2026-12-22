@@ -117,4 +117,7 @@ interface SahamBotApi {
         @Query("date") date: String = "latest",
         @Query("limit") limit: Int = 10
     ): ShadowV2RankingsResponseDto
+
+    @GET("api/shadow-v2/promotion-readiness")
+    suspend fun getPostFreezeReadiness(): PostFreezeReadinessResponseDto
 }

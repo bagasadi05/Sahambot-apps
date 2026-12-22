@@ -1143,3 +1143,56 @@ data class ShadowV2RankingsResponseDto(
     val rankings: List<ShadowV2RankingItemDto> = emptyList()
 )
 
+@Immutable
+@JsonClass(generateAdapter = true)
+data class PostFreezeCheckDto(
+    val id: String = "",
+    val label: String = "",
+    val passed: Boolean = false,
+    val current: Double? = null,
+    val target: Double? = null,
+    val baseline: Double? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlV3WarehouseCoverageDto(
+    val brokerFlow: Int = 0,
+    val foreignFlow: Int = 0,
+    val marketExtremes: Int = 0,
+    val fundamentals: Int = 0,
+    val macro: Int = 0,
+    val newsSentiment: Int = 0,
+    val catalystAudits: Int = 0
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class MlV3ReadinessDto(
+    val status: String = "COLLECTING",
+    val readyToTrain: Boolean = false,
+    val minTradingDaysRequired: Int = 60,
+    val minFundamentalDaysRequired: Int = 30,
+    val minMatureSamplesRequired: Int = 500,
+    val estimatedTradingDaysRemaining: Int = 60,
+    val coverageDays: MlV3WarehouseCoverageDto? = null,
+    val matureMlShadowRows: Int = 0,
+    val featureCount: Int = 17,
+    val checkedAtWib: String? = null
+)
+
+@Immutable
+@JsonClass(generateAdapter = true)
+data class PostFreezeReadinessResponseDto(
+    val status: String = "OK",
+    val frozenV1Untouched: Boolean = true,
+    val readyForPostFreezePromotion: Boolean = false,
+    val recommendedExitStandard: String? = null,
+    val recommendedVetoPolicy: String? = null,
+    val recommendedPostFreezeActions: List<String> = emptyList(),
+    val promotionChecks: List<PostFreezeCheckDto> = emptyList(),
+    val mlV3WarehouseReadiness: MlV3ReadinessDto? = null,
+    val checkedAtWib: String? = null
+)
+
+

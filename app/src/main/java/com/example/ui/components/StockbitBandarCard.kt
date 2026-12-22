@@ -604,6 +604,27 @@ private fun BandarDetectorSection(
                             color = CoralBearish
                         )
                     }
+                    val bCnt = (bandar.totalBuyer ?: 0).coerceAtLeast(0)
+                    val sCnt = (bandar.totalSeller ?: 0).coerceAtLeast(0)
+                    val bsTotal = bCnt + sCnt
+                    if (bsTotal > 0) {
+                        val bFrac = (bCnt.toFloat() / bsTotal.toFloat()).coerceIn(0.04f, 0.96f)
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(CoralBearish.copy(alpha = 0.65f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(bFrac)
+                                    .fillMaxHeight()
+                                    .background(EmeraldBullish)
+                            )
+                        }
+                    }
                 }
             }
 

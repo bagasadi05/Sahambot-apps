@@ -1085,6 +1085,18 @@ internal fun ForensicQualityCard(
 
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            report.scorePct?.let { pct ->
+                val frac = (pct.toFloat() / 100f).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { frac },
+                    color = gradeAccent,
+                    trackColor = ElevatedNavy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                )
+            }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1126,7 +1138,7 @@ internal fun ForensicQualityCard(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
-                            text = "Memuat forensik...",
+                            text = "Memuat...",
                             style = MonoLabelSmallStyle,
                             color = TextMuted,
                             maxLines = 1,
@@ -1252,7 +1264,7 @@ internal fun ForensicQualityCard(
                                     text = check.note,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,
-                                    maxLines = 2,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -1298,7 +1310,7 @@ internal fun ForensicQualityCard(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            text = "Red Flag Forensik (${report.redFlags.size})",
+                            text = "Red Flag (${report.redFlags.size})",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = CoralBearish
@@ -1306,8 +1318,10 @@ internal fun ForensicQualityCard(
                         report.redFlags.take(3).forEach { flag ->
                             Text(
                                 text = "• $flag",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1316,17 +1330,23 @@ internal fun ForensicQualityCard(
 
             bandarOverlay?.avgPriceCautionNote?.takeIf { it.isNotBlank() }?.let { caution ->
                 Text(
-                    text = "Catatan Bandar: $caution",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = WarmAmber
+                    text = "Bandar: $caution",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WarmAmber,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Text(
-                text = report.explanation,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
-            )
+            if (report.explanation.isNotBlank()) {
+                Text(
+                    text = report.explanation,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
                 }
             }
         }

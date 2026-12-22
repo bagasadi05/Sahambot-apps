@@ -34,6 +34,10 @@ import com.example.data.local.DividendEntity
 import com.example.data.local.ExperienceMode
 import com.example.data.local.RealizedTradeEntity
 import com.example.data.remote.MlShadowRankingItemDto
+import com.example.data.remote.MlV3ReadinessDto
+import com.example.data.remote.MlV3WarehouseCoverageDto
+import com.example.data.remote.PostFreezeCheckDto
+import com.example.data.remote.PostFreezeReadinessResponseDto
 import com.example.data.local.PortfolioPositionEntity
 import com.example.data.remote.CandleDto
 import com.example.data.remote.CekDto
@@ -78,6 +82,7 @@ import com.example.domain.TacticalCandidate
 import com.example.domain.TacticalEvaluationSummary
 import com.example.ui.components.BuyPackageSubTab
 import com.example.ui.components.ExperienceModeSwitchStrip
+import com.example.ui.components.PostFreezeReadinessCard
 import com.example.ui.components.TerminalTopBar
 import com.example.ui.components.FourPanelProChart
 import com.example.ui.components.StockbitBandarCard
@@ -2767,5 +2772,82 @@ class ComposeUiSmokeTest {
             .assertIsDisplayed()
         composeRule.onNodeWithText("TP 58% · SL 26%", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("E[R] +0.54R", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun postFreezeReadinessCard_rendersPromotionGateChecksAndMlV3WarehouseBars() {
+        val sampleReadiness = PostFreezeReadinessResponseDto(
+            readyForPostFreezePromotion = false,
+            promotionChecks = listOf(
+                PostFreezeCheckDto(
+                    id = "v1_freeze_mature",
+                    label = "v1 Freeze Mature",
+                    passed = false,
+                    current = 120.0,
+                    target = 300.0
+                ),
+                PostFreezeCheckDto(
+                    id = "shadow_v2_sample_gate",
+                    label = "Shadow v2 Sample",
+                    passed = true,
+                    current = 42.0,
+                    target = 30.0
+                ),
+                PostFreezeCheckDto(
+                    id = "hybrid_beats_v1_rank_ic",
+                    label = "Hybrid IC > v1",
+                    passed = true,
+                    current = 0.085,
+                    target = 0.042
+                ),
+                PostFreezeCheckDto(
+                    id = "rule_v1_2_non_negative_ic",
+                    label = "Rule v1.2 IC >= 0",
+                    passed = false,
+                    current = -0.012,
+                    target = 0.0
+                )
+            ),
+            recommendedExitStandard = "hold_20d",
+            mlV3WarehouseReadiness = MlV3ReadinessDto(
+                readyToTrain = false,
+                featureCount = 46,
+                minTradingDaysRequired = 60,
+                minFundamentalDaysRequired = 30,
+                minMatureSamplesRequired = 500,
+                matureMlShadowRows = 180,
+                estimatedTradingDaysRemaining = 42,
+                coverageDays = MlV3WarehouseCoverageDto(
+                    brokerFlow = 18,
+                    foreignFlow = 16,
+                    marketExtremes = 22,
+                    fundamentals = 12
+                )
+            )
+        )
+
+        composeRule.setContent {
+            SahamBotTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PostFreezeReadinessCard(readiness = sampleReadiness)
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("research_post_freeze_readiness_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Gate Promosi (2/4)", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("TAHAP UJI", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("post_freeze_check_v1_freeze_mature").assertIsDisplayed()
+        composeRule.onNodeWithTag("post_freeze_check_shadow_v2_sample_gate").assertIsDisplayed()
+        composeRule.onNodeWithTag("ml_v3_readiness_badge")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("H-42 bursa", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Broker & Asing", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Sampel Matang", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 }

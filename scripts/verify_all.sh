@@ -1,13 +1,30 @@
 #!/usr/bin/env bash
-# Local verification gate (replacement for GitHub Actions CI).
+# Local verification & build gate (complete replacement for GitHub Actions CI).
 # Usage:
 #   ./scripts/verify_all.sh           # Backend compile + frozen-file guard + full backend tests
 #   ./scripts/verify_all.sh --android # Also runs ./gradlew testDebugUnitTest
+#   ./scripts/verify_all.sh --apk     # Also builds app-debug.apk locally
+#   ./scripts/verify_all.sh --all     # Runs backend tests + Android unit/UI tests + debug APK build
 
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
+
+RUN_ANDROID=false
+BUILD_APK=false
+for arg in "$@"; do
+  case "$arg" in
+    --android) RUN_ANDROID=true ;;
+    --apk) BUILD_APK=true ;;
+    --all) RUN_ANDROID=true; BUILD_APK=true ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      echo "Usage: $0 [--android] [--apk] [--all]" >&2
+      exit 2
+      ;;
+  esac
+done
 
 PYTHON_BIN="${PYTHON_BIN:-/home/antigravity/.venv-sahambot/bin/python}"
 if [[ ! -x "$PYTHON_BIN" ]]; then
@@ -35,9 +52,30 @@ echo "    OK: Python syntax clean."
 echo "==> [3/3] Running full backend test suite"
 (cd backend && "$PYTHON_BIN" -m unittest discover -s . -p "test_*.py")
 
-if [[ "${1:-}" == "--android" ]]; then
-  echo "==> [4/4] Running Android unit tests"
+if [[ "$RUN_ANDROID" == "true" ]]; then
+  echo "==> [Android] Running unit & Compose UI test suite"
   ./gradlew testDebugUnitTest --no-daemon
+fi
+
+if [[ "$BUILD_APK" == "true" ]]; then
+  echo "==> [APK] Building debug APK locally"
+  if [[ ! -f "$ROOT_DIR/debug.keystore" ]]; then
+    echo "    Generating local debug.keystore (gitignored)..."
+    keytool -genkeypair -v \
+      -keystore "$ROOT_DIR/debug.keystore" \
+      -storepass android \
+      -alias androiddebugkey \
+      -keypass android \
+      -keyalg RSA \
+      -keysize 2048 \
+      -validity 10000 \
+      -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+  fi
+  ./gradlew assembleDebug --no-daemon
+  APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+  if [[ -f "$APK_PATH" ]]; then
+    ls -lh "$APK_PATH"
+  fi
 fi
 
 echo "ALL CHECKS PASSED."

@@ -1,22 +1,31 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# SahamBot Pro (`v23.16` · `versionCode 56`)
 
-# Run and deploy your AI Studio app
+Native Android (Kotlin + Jetpack Compose Material 3) IDX/BEI stock screener, quantitative research hub, and AI trading assistant paired with a FastAPI Alpha Research backend deployed live on Fly.io (`https://sahambot-apps.fly.dev`).
 
-This contains everything you need to run your app locally.
+## Highlights
+- **Visual-First Compact UI**: High-density signal cards, Triple Barrier EV bars, proportional Bandarmology buyer/seller bars, Forensic Health progress gauges, and collapsible Research Hub telemetry.
+- **Live Quantitative Engine & Shadow v2**: Frozen `LIVE_EVAL_V1.1` benchmark paired with Shadow v2 4-engine comparison, ML Shadow v2.1 probabilistic rankings, and **Post-Freeze Promotion Gate + ML v3 60-Day Warehouse Readiness** (`GET /api/shadow-v2/promotion-readiness`).
+- **IDX / BEI Discipline**: Automatic BEI price tick fractions, ARA/ARB symmetry awareness, `exit_partial` 2-segment guidance, Syariah DES OJK universe (`242` tickers), and server-managed Stockbit Bandarmology auto-refresh.
+- **Dual-Mode Architecture**: Works standalone on-device or connected to the Fly.io backend with automatic failover.
 
-View your app in AI Studio: https://ai.studio/apps/f620d7a3-ae63-48e3-9c2e-85a7d2949741
+## Local Verification & Build (No GitHub Actions Required)
+Run the full local verification suite (frozen-file guard, Python backend unit tests, Android Robolectric/Compose UI unit tests, and debug APK assembly):
 
-## Run Locally
+```bash
+./scripts/verify_all.sh --all
+```
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+Other handy modes:
+- `./scripts/verify_all.sh` — Backend guard & unit tests only
+- `./scripts/verify_all.sh --android` — Backend + Android unit & Compose UI tests
+- `./scripts/verify_all.sh --apk` — Build debug APK (`app/build/outputs/apk/debug/app-debug.apk`) after running tests
 
+## Syncing Syariah Universe (DES OJK)
+```bash
+python3 scripts/sync_syariah_universe.py --source-file /path/to/des_ojk.csv --apply
+```
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
-7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
+## Android Studio Setup
+1. Open the repository in Android Studio (JDK 17+, Android SDK 36).
+2. For Release builds, supply your own `app/google-services.json` and release keystore (`KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_PASSWORD`).
+3. See [`HANDOFF.md`](HANDOFF.md) for engineering rules, frozen engine guardrails, and Fly.io deployment commands.

@@ -408,10 +408,10 @@ fun MlShadowProbabilisticCard(
                                 if (isNotEmpty()) append(" • ")
                                 append(String.format(Locale.US, "Size %.2fx", mult))
                             }
-                        }.ifBlank { "Model paralel terkalibrasi (tidak mengubah sinyal v1)" }
+                        }.ifBlank { "Model paralel 20H" }
                         Text(
                             text = sub,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -443,7 +443,7 @@ fun MlShadowProbabilisticCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Memuat skor probabilistik ML Shadow untuk $ticker...",
+                        text = "Memuat ML Shadow $ticker...",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -457,7 +457,7 @@ fun MlShadowProbabilisticCard(
                 if (shownDrivers.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Top-${shownDrivers.size} Faktor Penggerak",
+                            text = "Top-${shownDrivers.size} Penggerak",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             fontWeight = FontWeight.SemiBold
@@ -497,7 +497,7 @@ fun MlShadowProbabilisticCard(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Audit Katalis AI (Bull vs Bear)",
+                                text = "Audit Katalis AI",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                                 maxLines = 1,
@@ -539,9 +539,11 @@ fun MlShadowProbabilisticCard(
                             )
                         } else {
                             Text(
-                                text = "Audit debat Bull vs Bear menggabungkan berita emiten terbaru, arus asing/bandar Stockbit, makro, dan rezim IHSG secara objektif.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
+                                text = "Debat Bull vs Bear dari berita, bandar & makro.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Button(
                                 onClick = { onRunCatalystAudit(false) },
@@ -563,7 +565,7 @@ fun MlShadowProbabilisticCard(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Menganalisis Bull vs Bear...")
+                                    Text("Menganalisis...")
                                 } else {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
@@ -611,24 +613,26 @@ private fun MlShadowMetricsGrid(prediction: MlShadowPredictionDto) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         MlMetricPill(
-            label = "P(TopHalf 20H)",
+            label = "P(TopHalf)",
             value = String.format(Locale.US, "%.1f%%", prediction.beatIhsgProbPct),
             valueColor = probColor,
-            caption = "Terkalibrasi",
+            caption = "20H",
+            progressFrac = (prediction.beatIhsgProbPct / 100.0).toFloat().coerceIn(0f, 1f),
             modifier = Modifier.weight(1f)
         )
         MlMetricPill(
-            label = "Peringkat ML",
+            label = "Rank ML",
             value = String.format(Locale.US, "%.0f%%", prediction.csRankPct),
             valueColor = VioletPoc,
-            caption = "Persentil BEI",
+            caption = "BEI",
+            progressFrac = (prediction.csRankPct / 100.0).toFloat().coerceIn(0f, 1f),
             modifier = Modifier.weight(1f)
         )
         MlMetricPill(
             label = "Rentang 20H",
             value = "${formatSignedPct(q10)}..${formatSignedPct(q90)}",
             valueColor = TextPrimary,
-            caption = prediction.closeSl10Ref?.let { "SL Close ${formatIdrInteger(it)}" } ?: "Q10–Q90",
+            caption = prediction.closeSl10Ref?.let { "SL ${formatIdrInteger(it)}" } ?: "Q10–Q90",
             modifier = Modifier.weight(1.25f)
         )
     }
@@ -640,6 +644,7 @@ private fun MlMetricPill(
     value: String,
     valueColor: Color,
     caption: String,
+    progressFrac: Float? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -650,7 +655,7 @@ private fun MlMetricPill(
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = label,
@@ -666,6 +671,22 @@ private fun MlMetricPill(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (progressFrac != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(ElevatedNavy)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progressFrac.coerceIn(0.03f, 1f))
+                            .height(4.dp)
+                            .background(valueColor)
+                    )
+                }
+            }
             Text(
                 text = caption,
                 style = MaterialTheme.typography.labelSmall,
@@ -811,7 +832,7 @@ private fun CatalystAuditContent(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "Argumen Bull (Katalis Pendukung)",
+                            text = "Bull (${audit.bullPoints.size})",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = EmeraldBullish
@@ -820,8 +841,10 @@ private fun CatalystAuditContent(
                     audit.bullPoints.forEach { pt ->
                         Text(
                             text = "• $pt",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextPrimary
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -851,7 +874,7 @@ private fun CatalystAuditContent(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "Argumen Bear (Risiko & Sanggahan)",
+                            text = "Bear (${audit.bearPoints.size})",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = CoralBearish
@@ -860,8 +883,10 @@ private fun CatalystAuditContent(
                     audit.bearPoints.forEach { pt ->
                         Text(
                             text = "• $pt",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextPrimary
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -900,7 +925,7 @@ private fun CatalystAuditContent(
             border = BorderStroke(1.dp, HairlineBorder),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .heightIn(min = 46.dp)
                 .testTag("detail_refresh_catalyst_audit_button")
         ) {
             if (isRunning) {
@@ -910,7 +935,7 @@ private fun CatalystAuditContent(
                     modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Memperbarui Audit Katalis...", color = TextSecondary)
+                Text("Memperbarui...", color = TextSecondary)
             } else {
                 Icon(
                     imageVector = Icons.Rounded.Refresh,
@@ -919,7 +944,7 @@ private fun CatalystAuditContent(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Perbarui Audit Katalis AI", color = ElectricCyan)
+                Text("Perbarui Audit AI", color = ElectricCyan)
             }
         }
     }

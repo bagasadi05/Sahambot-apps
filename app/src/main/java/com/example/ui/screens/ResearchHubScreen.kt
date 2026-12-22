@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -87,6 +88,7 @@ import com.example.data.remote.AlphaLiveProgressDto
 import com.example.data.remote.AlphaWarehouseStatusDto
 import com.example.data.remote.DynamicServerClient
 import com.example.data.remote.MlShadowReportDto
+import com.example.data.remote.PostFreezeReadinessResponseDto
 import com.example.data.remote.ShadowV2RankingsResponseDto
 import com.example.data.remote.ShadowV2ReportDto
 import com.example.data.remote.StockbitCronSessionStatusDto
@@ -105,6 +107,7 @@ import com.example.domain.GlossaryEntry
 import com.example.domain.LiveScorecardSummary
 import com.example.domain.WalkForwardBacktestResult
 import com.example.ui.components.MiniExposureArcGauge
+import com.example.ui.components.PostFreezeReadinessCard
 import com.example.ui.components.ShadowV2HeadToHeadCard
 import com.example.ui.components.WalkForwardPortfolioBacktestSection
 import com.example.ui.theme.AmberSurface
@@ -1016,6 +1019,7 @@ private data class AlphaDashboardBundle(
     val shadowV2Report: ShadowV2ReportDto? = null,
     val shadowV2HybridRankings: ShadowV2RankingsResponseDto? = null,
     val shadowV2RuleRankings: ShadowV2RankingsResponseDto? = null,
+    val postFreezeReadiness: PostFreezeReadinessResponseDto? = null,
     val statusNote: String? = null
 )
 
@@ -1033,6 +1037,7 @@ private fun AlphaEngineLiveEvaluationCard(
     var shadowV2Report by remember { mutableStateOf<ShadowV2ReportDto?>(null) }
     var shadowV2HybridRankings by remember { mutableStateOf<ShadowV2RankingsResponseDto?>(null) }
     var shadowV2RuleRankings by remember { mutableStateOf<ShadowV2RankingsResponseDto?>(null) }
+    var postFreezeReadiness by remember { mutableStateOf<PostFreezeReadinessResponseDto?>(null) }
     var isFetching by remember { mutableStateOf(false) }
     var statusNote by remember { mutableStateOf<String?>(null) }
 
@@ -1117,17 +1122,28 @@ private fun AlphaEngineLiveEvaluationCard(
                                 Result.failure<ShadowV2RankingsResponseDto>(e)
                             }
                         }
+                        val pfDeferred = async {
+                            try {
+                                Result.success(api.getPostFreezeReadiness())
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Throwable) {
+                                Result.failure<PostFreezeReadinessResponseDto>(e)
+                            }
+                        }
                         val progRes = progDeferred.await()
                         val whRes = whDeferred.await()
                         val mlRes = mlDeferred.await()
                         val s2RepRes = s2ReportDeferred.await()
                         val s2HybRes = s2HybridDeferred.await()
                         val s2RuleRes = s2RuleDeferred.await()
+                        val pfRes = pfDeferred.await()
                         val p = progRes.getOrNull()
                         val w = whRes.getOrNull()
                         val m = mlRes.getOrNull()
                         val s2 = s2RepRes.getOrNull()
-                        val msg = if (p == null && w == null && m == null && s2 == null) {
+                        val pf = pfRes.getOrNull()
+                        val msg = if (p == null && w == null && m == null && s2 == null && pf == null) {
                             val err = progRes.exceptionOrNull()
                             val detail = err?.localizedMessage?.takeIf { it.isNotBlank() }
                                 ?: err?.javaClass?.simpleName
@@ -1146,6 +1162,7 @@ private fun AlphaEngineLiveEvaluationCard(
                             shadowV2Report = s2,
                             shadowV2HybridRankings = s2HybRes.getOrNull(),
                             shadowV2RuleRankings = s2RuleRes.getOrNull(),
+                            postFreezeReadiness = pf,
                             statusNote = msg
                         )
                     }
@@ -1157,6 +1174,7 @@ private fun AlphaEngineLiveEvaluationCard(
             shadowV2Report = bundle.shadowV2Report
             shadowV2HybridRankings = bundle.shadowV2HybridRankings
             shadowV2RuleRankings = bundle.shadowV2RuleRankings
+            postFreezeReadiness = bundle.postFreezeReadiness
             statusNote = bundle.statusNote
         } finally {
             isFetching = false
@@ -1523,6 +1541,31 @@ private fun AlphaEngineLiveEvaluationCard(
                     hybridRankings = shadowV2HybridRankings,
                     ruleV12Rankings = shadowV2RuleRankings
                 )
+            }
+        }
+
+        // 5) Post-Freeze Promotion Gate & ML v3 60-Day Warehouse Readiness Card (Collapsed by default)
+        postFreezeReadiness?.let { readiness ->
+            val passedCount = readiness.promotionChecks.count { it.passed }
+            val totalChecks = readiness.promotionChecks.size.coerceAtLeast(1)
+            val remDays = readiness.mlV3WarehouseReadiness?.estimatedTradingDaysRemaining
+            val badge = when {
+                readiness.readyForPostFreezePromotion -> "SIAP"
+                remDays != null -> "$passedCount/$totalChecks · H-$remDays"
+                else -> "$passedCount/$totalChecks"
+            }
+            com.example.ui.components.CollapsibleSectionCard(
+                title = "Post-Freeze & ML v3",
+                subtitle = null,
+                icon = Icons.Rounded.Verified,
+                badgeText = badge,
+                badgeColor = if (readiness.readyForPostFreezePromotion) EmeraldBullish else ElectricCyan,
+                iconTint = if (readiness.readyForPostFreezePromotion) EmeraldBullish else ElectricCyan,
+                initiallyExpanded = false,
+                saveKey = "research_post_freeze_collapsible",
+                headerTestTag = "research_post_freeze_collapsible_header"
+            ) {
+                PostFreezeReadinessCard(readiness = readiness)
             }
         }
     }
