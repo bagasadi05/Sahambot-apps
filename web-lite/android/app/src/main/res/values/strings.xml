@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SahamBot Lite</string>
+    <string name="title_activity_main">SahamBot Lite</string>
+    <string name="package_name">com.aistudio.sahambot.lite</string>
+    <string name="custom_url_scheme">com.aistudio.sahambot.lite</string>
+</resources>

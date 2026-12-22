@@ -35,4 +35,9 @@ backend/.env
 .antigravity/
 backups/
 *.db.gz
+web-lite/node_modules/
+web-lite/dist/
+web-lite/android/.gradle/
+web-lite/android/app/build/
+
 

@@ -25,6 +25,16 @@ Other handy modes:
 python3 scripts/sync_syariah_universe.py --source-file /path/to/des_ojk.csv --apply
 ```
 
+## SahamBot Lite (`web-lite/` — Svelte 5 PWA + 4 MB Capacitor APK)
+Ultra-lightweight, full-visual, minimal-text frontend connected directly to Fly.io (`https://sahambot-apps.fly.dev`) with IndexedDB offline cache and v23.16-compatible JSON backup:
+
+```bash
+# Run Svelte/TS check + Vitest + PWA production build (~107 KB gzipped)
+./scripts/verify_lite.sh
+# Also sync Capacitor & assemble 4.0 MB Android Debug APK locally
+./scripts/verify_lite.sh --apk
+```
+
 ## Android Studio Setup
 1. Open the repository in Android Studio (JDK 17+, Android SDK 36).
 2. For Release builds, supply your own `app/google-services.json` and release keystore (`KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_PASSWORD`).
