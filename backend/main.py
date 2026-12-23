@@ -27,9 +27,11 @@ try:
 except ImportError:  # pragma: no cover - Windows fallback
     fcntl = None  # type: ignore[assignment]
 
+from pathlib import Path
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 import pydantic
 from pydantic import BaseModel, Field
 
@@ -709,11 +711,19 @@ def create_app(
     if "lifespan" not in fastapi_kwargs:
         app.router.lifespan_context = lifespan
 
-    cors_origins = [
-        o.strip()
-        for o in os.getenv("CORS_ALLOW_ORIGINS", "").split(",")
-        if o.strip() and o.strip() != "*"
-    ]
+    cors_origins = list(
+        dict.fromkeys(
+            [
+                "https://localhost",
+                "capacitor://localhost",
+                *(
+                    o.strip()
+                    for o in os.getenv("CORS_ALLOW_ORIGINS", "").split(",")
+                    if o.strip() and o.strip() != "*"
+                ),
+            ]
+        )
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -1262,6 +1272,18 @@ def create_app(
         from alpha.reports import get_weight_calibration_report
 
         return get_weight_calibration_report(log_proposal=False, engine_version=engine_version)
+
+    static_lite_dir = Path(__file__).resolve().parent / "static_lite"
+    if static_lite_dir.is_dir():
+        @app.get("/lite", include_in_schema=False)
+        def redirect_lite_root() -> RedirectResponse:
+            return RedirectResponse(url="/lite/", status_code=307)
+
+        app.mount(
+            "/lite",
+            StaticFiles(directory=str(static_lite_dir), html=True),
+            name="sahambot_lite_pwa",
+        )
 
     return app
 

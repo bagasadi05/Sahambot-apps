@@ -19,6 +19,7 @@ COPY fcm.py firebase_auth.py ./
 COPY gemini_ai.py stockbit_parsers.py stockbit_session.py stockbit_provider.py ./
 COPY alpha/ ./alpha/
 COPY routers/ ./routers/
+COPY static_lite/ ./static_lite/
 RUN mkdir -p /app/data && adduser --disabled-password --gecos "" appuser && chown -R appuser:appuser /app
 
 EXPOSE 8000

@@ -16,7 +16,12 @@ import type {
   StockDetailResponse
 } from './types';
 
-export const DEFAULT_BASE_URL = 'https://sahambot-apps.fly.dev';
+export const DEFAULT_BASE_URL =
+  typeof window !== 'undefined' &&
+  /^https?:\/\//i.test(window.location.origin) &&
+  !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname)
+    ? window.location.origin
+    : 'https://sahambot-apps.fly.dev';
 
 export interface ApiConfig {
   baseUrl: string;

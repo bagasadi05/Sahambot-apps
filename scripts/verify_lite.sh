@@ -35,9 +35,11 @@ echo "==> [2/4] TypeScript & Svelte 5 static check"
 echo "==> [3/4] Running Vitest unit tests"
 (cd "$LITE_DIR" && npm test)
 
-echo "==> [4/4] Building SahamBot Lite PWA bundle"
+echo "==> [4/4] Building SahamBot Lite PWA bundle & syncing backend/static_lite"
 (cd "$LITE_DIR" && npm run build)
-du -sh "$LITE_DIR/dist"
+rm -rf "$ROOT_DIR/backend/static_lite"
+cp -R "$LITE_DIR/dist" "$ROOT_DIR/backend/static_lite"
+du -sh "$LITE_DIR/dist" "$ROOT_DIR/backend/static_lite"
 
 if [[ "$BUILD_APK" == "true" ]]; then
   echo "==> [APK] Syncing Capacitor Android project & assembling debug APK"

@@ -1,0 +1,18 @@
+{
+  "name": "SahamBot Lite — Visual IDX Terminal",
+  "short_name": "SahamBot Lite",
+  "description": "Terminal visual super ringan untuk screening saham BEI/IDX, Bandarmology, Triple Barrier, dan Riset ML.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#080B10",
+  "theme_color": "#080B10",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
