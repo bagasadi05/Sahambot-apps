@@ -15,6 +15,7 @@
   let formEntry = $state('');
   let formSl = $state('');
   let formTp = $state('');
+  let formIsSyariah = $state(false);
 
   const matchedPositions = $derived(store.positions.filter((p) => p.status === 'MATCHED'));
   const openPositions = $derived(store.positions.filter((p) => p.status === 'OPEN'));
@@ -84,10 +85,11 @@
     const lots = Math.max(1, Math.round(Number(formLots) || 1));
     const entry = Number(formEntry);
     if (ticker.length < 3 || !Number.isFinite(entry) || entry <= 0) return;
+    const known = store.screenerItems.find((i) => i.ticker.toUpperCase() === ticker);
     await store.addPosition({
       ticker,
-      name: ticker,
-      isSyariah: true,
+      name: known?.name || ticker,
+      isSyariah: known ? known.isSyariah : formIsSyariah,
       status: 'MATCHED',
       orderValidity: 'GTC',
       lots,
@@ -261,6 +263,45 @@
       </div>
     {/if}
   {:else}
+    <!-- Compact Notification Status Strip -->
+    <div class="surface-card flex items-center justify-between gap-2 px-3 py-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <span
+          class="h-2 w-2 rounded-full shrink-0 {store.pushSubscribed
+            ? 'bg-[var(--bull)]'
+            : store.notifPermission === 'granted'
+              ? 'bg-[var(--info)]'
+              : 'bg-[var(--warn)]'}"
+        ></span>
+        <span class="truncate text-[11.5px] font-bold">
+          {store.pushSubscribed
+            ? 'Push & Alarm OS Aktif'
+            : store.notifPermission === 'granted'
+              ? 'Alarm OS Aktif · Push belum'
+              : store.notifPermission === 'denied'
+                ? 'Izin notifikasi diblokir browser'
+                : 'Notifikasi OS belum aktif'}
+        </span>
+      </div>
+      {#if !store.pushSubscribed && store.notifPermission !== 'denied'}
+        <button
+          type="button"
+          onclick={() => store.enableNotifications()}
+          class="pill pill-info h-7 px-2.5 cursor-pointer shrink-0"
+        >
+          Aktifkan
+        </button>
+      {:else if store.notifPermission === 'granted'}
+        <button
+          type="button"
+          onclick={() => store.testNotifications()}
+          class="pill pill-muted h-7 px-2.5 cursor-pointer shrink-0"
+        >
+          Tes
+        </button>
+      {/if}
+    </div>
+
     <div class="surface-card flex items-center gap-1.5 p-2.5">
       <input
         type="text"
@@ -314,12 +355,21 @@
         <button type="button" onclick={() => (addOpen = false)} class="px-2 text-sm font-bold text-[var(--text-muted)]">✕</button>
       </div>
       <div class="grid grid-cols-2 gap-2">
-        <input type="text" bind:value={formTicker} placeholder="Ticker (BRIS)" class="mono rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold uppercase" />
+        <input type="text" bind:value={formTicker} placeholder="Ticker (BBCA / BRIS)" class="mono rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold uppercase" />
         <input type="number" min="1" bind:value={formLots} placeholder="Lot" class="mono rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold" />
         <input type="number" bind:value={formEntry} placeholder="Harga Beli" class="mono rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold" />
         <input type="number" bind:value={formSl} placeholder="SL (opsional)" class="mono rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold" />
       </div>
-      <input type="number" bind:value={formTp} placeholder="Target TP1 (opsional)" class="mono w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold" />
+      <div class="flex items-center gap-2">
+        <input type="number" bind:value={formTp} placeholder="Target TP1 (opsional)" class="mono flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold" />
+        <button
+          type="button"
+          onclick={() => (formIsSyariah = !formIsSyariah)}
+          class="pill h-9 px-3 cursor-pointer {formIsSyariah ? 'pill-bull' : 'pill-muted'}"
+        >
+          {formIsSyariah ? 'Syariah' : 'Umum'}
+        </button>
+      </div>
       <button type="button" onclick={submitManualPosition} class="w-full rounded-xl bg-[var(--bull)] py-2.5 text-[13px] font-extrabold text-[#04110b] cursor-pointer">
         Simpan Posisi
       </button>

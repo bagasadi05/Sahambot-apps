@@ -174,8 +174,10 @@
   <div class="flex items-center justify-between gap-2">
     <div class="flex items-center gap-2 min-w-0">
       <h1 class="mono text-[20px] font-extrabold tracking-tight">{detail?.ticker ?? store.selectedTicker}</h1>
-      {#if detail?.isSyariah}
-        <span class="pill pill-bull !px-1.5 !text-[10px]">SY</span>
+      {#if detail}
+        <span class="pill {detail.isSyariah ? 'pill-bull' : 'pill-muted'} !px-1.5 !text-[10px]">
+          {detail.isSyariah ? 'SYARIAH' : 'UMUM'}
+        </span>
       {/if}
       {#if detail?.price}
         <span class="mono text-[15px] font-bold">{formatPrice(detail.price)}</span>

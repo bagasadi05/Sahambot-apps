@@ -48,6 +48,7 @@ from gemini_ai import (
     GeminiRestClient,
     UNCONFIGURED_GEMINI_MESSAGE,
 )
+from webpush import WebPushClient
 from firebase_auth import (
     FirebaseAuthError,
     FirebaseTokenVerifier,
@@ -537,6 +538,7 @@ def create_app(
     stockbit_provider: Optional[StockbitProvider] = None,
     api_key: Optional[str] = None,
     firebase_verifier: Optional[FirebaseTokenVerifier] = None,
+    webpush_client: Optional[WebPushClient] = None,
 ) -> FastAPI:
     if service is not None:
         market_service = service
@@ -547,6 +549,7 @@ def create_app(
             yahoo=create_resilient_yahoo_provider(shared_cache),
         )
     push_client = fcm_client or FcmPushClient()
+    wp_client = webpush_client or WebPushClient()
     ai_client = gemini_client or GeminiRestClient()
     sb_provider = stockbit_provider or StockbitProvider()
     fb_verifier = firebase_verifier or FirebaseTokenVerifier()
@@ -585,13 +588,17 @@ def create_app(
                             if first_run or in_market_window:
                                 t0 = time.monotonic()
                                 market_service.get_regime()
-                                scr = market_service.get_screener(
+                                scr_all = market_service.get_screener(
+                                    syariah_only=False, signal="ALL", query="", bypass_cache=True
+                                )
+                                scr_sy = market_service.get_screener(
                                     syariah_only=True, signal="ALL", query="", bypass_cache=True
                                 )
                                 with prewarm_lock:
                                     fastapi_app.state.prewarm_state.update({
                                         "lastRunWib": now_wib_iso(),
-                                        "lastCount": len(scr.get("items") or []),
+                                        "lastCount": len(scr_all.get("items") or []),
+                                        "lastSyariahCount": len(scr_sy.get("items") or []),
                                         "lastDurationSec": round(time.monotonic() - t0, 2),
                                         "lastError": None,
                                     })
@@ -767,6 +774,7 @@ def create_app(
 
     app.state.market_service = market_service
     app.state.fcm_client = push_client
+    app.state.webpush_client = wp_client
     app.state.gemini_client = ai_client
     app.state.stockbit_provider = sb_provider
     app.state.firebase_verifier = fb_verifier
@@ -785,6 +793,9 @@ def create_app(
 
     def get_fcm() -> FcmPushClient:
         return app.state.fcm_client
+
+    def get_webpush() -> WebPushClient:
+        return app.state.webpush_client
 
     def get_gemini() -> GeminiRestClient:
         return app.state.gemini_client
@@ -1153,6 +1164,7 @@ def create_app(
         create_fcm_router(
             get_service=get_service,
             get_fcm=get_fcm,
+            get_webpush=get_webpush,
             verify_api_key=verify_api_key,
             verify_admin_key=verify_admin_key,
             enforce_api_rate_limit=enforce_api_rate_limit,

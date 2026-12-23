@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { formatPct, formatPrice, normalizeVerdict } from '../lib/bei';
   import { store } from '../lib/store.svelte';
@@ -8,7 +7,6 @@
   import PriceLadderBar from '../components/visual/PriceLadderBar.svelte';
   import ScoreRing from '../components/visual/ScoreRing.svelte';
   import Sparkline from '../components/visual/Sparkline.svelte';
-  import type { ScreenerItem } from '../lib/types';
 
   let loading = $state(false);
   let errorMsg = $state<string | null>(null);
@@ -17,21 +15,28 @@
   let filterMode = $state<'ALL' | 'BELI' | 'ML' | 'WATCH'>('ALL');
   let sortMode = $state<'SCORE' | 'CHG' | 'RR' | 'ML'>('SCORE');
   let selectedSector = $state<string | null>(null);
-
-  const cfg = $derived({ baseUrl: store.settings.baseUrl, apiKey: store.settings.apiKey });
+  let requestSeq = 0;
 
   async function loadRadar(force = false) {
+    const seq = ++requestSeq;
+    const syMode = store.settings.syariahOnly;
+    const currentCfg = { baseUrl: store.settings.baseUrl, apiKey: store.settings.apiKey };
     loading = true;
     errorMsg = null;
     needsAuth = false;
     try {
       const [regRes, scrRes, mlRes] = await Promise.allSettled([
-        api.regime(cfg, (c) => (store.regime = c), force),
-        api.screener(cfg, store.settings.syariahOnly, (c) => (store.screenerItems = c.items), force),
+        api.regime(currentCfg, (c) => {
+          if (seq === requestSeq) store.regime = c;
+        }, force),
+        api.screener(currentCfg, syMode, (c) => {
+          if (seq === requestSeq) store.screenerItems = c.items;
+        }, force),
         api.mlRankings(
-          cfg,
+          currentCfg,
           120,
           (c) => {
+            if (seq !== requestSeq) return;
             const m: Record<string, (typeof c.rankings)[number]> = {};
             for (const r of c.rankings) m[r.ticker.toUpperCase()] = r;
             store.mlMap = m;
@@ -39,6 +44,7 @@
           force
         )
       ]);
+      if (seq !== requestSeq) return;
       if (regRes.status === 'fulfilled') store.regime = regRes.value;
       if (scrRes.status === 'fulfilled') {
         store.screenerItems = scrRes.value.items;
@@ -57,13 +63,23 @@
         store.mlMap = m;
       }
     } finally {
-      loading = false;
+      if (seq === requestSeq) loading = false;
     }
   }
 
-  onMount(() => {
+  $effect(() => {
+    if (!store.hydrated) return;
+    void store.settings.syariahOnly;
+    void store.settings.baseUrl;
+    void store.settings.apiKey;
+    selectedSector = null;
     void loadRadar(false);
   });
+
+  async function setMarketMode(syariahOnly: boolean) {
+    if (store.settings.syariahOnly === syariahOnly) return;
+    await store.updateSettings({ syariahOnly });
+  }
 
   const scopedItems = $derived(
     store.screenerItems.filter((i) => !store.settings.syariahOnly || i.isSyariah)
@@ -223,13 +239,47 @@
     {/if}
   </section>
 
-  <!-- Search + Syariah + Sort Toggle -->
+  <!-- Market Universe Switcher: Umum (Semua BEI) vs Syariah (DES OJK) -->
+  <div
+    class="grid grid-cols-2 gap-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1"
+    role="tablist"
+    aria-label="Mode Pasar"
+  >
+    <button
+      id="mode-umum-btn"
+      type="button"
+      role="tab"
+      aria-selected={!store.settings.syariahOnly}
+      onclick={() => setMarketMode(false)}
+      class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[12px] font-extrabold transition-colors cursor-pointer {!store.settings.syariahOnly
+        ? 'bg-[var(--info-bg)] text-[var(--info)]'
+        : 'text-[var(--text-muted)]'}"
+    >
+      <span class="h-1.5 w-1.5 rounded-full {!store.settings.syariahOnly ? 'bg-[var(--info)]' : 'bg-[var(--text-muted)]/40'}"></span>
+      <span>Umum (BEI)</span>
+    </button>
+    <button
+      id="mode-syariah-btn"
+      type="button"
+      role="tab"
+      aria-selected={store.settings.syariahOnly}
+      onclick={() => setMarketMode(true)}
+      class="flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[12px] font-extrabold transition-colors cursor-pointer {store.settings.syariahOnly
+        ? 'bg-[var(--bull-bg)] text-[var(--bull)]'
+        : 'text-[var(--text-muted)]'}"
+    >
+      <span class="h-1.5 w-1.5 rounded-full {store.settings.syariahOnly ? 'bg-[var(--bull)]' : 'bg-[var(--text-muted)]/40'}"></span>
+      <span>Syariah</span>
+    </button>
+  </div>
+
+  <!-- Search + Sort Toggle -->
   <div class="flex items-center gap-1.5">
     <input
       id="radar-search"
       type="text"
       bind:value={query}
-      placeholder="Cari ticker (BBCA, BRIS...)"
+      placeholder={store.settings.syariahOnly ? 'Cari emiten Syariah (BRIS, TLKM...)' : 'Cari semua BEI (BBCA, BBRI, BRIS...)'}
       onkeydown={(e) => {
         if (e.key === 'Enter' && query.trim().length >= 3) {
           store.openTicker(query.trim());
@@ -244,16 +294,6 @@
       title="Ubah urutan"
     >
       {sortLabel(sortMode)}
-    </button>
-    <button
-      type="button"
-      onclick={async () => {
-        await store.updateSettings({ syariahOnly: !store.settings.syariahOnly });
-        void loadRadar(false);
-      }}
-      class="pill h-9 px-2.5 cursor-pointer {store.settings.syariahOnly ? 'pill-bull' : 'pill-muted'}"
-    >
-      SY
     </button>
   </div>
 

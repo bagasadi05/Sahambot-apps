@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sahambot-lite-shell-v2';
+const CACHE_NAME = 'sahambot-lite-shell-v4';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -20,6 +20,68 @@ self.addEventListener('activate', (event) => {
       .keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'SahamBot Lite',
+    body: 'Ada pembaruan sinyal saham BEI.',
+    tag: 'sahambot-push',
+    url: './',
+    data: {}
+  };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = { ...payload, ...parsed };
+      }
+    }
+  } catch {
+    const txt = event.data ? event.data.text() : '';
+    if (txt) payload.body = txt;
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: './icon-192.png',
+      badge: './icon-192.png',
+      tag: payload.tag || 'sahambot-push',
+      renotify: true,
+      vibrate: [140, 60, 140],
+      data: {
+        url: payload.url || './',
+        ticker: payload.data?.ticker || null,
+        targetTab: payload.data?.target_tab || null
+      }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const notifData = event.notification.data || {};
+  const targetUrl = notifData.url || './';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if ('focus' in client) {
+          client.focus();
+          if (notifData.ticker) {
+            client.postMessage({ type: 'OPEN_TICKER', ticker: notifData.ticker });
+          } else if (notifData.targetTab) {
+            client.postMessage({ type: 'OPEN_TAB', tab: notifData.targetTab });
+          }
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
   );
 });
 

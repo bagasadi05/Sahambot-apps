@@ -28,7 +28,7 @@
     try {
       const h = await api.health({ baseUrl, apiKey });
       const ms = Math.round(performance.now() - t0);
-      pingResult = `OK · ${ms}ms · ${h.syariahCount ?? 242} Syariah`;
+      pingResult = `OK · ${ms}ms · Umum & ${h.syariahCount ?? 242} Syariah`;
     } catch (err) {
       pingResult = err instanceof Error ? err.message : 'Gagal konek';
     } finally {
@@ -134,6 +134,27 @@
         </label>
       </div>
 
+      <!-- Market Universe Switch -->
+      <div class="flex items-center justify-between surface-inset p-2.5">
+        <span class="text-[12px] font-bold">Mode Pasar</span>
+        <div class="flex gap-1">
+          <button
+            type="button"
+            onclick={() => store.updateSettings({ syariahOnly: false })}
+            class="pill cursor-pointer {!store.settings.syariahOnly ? 'pill-info' : 'pill-muted'}"
+          >
+            Umum
+          </button>
+          <button
+            type="button"
+            onclick={() => store.updateSettings({ syariahOnly: true })}
+            class="pill cursor-pointer {store.settings.syariahOnly ? 'pill-bull' : 'pill-muted'}"
+          >
+            Syariah
+          </button>
+        </div>
+      </div>
+
       <!-- Theme Switch -->
       <div class="flex items-center justify-between surface-inset p-2.5">
         <span class="text-[12px] font-bold">Tema</span>
@@ -141,16 +162,66 @@
           <button
             type="button"
             onclick={() => store.updateSettings({ theme: 'dark' })}
-            class="pill {store.settings.theme === 'dark' ? 'pill-info' : 'pill-muted'}"
+            class="pill cursor-pointer {store.settings.theme === 'dark' ? 'pill-info' : 'pill-muted'}"
           >
             Gelap
           </button>
           <button
             type="button"
             onclick={() => store.updateSettings({ theme: 'light' })}
-            class="pill {store.settings.theme === 'light' ? 'pill-info' : 'pill-muted'}"
+            class="pill cursor-pointer {store.settings.theme === 'light' ? 'pill-info' : 'pill-muted'}"
           >
             Terang
+          </button>
+        </div>
+      </div>
+
+      <!-- Notifications & Background Web Push -->
+      <div class="surface-inset p-3 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-[12px] font-bold">Notifikasi & Push</span>
+          <span
+            class="pill !text-[10px] {store.pushSubscribed
+              ? 'pill-bull'
+              : store.notifPermission === 'granted'
+                ? 'pill-info'
+                : store.notifPermission === 'denied'
+                  ? 'pill-bear'
+                  : 'pill-muted'}"
+          >
+            {store.pushSubscribed
+              ? 'Push Aktif'
+              : store.notifPermission === 'granted'
+                ? 'OS Aktif'
+                : store.notifPermission === 'denied'
+                  ? 'Diblokir'
+                  : 'Nonaktif'}
+          </span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          {#if store.pushSubscribed}
+            <button
+              type="button"
+              onclick={() => store.disablePushNotifications()}
+              class="rounded-lg bg-[var(--bg-subtle)] py-2 text-[12px] font-bold cursor-pointer"
+            >
+              Matikan Push
+            </button>
+          {:else}
+            <button
+              type="button"
+              onclick={() => store.enableNotifications()}
+              class="rounded-lg bg-[var(--info-bg)] text-[var(--info)] py-2 text-[12px] font-bold cursor-pointer"
+            >
+              Aktifkan Push
+            </button>
+          {/if}
+          <button
+            type="button"
+            onclick={() => store.testNotifications()}
+            class="rounded-lg bg-[var(--bg-subtle)] py-2 text-[12px] font-bold cursor-pointer"
+          >
+            Tes Notif
           </button>
         </div>
       </div>
@@ -159,7 +230,7 @@
       <div class="surface-inset p-3 space-y-2">
         <div class="text-[11px] font-bold text-[var(--text-secondary)]">Backup Portofolio (Kompatibel v23.16)</div>
         <div class="grid grid-cols-2 gap-2">
-          <button type="button" onclick={exportBackup} class="rounded-lg bg-[var(--bg-subtle)] py-2 text-[12px] font-bold">
+          <button type="button" onclick={exportBackup} class="rounded-lg bg-[var(--bg-subtle)] py-2 text-[12px] font-bold cursor-pointer">
             Ekspor JSON
           </button>
           <label class="flex cursor-pointer items-center justify-center rounded-lg bg-[var(--bg-subtle)] py-2 text-[12px] font-bold">

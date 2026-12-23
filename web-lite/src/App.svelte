@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { api } from './lib/api';
   import { store, type ActiveTab } from './lib/store.svelte';
   import RadarView from './views/RadarView.svelte';
   import DetailView from './views/DetailView.svelte';
@@ -17,11 +18,63 @@
   let isIos = $state(false);
   let iosHelpOpen = $state(false);
 
+  function isBeiMarketHoursWib(): boolean {
+    const nowWib = new Date(Date.now() + 7 * 3600_000);
+    const day = nowWib.getUTCDay();
+    if (day === 0 || day === 6) return false;
+    const mins = nowWib.getUTCHours() * 60 + nowWib.getUTCMinutes();
+    return mins >= 8 * 60 + 55 && mins <= 16 * 60 + 15;
+  }
+
   onMount(() => {
-    void store.init();
+    void store.init().then(() => {
+      const params = new URLSearchParams(window.location.search);
+      const deepTicker = params.get('ticker');
+      if (deepTicker) store.openTicker(deepTicker);
+    });
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+      navigator.serviceWorker
+        .register('./sw.js', { scope: './' })
+        .then(() => store.refreshNotificationStatus())
+        .catch(() => {});
     }
+
+    const onSwMessage = (ev: MessageEvent) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'OPEN_TICKER' && typeof msg.ticker === 'string') {
+        store.openTicker(msg.ticker);
+      } else if (msg.type === 'OPEN_TAB' && typeof msg.tab === 'string') {
+        const t = msg.tab.toLowerCase();
+        if (t === 'radar' || t === 'detail' || t === 'portfolio' || t === 'lab') {
+          store.activeTab = t;
+        }
+      }
+    };
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+
+    // Lightweight 3-minute alarm & SL/TP1/Exit50% checker during BEI market hours
+    const pollTimer = setInterval(async () => {
+      if (!store.hydrated || document.visibilityState !== 'visible') return;
+      if (!isBeiMarketHoursWib()) return;
+      const hasActiveAlarms = store.alarms.some((a) => a.isActive);
+      const hasMatchedPos = store.positions.some((p) => p.status === 'MATCHED');
+      if (!hasActiveAlarms && !hasMatchedPos) return;
+      try {
+        const res = await api.screener(
+          { baseUrl: store.settings.baseUrl, apiKey: store.settings.apiKey },
+          store.settings.syariahOnly,
+          undefined,
+          true
+        );
+        store.screenerItems = res.items;
+        await store.evaluateAlarms();
+      } catch {
+        // Silent background poll retry on next tick
+      }
+    }, 180_000);
 
     const standaloneMedia = window.matchMedia('(display-mode: standalone)');
     isStandalone = standaloneMedia.matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
@@ -40,6 +93,10 @@
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
     return () => {
+      clearInterval(pollTimer);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
     };
@@ -83,6 +140,22 @@
     </div>
 
     <div class="flex items-center gap-1.5">
+      <button
+        id="header-market-mode-btn"
+        type="button"
+        onclick={async () => {
+          const next = !store.settings.syariahOnly;
+          await store.updateSettings({ syariahOnly: next });
+          store.notify(next ? 'Mode: Syariah (DES OJK)' : 'Mode: Umum (Semua BEI)');
+        }}
+        title="Ganti mode Umum / Syariah"
+        class="pill h-8 px-2.5 cursor-pointer active:scale-95 transition-transform {store.settings.syariahOnly
+          ? 'pill-bull'
+          : 'pill-info'}"
+      >
+        {store.settings.syariahOnly ? 'SYARIAH' : 'UMUM'}
+      </button>
+
       {#if showInstallBtn}
         <button
           id="install-pwa-btn"
@@ -96,8 +169,6 @@
           </svg>
           <span>Install</span>
         </button>
-      {:else if store.settings.syariahOnly}
-        <span class="pill pill-bull !px-2 !py-0.5 !text-[10px]">SYARIAH</span>
       {/if}
 
       <button
