@@ -7,12 +7,58 @@
   import LabView from './views/LabView.svelte';
   import SettingsDrawer from './views/SettingsDrawer.svelte';
 
+  interface BeforeInstallPromptEvent extends Event {
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  }
+
+  let deferredPrompt = $state<BeforeInstallPromptEvent | null>(null);
+  let isStandalone = $state(false);
+  let isIos = $state(false);
+  let iosHelpOpen = $state(false);
+
   onMount(() => {
     void store.init();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
     }
+
+    const standaloneMedia = window.matchMedia('(display-mode: standalone)');
+    isStandalone = standaloneMedia.matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+    isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      deferredPrompt = e as BeforeInstallPromptEvent;
+    };
+    const onInstalled = () => {
+      deferredPrompt = null;
+      isStandalone = true;
+      store.notify('SahamBot Lite terpasang!');
+    };
+
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
   });
+
+  async function triggerInstall() {
+    if (deferredPrompt) {
+      await deferredPrompt.prompt();
+      const choice = await deferredPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        deferredPrompt = null;
+        isStandalone = true;
+      }
+      return;
+    }
+    iosHelpOpen = true;
+  }
+
+  const showInstallBtn = $derived(!isStandalone && (Boolean(deferredPrompt) || isIos));
 
   const navItems: Array<{ id: ActiveTab; label: string }> = [
     { id: 'radar', label: 'Radar' },
@@ -37,15 +83,29 @@
     </div>
 
     <div class="flex items-center gap-1.5">
-      {#if store.settings.syariahOnly}
+      {#if showInstallBtn}
+        <button
+          id="install-pwa-btn"
+          type="button"
+          onclick={triggerInstall}
+          class="pill pill-bull h-8 px-2.5 cursor-pointer active:scale-95 transition-transform"
+        >
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" />
+          </svg>
+          <span>Install</span>
+        </button>
+      {:else if store.settings.syariahOnly}
         <span class="pill pill-bull !px-2 !py-0.5 !text-[10px]">SYARIAH</span>
       {/if}
+
       <button
         id="open-settings-btn"
         type="button"
         onclick={() => (store.settingsOpen = true)}
         aria-label="Pengaturan"
-        class="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] active:scale-95"
+        class="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] active:scale-95 cursor-pointer"
       >
         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="12" cy="12" r="3" />
@@ -70,8 +130,37 @@
 
   <!-- Toast Pill -->
   {#if store.toast}
-    <div class="fixed bottom-20 left-1/2 z-40 -translate-x-1/2 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-strong)] px-4 py-1.5 text-[12px] font-bold shadow-lg">
+    <div class="fixed bottom-20 left-1/2 z-40 -translate-x-1/2 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-strong)] px-4 py-1.5 text-[12px] font-bold shadow-lg whitespace-nowrap">
       {store.toast}
+    </div>
+  {/if}
+
+  <!-- iOS / Manual PWA Install Visual Guide Sheet -->
+  {#if iosHelpOpen}
+    <div class="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3" role="dialog" aria-modal="true">
+      <div class="surface-card w-full max-w-md p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-[14px] font-extrabold">Install SahamBot Lite</span>
+          <button type="button" onclick={() => (iosHelpOpen = false)} class="px-2 text-sm font-bold text-[var(--text-muted)]">✕</button>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-center">
+          <div class="surface-inset p-3 space-y-1">
+            <div class="text-lg">⬆️ / ⋮</div>
+            <div class="text-[11px] font-bold">1. Menu Share / ⋮</div>
+          </div>
+          <div class="surface-inset p-3 space-y-1">
+            <div class="text-lg">➕</div>
+            <div class="text-[11px] font-bold">2. Tambah ke Layar</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onclick={() => (iosHelpOpen = false)}
+          class="w-full rounded-xl bg-[var(--info)] py-2 text-[12px] font-extrabold text-[#04111a]"
+        >
+          Mengerti
+        </button>
+      </div>
     </div>
   {/if}
 
@@ -83,12 +172,11 @@
   >
     <div class="grid grid-cols-4 gap-1">
       {#each navItems as item}
-        {@const active = store.activeTab === item.id}
         <button
           id={`nav-${item.id}`}
           type="button"
           onclick={() => (store.activeTab = item.id)}
-          class="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition-colors {active
+          class="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 transition-colors cursor-pointer {store.activeTab === item.id
             ? 'bg-[var(--info-bg)] text-[var(--info)]'
             : 'text-[var(--text-muted)]'}"
         >

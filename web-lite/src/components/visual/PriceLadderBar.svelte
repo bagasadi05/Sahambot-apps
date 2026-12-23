@@ -20,13 +20,13 @@
     const span = max - min || 1;
     const pos = (v?: number | null) =>
       typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.max(0, Math.min(100, ((v - min) / span) * 100)) : null;
-    return {
-      sl: pos(sl),
-      entry: pos(entry),
-      price: pos(price),
-      tp1: pos(tp1),
-      tp2: pos(tp2)
-    };
+    const pSl = pos(sl);
+    const pEntry = pos(entry);
+    const pPrice = pos(price);
+    const pTp1 = pos(tp1);
+    const pTp2 = pos(tp2);
+    const tpEnd = pTp2 ?? pTp1 ?? pEntry;
+    return { sl: pSl, entry: pEntry, price: pPrice, tp1: pTp1, tp2: pTp2, tpEnd };
   });
 </script>
 
@@ -39,11 +39,10 @@
           style="left:{Math.min(pts.sl, pts.entry)}%;width:{Math.abs(pts.entry - pts.sl)}%;background:var(--bear)"
         ></div>
       {/if}
-      {#if pts.entry != null && (pts.tp1 != null || pts.tp2 != null)}
-        {@const tpEnd = pts.tp2 ?? pts.tp1 ?? pts.entry}
+      {#if pts.entry != null && pts.tpEnd != null && (pts.tp1 != null || pts.tp2 != null)}
         <div
           class="absolute top-0 bottom-0 rounded-r-full opacity-45"
-          style="left:{Math.min(pts.entry, tpEnd)}%;width:{Math.abs(tpEnd - pts.entry)}%;background:var(--bull)"
+          style="left:{Math.min(pts.entry, pts.tpEnd)}%;width:{Math.abs(pts.tpEnd - pts.entry)}%;background:var(--bull)"
         ></div>
       {/if}
 

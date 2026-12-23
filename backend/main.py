@@ -754,6 +754,15 @@ def create_app(
                 response.headers["X-OHLCV-Fallback-Source"] = str(tracker["source"])
             if tracker.get("ageSeconds") is not None:
                 response.headers["X-OHLCV-Fallback-Age"] = str(tracker["ageSeconds"])
+        path = request.url.path
+        if path == "/lite/sw.js":
+            response.headers["Cache-Control"] = "no-cache"
+            response.headers["Service-Worker-Allowed"] = "/lite/"
+        elif path == "/lite/manifest.webmanifest":
+            response.headers["Content-Type"] = "application/manifest+json; charset=utf-8"
+            response.headers["Cache-Control"] = "no-cache"
+        elif path in ("/lite/", "/lite/index.html"):
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     app.state.market_service = market_service

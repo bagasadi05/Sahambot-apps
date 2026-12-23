@@ -2,10 +2,13 @@
   import { api } from '../lib/api';
   import { calcBeiLotSizing, formatPct, formatPrice, formatRp, normalizeVerdict } from '../lib/bei';
   import { store } from '../lib/store.svelte';
+  import ApiKeyPromptCard from '../components/visual/ApiKeyPromptCard.svelte';
   import BandarTugOfWar from '../components/visual/BandarTugOfWar.svelte';
   import CandlestickChart from '../components/visual/CandlestickChart.svelte';
   import FivePillarRadar from '../components/visual/FivePillarRadar.svelte';
   import ForensicDots from '../components/visual/ForensicDots.svelte';
+  import OrderbookDepth from '../components/visual/OrderbookDepth.svelte';
+  import OscillatorStrip from '../components/visual/OscillatorStrip.svelte';
   import PriceLadderBar from '../components/visual/PriceLadderBar.svelte';
   import ScoreRing from '../components/visual/ScoreRing.svelte';
   import TripleBarrierBar from '../components/visual/TripleBarrierBar.svelte';
@@ -24,6 +27,7 @@
   let calendar = $state<StockCalendarEvents | null>(null);
   let mlTicker = $state<MlShadowTickerResponse | null>(null);
   let loading = $state(false);
+  let needsAuth = $state(false);
   let period = $state<'1mo' | '3mo' | '6mo' | '1y'>('6mo');
   let searchInput = $state('');
 
@@ -36,14 +40,18 @@
 
   const cfg = $derived({ baseUrl: store.settings.baseUrl, apiKey: store.settings.apiKey });
   const isWatch = $derived(store.watchlist.includes(store.selectedTicker.toUpperCase()));
+  const latestRsi = $derived(detail?.candles?.[detail.candles.length - 1]?.rsi14 ?? null);
+  const tb = $derived(detail?.levels?.tripleBarrier ?? null);
+  const mlPred = $derived(mlTicker?.prediction ?? null);
+  const ob = $derived(stockbit?.available ? stockbit.orderbook ?? null : null);
 
   async function loadDetail(ticker: string, tf: typeof period, force = false) {
     loading = true;
+    needsAuth = false;
     aiBrief = null;
     try {
       const d = await api.stockDetail(cfg, ticker, tf, '1d', (c) => (detail = c), force);
       detail = d;
-      // Parallel non-blocking visual overlays
       const [sb, fn, cal, ml] = await Promise.all([
         api.stockbit(cfg, ticker),
         api.forensic(cfg, ticker),
@@ -55,7 +63,12 @@
       calendar = cal;
       mlTicker = ml;
     } catch (err) {
-      store.notify(err instanceof Error ? err.message : 'Gagal memuat detail');
+      const msg = err instanceof Error ? err.message : 'Gagal memuat detail';
+      if (msg.includes('401') || msg.includes('403')) {
+        needsAuth = true;
+      } else {
+        store.notify(msg);
+      }
     } finally {
       loading = false;
     }
@@ -109,6 +122,14 @@
     lotModalOpen = true;
   }
 
+  async function quickAddTpAlarm() {
+    if (!detail) return;
+    const target = detail.levels?.tp1 ?? detail.levels?.entryPullbackMa20 ?? detail.price;
+    if (!target || target <= 0) return;
+    const cond = detail.price && target < detail.price ? 'BELOW' : 'ABOVE';
+    await store.addAlarm(detail.ticker, cond, target);
+  }
+
   async function saveToPortfolio(status: 'MATCHED' | 'OPEN') {
     if (!detail) return;
     const entry = detail.levels?.entryPullbackMa20 ?? detail.price ?? 0;
@@ -130,7 +151,26 @@
 </script>
 
 <div class="space-y-3 pb-4">
-  <!-- Compact Ticker Header & Quick Jump -->
+  {#if needsAuth}
+    <ApiKeyPromptCard onConnected={() => void loadDetail(store.selectedTicker, period, true)} />
+  {/if}
+
+  <!-- Quick-Jump Watchlist Strip -->
+  {#if store.watchlist.length > 0}
+    <div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+      {#each store.watchlist.slice(0, 10) as t}
+        <button
+          type="button"
+          onclick={() => store.openTicker(t)}
+          class="mono pill h-6 px-2.5 cursor-pointer {store.selectedTicker === t ? 'pill-info' : 'pill-muted'}"
+        >
+          {t}
+        </button>
+      {/each}
+    </div>
+  {/if}
+
+  <!-- Compact Ticker Header & Actions -->
   <div class="flex items-center justify-between gap-2">
     <div class="flex items-center gap-2 min-w-0">
       <h1 class="mono text-[20px] font-extrabold tracking-tight">{detail?.ticker ?? store.selectedTicker}</h1>
@@ -156,13 +196,28 @@
             searchInput = '';
           }
         }}
-        class="mono w-16 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-center text-[11px] font-bold uppercase focus:border-[var(--info)] focus:outline-none"
+        class="mono w-14 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-1 text-center text-[11px] font-bold uppercase focus:border-[var(--info)] focus:outline-none"
       />
       <button
         type="button"
-        onclick={() => store.toggleWatchlist(store.selectedTicker)}
+        onclick={quickAddTpAlarm}
+        aria-label="Pasang alarm harga cepat"
+        title="Pasang alarm TP1/Entry"
+        class="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] cursor-pointer active:scale-95"
+      >
+        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M13.73 21a2 2 0 0 1-3.46 0" stroke-linecap="round" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        onclick={async () => {
+          await store.toggleWatchlist(store.selectedTicker);
+          store.notify(isWatch ? `${store.selectedTicker} masuk Pantau` : `${store.selectedTicker} dihapus dari Pantau`);
+        }}
         aria-label="Toggle watchlist"
-        class="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] {isWatch ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}"
+        class="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] cursor-pointer active:scale-95 {isWatch ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}"
       >
         <svg class="h-4 w-4" viewBox="0 0 24 24" fill={isWatch ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="2">
           <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
@@ -179,7 +234,7 @@
           <button
             type="button"
             onclick={() => (period = tf as typeof period)}
-            class="mono rounded-md px-2 py-0.5 text-[10.5px] font-bold {period === tf ? 'bg-[var(--info-bg)] text-[var(--info)]' : 'text-[var(--text-muted)]'}"
+            class="mono rounded-md px-2 py-0.5 text-[10.5px] font-bold cursor-pointer {period === tf ? 'bg-[var(--info-bg)] text-[var(--info)]' : 'text-[var(--text-muted)]'}"
           >
             {tf.toUpperCase()}
           </button>
@@ -218,7 +273,7 @@
             </div>
             {#if lotPlan.lots > 0}
               <div class="mono mt-1 text-[11px] font-semibold text-[var(--text-secondary)]">
-                {lotPlan.lots} lot · {formatRp(lotPlan.totalCashIdr, true)} · Exit50% {formatPrice(lotPlan.exitPartialPrice)}
+                {lotPlan.lots}L · {formatRp(lotPlan.totalCashIdr, true)} · Exit50% {formatPrice(lotPlan.exitPartialPrice)}
               </div>
             {/if}
           </div>
@@ -242,7 +297,6 @@
         </div>
       </div>
 
-      <!-- Visual Price Ladder Bar -->
       <PriceLadderBar
         price={detail.price}
         entry={detail.levels?.entryPullbackMa20}
@@ -251,9 +305,7 @@
         tp2={detail.levels?.tp2}
       />
 
-      <!-- Triple Barrier Probability Strip -->
-      {#if detail.levels?.tripleBarrier}
-        {@const tb = detail.levels.tripleBarrier}
+      {#if tb}
         <TripleBarrierBar
           tpPct={tb.probTpPct}
           slPct={tb.probSlPct}
@@ -264,16 +316,24 @@
       {/if}
     </section>
 
+    <!-- 4-Cell Visual Oscillator Strip -->
+    <OscillatorStrip
+      rsi14={latestRsi}
+      stochK={detail.oscillators?.stochK}
+      adx14={detail.oscillators?.adx14}
+      price={detail.price}
+      vwap20={detail.bandarmologi?.vwap20}
+      isSqueeze={detail.oscillators?.isBollingerSqueeze}
+    />
+
     <!-- 2-Column Visual Intelligence Grid -->
     <div class="grid grid-cols-2 gap-2.5">
-      <!-- 5-Pillar SVG Pentagon Radar -->
       {#if detail.pillarScores}
         <section class="surface-card flex flex-col items-center justify-center p-2.5">
           <FivePillarRadar pillars={detail.pillarScores} size={146} />
         </section>
       {/if}
 
-      <!-- Bandar Tug-of-War + Forensic Dots -->
       <div class="space-y-2.5">
         <section class="surface-card p-2.5">
           <BandarTugOfWar
@@ -288,14 +348,20 @@
       </div>
     </div>
 
+    <!-- Live Stockbit Orderbook Depth Ladder (when available) -->
+    {#if ob && ((ob.bids?.length ?? 0) > 0 || (ob.offers?.length ?? 0) > 0)}
+      <section class="surface-card p-3">
+        <OrderbookDepth bids={ob.bids} offers={ob.offers} ara={ob.ara} arb={ob.arb} />
+      </section>
+    {/if}
+
     <!-- ML Shadow & Event Pills Strip -->
-    {#if mlTicker?.prediction || eventPills.length > 0}
+    {#if mlPred || eventPills.length > 0}
       <section class="surface-card flex flex-wrap items-center justify-between gap-2 p-2.5">
-        {#if mlTicker?.prediction}
-          {@const p = mlTicker.prediction}
+        {#if mlPred}
           <div class="flex items-center gap-2">
-            <span class="mono pill pill-info">ML P(Top) {Math.round(p.beatIhsgProbPct)}%</span>
-            <span class="mono text-[11px] font-bold text-[var(--text-secondary)]">Rank {Math.round(p.csRankPct)}</span>
+            <span class="mono pill pill-info">ML P(Top) {Math.round(mlPred.beatIhsgProbPct)}%</span>
+            <span class="mono text-[11px] font-bold text-[var(--text-secondary)]">Rank {Math.round(mlPred.csRankPct)}</span>
           </div>
         {/if}
         <div class="flex flex-wrap gap-1.5">
@@ -348,10 +414,10 @@
       </div>
 
       <div class="grid grid-cols-2 gap-2">
-        <button type="button" onclick={() => saveToPortfolio('OPEN')} class="rounded-xl border border-[var(--border-strong)] py-2.5 text-[12px] font-bold">
+        <button type="button" onclick={() => saveToPortfolio('OPEN')} class="rounded-xl border border-[var(--border-strong)] py-2.5 text-[12px] font-bold cursor-pointer">
           Simpan Antrean
         </button>
-        <button type="button" onclick={() => saveToPortfolio('MATCHED')} class="rounded-xl bg-[var(--bull)] py-2.5 text-[12px] font-extrabold text-[#04110b]">
+        <button type="button" onclick={() => saveToPortfolio('MATCHED')} class="rounded-xl bg-[var(--bull)] py-2.5 text-[12px] font-extrabold text-[#04110b] cursor-pointer">
           Catat MATCHED
         </button>
       </div>

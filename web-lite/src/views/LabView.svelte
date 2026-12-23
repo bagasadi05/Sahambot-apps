@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { store } from '../lib/store.svelte';
+  import ApiKeyPromptCard from '../components/visual/ApiKeyPromptCard.svelte';
   import type {
     AlphaLiveProgress,
     AlphaWarehouseStatus,
@@ -34,6 +35,11 @@
     void loadLab();
   });
 
+  const sbCron = $derived(warehouse?.stockbit_cron_session ?? null);
+  const sbHealthy = $derived(Boolean(sbCron && sbCron.configured && sbCron.refreshValid && !sbCron.needsRenewalSoon));
+  const t1 = $derived(liveProgress?.target_1_pillar_calibration ?? null);
+  const t2 = $derived(liveProgress?.target_2_decision_edge ?? null);
+
   const engineBars = $derived.by(() => {
     const entries = shadowV2?.headToHeadLive ?? {};
     const keys = [
@@ -45,26 +51,60 @@
     return keys.map((k) => {
       const e = entries[k.id];
       const ic = e?.meanRankIc ?? 0;
-      return {
-        ...k,
-        ic,
-        rows: e?.matureRows ?? 0,
-        ret: e?.topAlphaHold20MeanRetPct ?? null
-      };
+      const barW = Math.min(100, Math.max(6, Math.round((Math.abs(ic) / 0.15) * 100)));
+      return { ...k, ic, barW, rows: e?.matureRows ?? 0 };
     });
   });
 
-  const shortCheckLabel = (id: string, fallback: string) => {
+  const pfMeta = $derived.by(() => {
+    if (!postFreeze) return null;
+    const passed = postFreeze.promotionChecks.filter((c) => c.passed).length;
+    const total = Math.max(1, postFreeze.promotionChecks.length);
+    const mlv3 = postFreeze.mlV3WarehouseReadiness ?? null;
+    const cov = mlv3?.coverageDays;
+    const bars = mlv3
+      ? [
+          {
+            label: 'Broker & Asing',
+            cur: Math.max(cov?.brokerFlow ?? 0, cov?.foreignFlow ?? 0),
+            tgt: mlv3.minTradingDaysRequired,
+            color: 'var(--info)'
+          },
+          {
+            label: 'ARA/ARB',
+            cur: cov?.marketExtremes ?? 0,
+            tgt: mlv3.minTradingDaysRequired,
+            color: 'var(--warn)'
+          },
+          {
+            label: 'Fundamental',
+            cur: cov?.fundamentals ?? 0,
+            tgt: mlv3.minFundamentalDaysRequired,
+            color: 'var(--bull)'
+          },
+          {
+            label: 'Sampel Matang',
+            cur: mlv3.matureMlShadowRows,
+            tgt: mlv3.minMatureSamplesRequired,
+            color: 'var(--info)'
+          }
+        ].map((b) => ({ ...b, pct: Math.min(100, Math.round((b.cur / Math.max(1, b.tgt)) * 100)) }))
+      : [];
+    return { passed, total, mlv3, bars };
+  });
+
+  const needsAuth = $derived(!loading && !liveProgress && !shadowV2 && !postFreeze);
+
+  function shortCheckLabel(id: string, fallback: string): string {
     if (id === 'v1_freeze_mature') return 'v1 Freeze Matang';
     if (id === 'shadow_v2_sample_gate') return 'Hybrid Top-Alpha';
     if (id === 'hybrid_beats_v1_rank_ic') return 'Hybrid IC > v1';
     if (id === 'rule_v1_2_non_negative_ic') return 'Rule v1.2 IC ≥ 0';
     return fallback.slice(0, 22);
-  };
+  }
 </script>
 
 <div class="space-y-3 pb-4">
-  <!-- Header + Stockbit Cron Status Bar -->
   <div class="flex items-center justify-between">
     <div class="flex items-center gap-2">
       <h2 class="text-[16px] font-extrabold">Lab Kuantitatif</h2>
@@ -72,38 +112,39 @@
         <span class="mono pill pill-warn !text-[10px]">{liveProgress.contract_version}</span>
       {/if}
     </div>
-    <button
-      type="button"
-      onclick={loadLab}
-      disabled={loading}
-      class="pill pill-info cursor-pointer"
-    >
+    <button type="button" onclick={loadLab} disabled={loading} class="pill pill-info cursor-pointer">
       {loading ? 'Memuat...' : 'Refresh'}
     </button>
   </div>
 
-  {#if warehouse?.stockbit_cron_session}
-    {@const sb = warehouse.stockbit_cron_session}
-    {@const healthy = sb.configured && sb.refreshValid && !sb.needsRenewalSoon}
+  {#if loading && !liveProgress && !postFreeze}
+    <div class="space-y-2.5">
+      <div class="skeleton h-28 w-full"></div>
+      <div class="skeleton h-32 w-full"></div>
+      <div class="skeleton h-36 w-full"></div>
+    </div>
+  {:else if needsAuth}
+    <ApiKeyPromptCard onConnected={() => void loadLab()} />
+  {/if}
+
+  {#if sbCron}
     <div class="surface-card flex items-center justify-between px-3 py-2 text-[12px]">
-      <span class="font-bold {healthy ? 'text-[var(--bull)]' : 'text-[var(--warn)]'}">
-        {healthy ? '● Stockbit Server Sehat' : !sb.refreshValid ? '▲ Token Stockbit Expired' : '▲ Token Sisa < 36j'}
+      <span class="font-bold {sbHealthy ? 'text-[var(--bull)]' : 'text-[var(--warn)]'}">
+        {sbHealthy ? '● Stockbit Server Sehat' : !sbCron.refreshValid ? '▲ Token Stockbit Expired' : '▲ Token Sisa < 36j'}
       </span>
-      {#if sb.refreshRemainingHours != null}
+      {#if sbCron.refreshRemainingHours != null}
         <span class="mono text-[11px] font-bold text-[var(--text-secondary)]">
-          {sb.refreshRemainingHours >= 24
-            ? `${Math.floor(sb.refreshRemainingHours / 24)}h ${Math.floor(sb.refreshRemainingHours % 24)}j`
-            : `${Math.round(sb.refreshRemainingHours)}j`}
+          {sbCron.refreshRemainingHours >= 24
+            ? `${Math.floor(sbCron.refreshRemainingHours / 24)}h ${Math.floor(sbCron.refreshRemainingHours % 24)}j`
+            : `${Math.round(sbCron.refreshRemainingHours)}j`}
         </span>
       {/if}
     </div>
   {/if}
 
-  <!-- Ujian LIVE v1.1 Progress Gauges -->
   {#if liveProgress}
     <section class="surface-card p-3 space-y-2.5">
-      {#if liveProgress.target_1_pillar_calibration}
-        {@const t1 = liveProgress.target_1_pillar_calibration}
+      {#if t1}
         <div class="space-y-1">
           <div class="flex justify-between text-[11px] font-bold">
             <span>T1 Kalibrasi Pilar</span>
@@ -114,8 +155,7 @@
           </div>
         </div>
       {/if}
-      {#if liveProgress.target_2_decision_edge}
-        {@const t2 = liveProgress.target_2_decision_edge}
+      {#if t2}
         <div class="space-y-1">
           <div class="flex justify-between text-[11px] font-bold">
             <span>T2 BUY/ACCUM</span>
@@ -146,7 +186,6 @@
     </section>
   {/if}
 
-  <!-- Shadow v2 4-Engine Visual Bar Comparison -->
   {#if shadowV2}
     <section class="surface-card p-3 space-y-2.5">
       <div class="flex items-center justify-between">
@@ -155,7 +194,6 @@
       </div>
       <div class="space-y-2">
         {#each engineBars as eng}
-          {@const barW = Math.min(100, Math.max(6, Math.round((Math.abs(eng.ic) / 0.15) * 100)))}
           <div class="space-y-1">
             <div class="flex items-center justify-between text-[11px]">
               <span class="font-bold text-[var(--text-secondary)]">{eng.label}</span>
@@ -166,7 +204,7 @@
             <div class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
               <div
                 class="h-full rounded-full"
-                style="width:{barW}%;background:{eng.ic >= 0 ? 'var(--bull)' : 'var(--bear)'}"
+                style="width:{eng.barW}%;background:{eng.ic >= 0 ? 'var(--bull)' : 'var(--bear)'}"
               ></div>
             </div>
           </div>
@@ -175,14 +213,10 @@
     </section>
   {/if}
 
-  <!-- Post-Freeze Gate & ML v3 60-Day Warehouse Readiness -->
-  {#if postFreeze}
-    {@const passed = postFreeze.promotionChecks.filter((c) => c.passed).length}
-    {@const total = Math.max(1, postFreeze.promotionChecks.length)}
-    {@const mlv3 = postFreeze.mlV3WarehouseReadiness}
+  {#if postFreeze && pfMeta}
     <section class="surface-card p-3 space-y-2.5">
       <div class="flex items-center justify-between">
-        <span class="text-[13px] font-extrabold">Post-Freeze ({passed}/{total})</span>
+        <span class="text-[13px] font-extrabold">Post-Freeze ({pfMeta.passed}/{pfMeta.total})</span>
         <span class="mono pill {postFreeze.readyForPostFreezePromotion ? 'pill-bull' : 'pill-warn'}">
           {postFreeze.readyForPostFreezePromotion ? 'SIAP' : 'TAHAP UJI'}
         </span>
@@ -199,41 +233,27 @@
         {/each}
       </div>
 
-      {#if mlv3}
-        {@const cov = mlv3.coverageDays}
-        {@const bars = [
-          { label: 'Broker & Asing', cur: Math.max(cov?.brokerFlow ?? 0, cov?.foreignFlow ?? 0), tgt: mlv3.minTradingDaysRequired, color: 'var(--info)' },
-          { label: 'ARA/ARB', cur: cov?.marketExtremes ?? 0, tgt: mlv3.minTradingDaysRequired, color: 'var(--warn)' },
-          { label: 'Fundamental', cur: cov?.fundamentals ?? 0, tgt: mlv3.minFundamentalDaysRequired, color: 'var(--bull)' },
-          { label: 'Sampel Matang', cur: mlv3.matureMlShadowRows, tgt: mlv3.minMatureSamplesRequired, color: 'var(--info)' }
-        ]}
+      {#if pfMeta.mlv3}
         <div class="border-t border-[var(--border-hairline)] pt-2.5 space-y-2">
           <div class="flex items-center justify-between text-[11px]">
-            <span class="font-bold">ML v3 Warehouse ({mlv3.featureCount} Fitur)</span>
-            <span class="mono pill {mlv3.readyToTrain ? 'pill-bull' : 'pill-info'} !text-[10px]">
-              {mlv3.readyToTrain ? 'SIAP' : `H-${mlv3.estimatedTradingDaysRemaining}`}
+            <span class="font-bold">ML v3 Warehouse ({pfMeta.mlv3.featureCount} Fitur)</span>
+            <span class="mono pill {pfMeta.mlv3.readyToTrain ? 'pill-bull' : 'pill-info'} !text-[10px]">
+              {pfMeta.mlv3.readyToTrain ? 'SIAP' : `H-${pfMeta.mlv3.estimatedTradingDaysRemaining}`}
             </span>
           </div>
-          {#each bars as b}
-            {@const pct = Math.min(100, Math.round((b.cur / Math.max(1, b.tgt)) * 100))}
+          {#each pfMeta.bars as b}
             <div class="space-y-0.5">
               <div class="mono flex justify-between text-[10.5px]">
                 <span class="text-[var(--text-secondary)]">{b.label}</span>
                 <span>{b.cur}/{b.tgt}</span>
               </div>
               <div class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                <div class="h-full rounded-full" style="width:{pct}%;background:{b.color}"></div>
+                <div class="h-full rounded-full" style="width:{b.pct}%;background:{b.color}"></div>
               </div>
             </div>
           {/each}
         </div>
       {/if}
     </section>
-  {/if}
-
-  {#if !loading && !liveProgress && !shadowV2 && !postFreeze}
-    <div class="surface-card p-6 text-center text-[12px] text-[var(--text-muted)]">
-      Isi API Key server di ⚙️ Pengaturan untuk memantau Lab Kuantitatif.
-    </div>
   {/if}
 </div>

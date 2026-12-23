@@ -8,8 +8,26 @@
   let alarmCond = $state<'ABOVE' | 'BELOW'>('ABOVE');
   let alarmTarget = $state('');
 
+  // Quick manual position modal
+  let addOpen = $state(false);
+  let formTicker = $state('');
+  let formLots = $state('5');
+  let formEntry = $state('');
+  let formSl = $state('');
+  let formTp = $state('');
+
   const matchedPositions = $derived(store.positions.filter((p) => p.status === 'MATCHED'));
   const openPositions = $derived(store.positions.filter((p) => p.status === 'OPEN'));
+
+  const enrichedActive = $derived(
+    [...matchedPositions, ...openPositions].map((pos) => {
+      const cur = store.priceLookup[pos.ticker] ?? pos.lastPrice ?? pos.entryPrice;
+      const pnl = calcMatchedNetPnl(pos.lots, pos.entryPrice, cur);
+      const exit50 = calcExitPartialTarget(pos.entryPrice, pos.takeProfit1);
+      const hitPartial = pos.status === 'MATCHED' && exit50 > 0 && cur >= exit50;
+      return { pos, cur, pnl, hitPartial };
+    })
+  );
 
   const summary = $derived.by(() => {
     let invested = 0;
@@ -25,6 +43,14 @@
     slices.sort((a, b) => b.value - a.value);
     const pct = invested > 0 ? (netPnl / invested) * 100 : 0;
     return { invested, netPnl, pct, slices };
+  });
+
+  const realizedStats = $derived.by(() => {
+    const wins = store.realized.filter((r) => r.realizedPnlIdr > 0).length;
+    const total = store.realized.length;
+    const wr = total > 0 ? Math.round((wins / total) * 100) : 0;
+    const sumIdr = store.realized.reduce((acc, r) => acc + r.realizedPnlIdr, 0);
+    return { wins, losses: total - wins, total, wr, sumIdr };
   });
 
   const donutSegments = $derived.by(() => {
@@ -51,6 +77,29 @@
     await store.addAlarm(alarmTicker, alarmCond, target);
     alarmTicker = '';
     alarmTarget = '';
+  }
+
+  async function submitManualPosition() {
+    const ticker = formTicker.trim().toUpperCase().replace(/\.JK$/i, '');
+    const lots = Math.max(1, Math.round(Number(formLots) || 1));
+    const entry = Number(formEntry);
+    if (ticker.length < 3 || !Number.isFinite(entry) || entry <= 0) return;
+    await store.addPosition({
+      ticker,
+      name: ticker,
+      isSyariah: true,
+      status: 'MATCHED',
+      orderValidity: 'GTC',
+      lots,
+      entryPrice: entry,
+      stopLoss: Math.max(0, Number(formSl) || Math.round(entry * 0.95)),
+      takeProfit1: Math.max(0, Number(formTp) || Math.round(entry * 1.08))
+    });
+    formTicker = '';
+    formEntry = '';
+    formSl = '';
+    formTp = '';
+    addOpen = false;
   }
 </script>
 
@@ -89,14 +138,24 @@
       </div>
     </div>
 
-    <button
-      type="button"
-      onclick={() => store.updateSettings({ hideBalance: !store.settings.hideBalance })}
-      aria-label="Sembunyikan saldo"
-      class="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
-    >
-      {store.settings.hideBalance ? '🙈' : '👁'}
-    </button>
+    <div class="flex items-center gap-1.5">
+      <button
+        type="button"
+        onclick={() => (addOpen = true)}
+        aria-label="Catat posisi manual"
+        class="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--bull)] text-[#04110b] font-extrabold text-base cursor-pointer active:scale-95"
+      >
+        +
+      </button>
+      <button
+        type="button"
+        onclick={() => store.updateSettings({ hideBalance: !store.settings.hideBalance })}
+        aria-label="Sembunyikan saldo"
+        class="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] cursor-pointer"
+      >
+        {store.settings.hideBalance ? '🙈' : '👁'}
+      </button>
+    </div>
   </section>
 
   <!-- Sub-tab Pills -->
@@ -117,50 +176,46 @@
   </div>
 
   {#if subTab === 'AKTIF'}
-    {#if store.positions.length === 0}
+    {#if enrichedActive.length === 0}
       <div class="surface-card p-6 text-center text-[12px] text-[var(--text-muted)]">
-        Belum ada posisi · buka saham di tab Radar lalu tap <b>+ Porto</b>.
+        Belum ada posisi · tap <b>+</b> di atas atau <b>+ Porto</b> dari tab Chart.
       </div>
     {:else}
       <div class="space-y-2">
-        {#each [...matchedPositions, ...openPositions] as pos (pos.id)}
-          {@const cur = store.priceLookup[pos.ticker] ?? pos.lastPrice ?? pos.entryPrice}
-          {@const pnl = calcMatchedNetPnl(pos.lots, pos.entryPrice, cur)}
-          {@const exit50 = calcExitPartialTarget(pos.entryPrice, pos.takeProfit1)}
-          {@const hitPartial = pos.status === 'MATCHED' && exit50 > 0 && cur >= exit50}
+        {#each enrichedActive as row (row.pos.id)}
           <article class="surface-card p-3 space-y-2">
             <div class="flex items-center justify-between gap-2">
-              <button type="button" onclick={() => store.openTicker(pos.ticker)} class="flex items-center gap-1.5 text-left">
-                <span class="mono text-[15px] font-extrabold">{pos.ticker}</span>
-                <span class="pill {pos.status === 'MATCHED' ? 'pill-info' : 'pill-warn'} !text-[10px]">
-                  {pos.status === 'MATCHED' ? `${pos.lots}L` : `OPEN ${pos.lots}L`}
+              <button type="button" onclick={() => store.openTicker(row.pos.ticker)} class="flex items-center gap-1.5 text-left cursor-pointer">
+                <span class="mono text-[15px] font-extrabold">{row.pos.ticker}</span>
+                <span class="pill {row.pos.status === 'MATCHED' ? 'pill-info' : 'pill-warn'} !text-[10px]">
+                  {row.pos.status === 'MATCHED' ? `${row.pos.lots}L` : `OPEN ${row.pos.lots}L`}
                 </span>
-                {#if hitPartial}
+                {#if row.hitPartial}
                   <span class="pill pill-bull !text-[10px]">Exit 50%</span>
                 {/if}
               </button>
 
               <div class="mono text-right">
-                <div class="text-[13px] font-extrabold {pnl.pnlPct >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}">
-                  {formatPct(pnl.pnlPct)}
+                <div class="text-[13px] font-extrabold {row.pnl.pnlPct >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}">
+                  {formatPct(row.pnl.pnlPct)}
                 </div>
-                <div class="text-[10.5px] text-[var(--text-muted)]">{maskRp(pnl.pnlIdr)}</div>
+                <div class="text-[10.5px] text-[var(--text-muted)]">{maskRp(row.pnl.pnlIdr)}</div>
               </div>
             </div>
 
-            <PriceLadderBar price={cur} entry={pos.entryPrice} sl={pos.stopLoss} tp1={pos.takeProfit1} />
+            <PriceLadderBar price={row.cur} entry={row.pos.entryPrice} sl={row.pos.stopLoss} tp1={row.pos.takeProfit1} />
 
             <div class="flex items-center justify-end gap-1.5 pt-0.5">
-              {#if pos.status === 'OPEN'}
-                <button type="button" onclick={() => store.markPositionMatched(pos.id)} class="pill pill-bull cursor-pointer">
+              {#if row.pos.status === 'OPEN'}
+                <button type="button" onclick={() => store.markPositionMatched(row.pos.id)} class="pill pill-bull cursor-pointer">
                   Match
                 </button>
               {:else}
-                <button type="button" onclick={() => store.closePosition(pos.id, cur)} class="pill pill-info cursor-pointer">
-                  Jual @ {formatPrice(cur)}
+                <button type="button" onclick={() => store.closePosition(row.pos.id, row.cur)} class="pill pill-info cursor-pointer">
+                  Jual @ {formatPrice(row.cur)}
                 </button>
               {/if}
-              <button type="button" onclick={() => store.deletePosition(pos.id)} class="pill pill-muted cursor-pointer">
+              <button type="button" onclick={() => store.deletePosition(row.pos.id)} class="pill pill-muted cursor-pointer">
                 Hapus
               </button>
             </div>
@@ -169,6 +224,20 @@
       </div>
     {/if}
   {:else if subTab === 'RIWAYAT'}
+    {#if realizedStats.total > 0}
+      <section class="surface-card p-3 space-y-2">
+        <div class="mono flex items-center justify-between text-[12px] font-bold">
+          <span>WinRate {realizedStats.wr}% ({realizedStats.wins}W/{realizedStats.losses}L)</span>
+          <span class="{realizedStats.sumIdr >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}">
+            {maskRp(realizedStats.sumIdr)}
+          </span>
+        </div>
+        <div class="flex h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)] gap-[2px]">
+          <div style="width:{realizedStats.wr}%;background:var(--bull)" class="h-full rounded-l-full"></div>
+          <div style="width:{100 - realizedStats.wr}%;background:var(--bear)" class="h-full rounded-r-full"></div>
+        </div>
+      </section>
+    {/if}
     {#if store.realized.length === 0}
       <div class="surface-card p-6 text-center text-[12px] text-[var(--text-muted)]">Belum ada transaksi ditutup.</div>
     {:else}
@@ -192,7 +261,6 @@
       </div>
     {/if}
   {:else}
-    <!-- Compact Alarm Creator & List -->
     <div class="surface-card flex items-center gap-1.5 p-2.5">
       <input
         type="text"
@@ -203,7 +271,7 @@
       <button
         type="button"
         onclick={() => (alarmCond = alarmCond === 'ABOVE' ? 'BELOW' : 'ABOVE')}
-        class="mono rounded-lg bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[12px] font-bold"
+        class="mono rounded-lg bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[12px] font-bold cursor-pointer"
       >
         {alarmCond === 'ABOVE' ? '≥' : '≤'}
       </button>
@@ -226,13 +294,35 @@
             </span>
           </div>
           <div class="flex items-center gap-1.5">
-            <button type="button" onclick={() => store.toggleAlarm(al.id)} class="pill {al.isActive ? 'pill-info' : 'pill-muted'}">
+            <button type="button" onclick={() => store.toggleAlarm(al.id)} class="pill cursor-pointer {al.isActive ? 'pill-info' : 'pill-muted'}">
               {al.isActive ? 'Aktif' : 'Selesai'}
             </button>
-            <button type="button" onclick={() => store.deleteAlarm(al.id)} class="pill pill-muted">✕</button>
+            <button type="button" onclick={() => store.deleteAlarm(al.id)} class="pill pill-muted cursor-pointer">✕</button>
           </div>
         </div>
       {/each}
     </div>
   {/if}
 </div>
+
+<!-- Quick Manual Add Position Modal -->
+{#if addOpen}
+  <div class="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3" role="dialog" aria-modal="true">
+    <div class="surface-card w-full max-w-md p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <span class="text-[14px] font-extrabold">Catat Posisi Cepat</span>
+        <button type="button" onclick={() => (addOpen = false)} class="px-2 text-sm font-bold text-[var(--text-muted)]">✕</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <input type="text" bind:value={formTicker} placeholder="Ticker (BRIS)" class="mono rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold uppercase" />
+        <input type="number" min="1" bind:value={formLots} placeholder="Lot" class="mono rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold" />
+        <input type="number" bind:value={formEntry} placeholder="Harga Beli" class="mono rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold" />
+        <input type="number" bind:value={formSl} placeholder="SL (opsional)" class="mono rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold" />
+      </div>
+      <input type="number" bind:value={formTp} placeholder="Target TP1 (opsional)" class="mono w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] font-bold" />
+      <button type="button" onclick={submitManualPosition} class="w-full rounded-xl bg-[var(--bull)] py-2.5 text-[13px] font-extrabold text-[#04110b] cursor-pointer">
+        Simpan Posisi
+      </button>
+    </div>
+  </div>
+{/if}
