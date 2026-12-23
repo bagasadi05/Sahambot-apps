@@ -45,33 +45,55 @@
   const mlPred = $derived(mlTicker?.prediction ?? null);
   const ob = $derived(stockbit?.available ? stockbit.orderbook ?? null : null);
 
+  let detailSeq = 0;
+
   async function loadDetail(ticker: string, tf: typeof period, force = false) {
+    const seq = ++detailSeq;
+    const currentCfg = { baseUrl: store.settings.baseUrl, apiKey: store.settings.apiKey };
     loading = true;
     needsAuth = false;
     aiBrief = null;
+    stockbit = null;
+    forensic = null;
+    calendar = null;
+    mlTicker = null;
+
+    const pDetail = api
+      .stockDetail(currentCfg, ticker, tf, '1d', (c) => {
+        if (seq === detailSeq) detail = c;
+      }, force)
+      .then((d) => {
+        if (seq === detailSeq) detail = d;
+      })
+      .catch((err) => {
+        if (seq !== detailSeq) return;
+        const msg = err instanceof Error ? err.message : 'Gagal memuat detail';
+        if (msg.includes('401') || msg.includes('403')) {
+          needsAuth = true;
+        } else {
+          store.notify(msg);
+        }
+      });
+
+    const pSb = api.stockbit(currentCfg, ticker).then((v) => {
+      if (seq === detailSeq) stockbit = v;
+    });
+    const pFn = api.forensic(currentCfg, ticker).then((v) => {
+      if (seq === detailSeq) forensic = v;
+    });
+    const pCal = api.calendar(currentCfg, ticker).then((v) => {
+      if (seq === detailSeq) calendar = v;
+    });
+    const pMl = api.mlTicker(currentCfg, ticker).then((v) => {
+      if (seq === detailSeq) mlTicker = v;
+    });
+
     try {
-      const d = await api.stockDetail(cfg, ticker, tf, '1d', (c) => (detail = c), force);
-      detail = d;
-      const [sb, fn, cal, ml] = await Promise.all([
-        api.stockbit(cfg, ticker),
-        api.forensic(cfg, ticker),
-        api.calendar(cfg, ticker),
-        api.mlTicker(cfg, ticker)
-      ]);
-      stockbit = sb;
-      forensic = fn;
-      calendar = cal;
-      mlTicker = ml;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal memuat detail';
-      if (msg.includes('401') || msg.includes('403')) {
-        needsAuth = true;
-      } else {
-        store.notify(msg);
-      }
+      await pDetail;
     } finally {
-      loading = false;
+      if (seq === detailSeq) loading = false;
     }
+    await Promise.allSettled([pSb, pFn, pCal, pMl]);
   }
 
   $effect(() => {

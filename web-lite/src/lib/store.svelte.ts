@@ -135,12 +135,17 @@ class AppStore {
   applyTheme(): void {
     if (typeof document === 'undefined') return;
     const html = document.documentElement;
-    if (this.settings.theme === 'light') {
+    const isLight = this.settings.theme === 'light';
+    if (isLight) {
       html.classList.remove('dark');
       html.classList.add('light');
     } else {
       html.classList.remove('light');
       html.classList.add('dark');
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', isLight ? '#F4F6F9' : '#080B10');
     }
   }
 

@@ -64,6 +64,8 @@ async function fetchJson<T>(
   }
 }
 
+const inFlightRequests = new Map<string, Promise<unknown>>();
+
 export async function fetchSwr<T>(
   cacheKey: string,
   maxAgeMs: number,
@@ -76,14 +78,26 @@ export async function fetchSwr<T>(
     onCached?.(cached.data);
     if (!forceRefresh && cached.fresh) return cached.data;
   }
-  try {
-    const fresh = await fetcher();
-    await writeCached(cacheKey, fresh);
-    return fresh;
-  } catch (err) {
-    if (cached) return cached.data;
-    throw err;
-  }
+
+  const dedupeKey = `${cacheKey}:${forceRefresh ? '1' : '0'}`;
+  const existing = inFlightRequests.get(dedupeKey) as Promise<T> | undefined;
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      const fresh = await fetcher();
+      await writeCached(cacheKey, fresh);
+      return fresh;
+    } catch (err) {
+      if (cached) return cached.data;
+      throw err;
+    } finally {
+      inFlightRequests.delete(dedupeKey);
+    }
+  })();
+
+  inFlightRequests.set(dedupeKey, task);
+  return task;
 }
 
 export const api = {
@@ -108,6 +122,28 @@ export const api = {
       () => fetchJson<ScreenerResponse>(cfg, `/api/screener?syariah_only=${syariahOnly}`, {}, 35_000),
       onCached,
       force
+    );
+  },
+
+  screenerSearch(
+    cfg: ApiConfig,
+    syariahOnly: boolean,
+    query: string
+  ): Promise<ScreenerResponse> {
+    const q = query.trim().toUpperCase();
+    const key = `screener_q_${syariahOnly ? 'sy' : 'all'}_${q}`;
+    return fetchSwr(
+      key,
+      2 * 60_000,
+      () =>
+        fetchJson<ScreenerResponse>(
+          cfg,
+          `/api/screener?syariah_only=${syariahOnly}&q=${encodeURIComponent(q)}`,
+          {},
+          25_000
+        ),
+      undefined,
+      false
     );
   },
 

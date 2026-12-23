@@ -76,14 +76,65 @@
     void loadRadar(false);
   });
 
+  let serverSearchItems = $state<typeof store.screenerItems>([]);
+  let searchingServer = $state(false);
+  let searchSeq = 0;
+
+  $effect(() => {
+    const q = query.trim().toUpperCase();
+    const syMode = store.settings.syariahOnly;
+    if (q.length < 2 || !store.hydrated) {
+      serverSearchItems = [];
+      searchingServer = false;
+      return;
+    }
+    const localExact = store.screenerItems.some(
+      (i) => (!syMode || i.isSyariah) && i.ticker.toUpperCase() === q
+    );
+    if (localExact) {
+      serverSearchItems = [];
+      searchingServer = false;
+      return;
+    }
+    const seq = ++searchSeq;
+    const timer = setTimeout(async () => {
+      searchingServer = true;
+      try {
+        const res = await api.screenerSearch(
+          { baseUrl: store.settings.baseUrl, apiKey: store.settings.apiKey },
+          syMode,
+          q
+        );
+        if (seq === searchSeq) serverSearchItems = res.items;
+      } catch {
+        if (seq === searchSeq) serverSearchItems = [];
+      } finally {
+        if (seq === searchSeq) searchingServer = false;
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  });
+
   async function setMarketMode(syariahOnly: boolean) {
     if (store.settings.syariahOnly === syariahOnly) return;
     await store.updateSettings({ syariahOnly });
   }
 
-  const scopedItems = $derived(
-    store.screenerItems.filter((i) => !store.settings.syariahOnly || i.isSyariah)
-  );
+  const scopedItems = $derived.by(() => {
+    const map = new Map<string, (typeof store.screenerItems)[number]>();
+    for (const item of store.screenerItems) {
+      if (!store.settings.syariahOnly || item.isSyariah) {
+        map.set(item.ticker.toUpperCase(), item);
+      }
+    }
+    for (const item of serverSearchItems) {
+      if (!store.settings.syariahOnly || item.isSyariah) {
+        const k = item.ticker.toUpperCase();
+        if (!map.has(k)) map.set(k, item);
+      }
+    }
+    return Array.from(map.values());
+  });
 
   // Market breadth visual bar (Green vs Red)
   const breadth = $derived.by(() => {
@@ -275,18 +326,32 @@
 
   <!-- Search + Sort Toggle -->
   <div class="flex items-center gap-1.5">
-    <input
-      id="radar-search"
-      type="text"
-      bind:value={query}
-      placeholder={store.settings.syariahOnly ? 'Cari emiten Syariah (BRIS, TLKM...)' : 'Cari semua BEI (BBCA, BBRI, BRIS...)'}
-      onkeydown={(e) => {
-        if (e.key === 'Enter' && query.trim().length >= 3) {
-          store.openTicker(query.trim());
-        }
-      }}
-      class="flex-1 min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[13px] font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--info)] focus:outline-none"
-    />
+    <div class="relative flex-1 min-w-0">
+      <input
+        id="radar-search"
+        type="text"
+        bind:value={query}
+        placeholder={store.settings.syariahOnly ? 'Cari emiten Syariah (BRIS, TLKM...)' : 'Cari 290 BEI (BBCA, BBRI, BRIS...)'}
+        onkeydown={(e) => {
+          if (e.key === 'Enter' && query.trim().length >= 3) {
+            store.openTicker(query.trim());
+          }
+        }}
+        class="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-3 pr-8 py-2 text-[13px] font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--info)] focus:outline-none"
+      />
+      {#if searchingServer}
+        <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-2 border-[var(--info)] border-t-transparent animate-spin"></span>
+      {:else if query}
+        <button
+          type="button"
+          onclick={() => (query = '')}
+          aria-label="Hapus pencarian"
+          class="absolute right-2 top-1/2 -translate-y-1/2 px-1 text-[11px] font-bold text-[var(--text-muted)] cursor-pointer"
+        >
+          ✕
+        </button>
+      {/if}
+    </div>
     <button
       type="button"
       onclick={cycleSort}

@@ -1,12 +1,24 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Component } from 'svelte';
   import { api } from './lib/api';
   import { store, type ActiveTab } from './lib/store.svelte';
   import RadarView from './views/RadarView.svelte';
-  import DetailView from './views/DetailView.svelte';
-  import PortfolioView from './views/PortfolioView.svelte';
-  import LabView from './views/LabView.svelte';
   import SettingsDrawer from './views/SettingsDrawer.svelte';
+
+  let DetailViewComp = $state<Component | null>(null);
+  let PortfolioViewComp = $state<Component | null>(null);
+  let LabViewComp = $state<Component | null>(null);
+
+  $effect(() => {
+    const tab = store.activeTab;
+    if (tab === 'detail' && !DetailViewComp) {
+      void import('./views/DetailView.svelte').then((m) => (DetailViewComp = m.default));
+    } else if (tab === 'portfolio' && !PortfolioViewComp) {
+      void import('./views/PortfolioView.svelte').then((m) => (PortfolioViewComp = m.default));
+    } else if (tab === 'lab' && !LabViewComp) {
+      void import('./views/LabView.svelte').then((m) => (LabViewComp = m.default));
+    }
+  });
 
   interface BeforeInstallPromptEvent extends Event {
     prompt: () => Promise<void>;
@@ -191,11 +203,31 @@
     {#if store.activeTab === 'radar'}
       <RadarView />
     {:else if store.activeTab === 'detail'}
-      <DetailView />
+      {#if DetailViewComp}
+        <DetailViewComp />
+      {:else}
+        <div class="space-y-3">
+          <div class="skeleton h-8 w-40"></div>
+          <div class="skeleton h-[240px] w-full"></div>
+          <div class="skeleton h-28 w-full"></div>
+        </div>
+      {/if}
     {:else if store.activeTab === 'portfolio'}
-      <PortfolioView />
+      {#if PortfolioViewComp}
+        <PortfolioViewComp />
+      {:else}
+        <div class="space-y-3">
+          <div class="skeleton h-24 w-full"></div>
+          <div class="skeleton h-32 w-full"></div>
+        </div>
+      {/if}
+    {:else if LabViewComp}
+      <LabViewComp />
     {:else}
-      <LabView />
+      <div class="space-y-3">
+        <div class="skeleton h-28 w-full"></div>
+        <div class="skeleton h-32 w-full"></div>
+      </div>
     {/if}
   </main>
 

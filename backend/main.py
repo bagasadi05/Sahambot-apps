@@ -30,6 +30,7 @@ except ImportError:  # pragma: no cover - Windows fallback
 from pathlib import Path
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import pydantic
@@ -748,6 +749,8 @@ def create_app(
         ],
     )
 
+    app.add_middleware(GZipMiddleware, minimum_size=500)
+
     @app.middleware("http")
     async def _ohlcv_fallback_header_middleware(request: Request, call_next):
         token, tracker = begin_request_fallback_tracking()
@@ -762,7 +765,9 @@ def create_app(
             if tracker.get("ageSeconds") is not None:
                 response.headers["X-OHLCV-Fallback-Age"] = str(tracker["ageSeconds"])
         path = request.url.path
-        if path == "/lite/sw.js":
+        if path.startswith("/lite/assets/"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif path == "/lite/sw.js":
             response.headers["Cache-Control"] = "no-cache"
             response.headers["Service-Worker-Allowed"] = "/lite/"
         elif path == "/lite/manifest.webmanifest":
