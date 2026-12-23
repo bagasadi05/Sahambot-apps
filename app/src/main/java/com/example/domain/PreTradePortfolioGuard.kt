@@ -31,7 +31,9 @@ data class PreTradePortfolioGuardResult(
     val postTradeSectorWeightPct: Double,
     val isSectorCapBreached: Boolean,
     val warnings: List<PreTradeGuardWarning> = emptyList(),
-    val summaryLine: String
+    val summaryLine: String,
+    val portfolioDrawdownPct: Double = 0.0,
+    val isKillSwitchTriggered: Boolean = false
 ) {
     val hasAnyWarning: Boolean
         get() = warnings.isNotEmpty()
@@ -52,8 +54,10 @@ object PreTradePortfolioGuard {
     const val BETA_LIMIT_RISK_OFF = 0.5
     const val CORRELATION_WARNING_THRESHOLD = 0.70
     const val SECTOR_CAP_PCT = 40.0
+    const val KILL_SWITCH_DRAWDOWN_PCT = 15.0
     const val DEFAULT_BETA = 1.0
 
+    const val CODE_DRAWDOWN_KILL_SWITCH = "DRAWDOWN_KILL_SWITCH"
     const val CODE_BETA_EXPOSURE = "BETA_EXPOSURE"
     const val CODE_PAIRWISE_CORRELATION = "PAIRWISE_CORRELATION"
     const val CODE_SECTOR_CAP = "SECTOR_CAP"
@@ -185,7 +189,31 @@ object PreTradePortfolioGuard {
         }
         val isSectorCapBreached = postTradeSectorWeightPct > SECTOR_CAP_PCT
 
+        // Portfolio Drawdown Kill-Switch (hard limit in code: unrealized drawdown >= 15% of capital)
+        val totalCostBasisIdr = matchedPositions.sumOf { pos ->
+            pos.lots.toDouble() * BeiPricing.SHARES_PER_LOT.toDouble() * pos.entryPrice
+        }
+        val unrealizedPnlIdr = currentInvestedIdr - totalCostBasisIdr
+        val portfolioDrawdownPct = if (unrealizedPnlIdr < 0.0 && safeCapitalIdr > 0.0) {
+            ((-unrealizedPnlIdr) / safeCapitalIdr) * 100.0
+        } else {
+            0.0
+        }
+        val isKillSwitchTriggered = portfolioDrawdownPct >= KILL_SWITCH_DRAWDOWN_PCT
+
         val warnings = buildList {
+            if (isKillSwitchTriggered) {
+                add(
+                    PreTradeGuardWarning(
+                        code = CODE_DRAWDOWN_KILL_SWITCH,
+                        title = "Kill-Switch Portofolio Aktif (Drawdown -${fmt1(portfolioDrawdownPct)}%)",
+                        explanation = "Unrealized drawdown portofolio mencapai -${fmt1(portfolioDrawdownPct)}% " +
+                            "(melewati batas keras ${fmt1(KILL_SWITCH_DRAWDOWN_PCT)}%) — tahan seluruh entry baru, " +
+                            "evaluasi posisi terbuka, dan perkecil ukuran lot sebelum masuk kembali.",
+                        severity = "CRITICAL"
+                    )
+                )
+            }
             if (isBetaExposureBreached) {
                 val regimeText = if (isRiskOff) "Risk-Off" else "Risk-On"
                 add(
@@ -241,7 +269,9 @@ object PreTradePortfolioGuard {
             postTradeSectorWeightPct = postTradeSectorWeightPct,
             isSectorCapBreached = isSectorCapBreached,
             warnings = warnings,
-            summaryLine = summaryLine
+            summaryLine = summaryLine,
+            portfolioDrawdownPct = portfolioDrawdownPct,
+            isKillSwitchTriggered = isKillSwitchTriggered
         )
     }
 

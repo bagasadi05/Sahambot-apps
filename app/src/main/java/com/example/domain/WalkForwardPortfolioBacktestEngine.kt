@@ -36,7 +36,14 @@ data class WalkForwardBacktestResult(
     val equityCurvePortfolio: List<Double>,
     val equityCurveIhsg: List<Double>,
     val periodLogs: List<WalkForwardPeriodLog>,
-    val summaryNote: String
+    val summaryNote: String,
+    val tStat: Double = 0.0,
+    val isStatisticallySignificant: Boolean = false,
+    val holdoutReturnPct: Double? = null,
+    val holdoutSharpeRatio: Double? = null,
+    val holdoutMaxDrawdownPct: Double? = null,
+    val doubleCostReturnPct: Double? = null,
+    val doubleCostSurvivesEdge: Boolean = false
 )
 
 /**
@@ -72,7 +79,8 @@ object WalkForwardPortfolioBacktestEngine {
         topN: Int = 3,
         buyFeePct: Double = 0.15,
         sellFeePct: Double = 0.25,
-        slippagePct: Double = 0.10
+        slippagePct: Double = 0.10,
+        computeCostStress: Boolean = true
     ): WalkForwardBacktestResult {
         val safeCapital = if (initialCapitalIdr.isFinite() && initialCapitalIdr > 0.0) {
             initialCapitalIdr
@@ -144,10 +152,23 @@ object WalkForwardPortfolioBacktestEngine {
             val rebalanceDate = cleanIhsg[t].timestamp
             val staleCutoffDate = cleanIhsg[max(0, t - MAX_STALE_SESSIONS)].timestamp
 
-            // 1. Rezim IHSG kausal (hanya memakai bar IHSG 0..t)
-            val sma50 = sliceAverage(ihsgCloses, max(0, t - 49), t)
-            val sma200 = sliceAverage(ihsgCloses, max(0, t - 199), t)
-            val isRiskOn = sma50 >= sma200
+            // 1. Rezim IHSG kausal (hanya memakai bar IHSG 0..t; hindari sma50 == sma200 pada seri pendek)
+            val isRiskOn = when {
+                t >= 199 -> {
+                    val sma50 = sliceAverage(ihsgCloses, t - 49, t)
+                    val sma200 = sliceAverage(ihsgCloses, t - 199, t)
+                    sma50 >= sma200
+                }
+                t >= 49 -> {
+                    val sma20 = sliceAverage(ihsgCloses, t - 19, t)
+                    val sma50 = sliceAverage(ihsgCloses, t - 49, t)
+                    sma20 >= sma50
+                }
+                else -> {
+                    val sma20 = sliceAverage(ihsgCloses, max(0, t - 19), t)
+                    ihsgCloses[t] >= sma20
+                }
+            }
             val regime = if (isRiskOn) "RISK-ON" else "DEFENSIVE"
             val targetExposure = if (isRiskOn) RISK_ON_EXPOSURE else DEFENSIVE_EXPOSURE
 
@@ -350,6 +371,51 @@ object WalkForwardPortfolioBacktestEngine {
         }
 
         val (sharpeRatio, sortinoRatio) = computeSharpeAndSortino(dailyNetReturns)
+        val tStat = if (years > 0.0 && sharpeRatio.isFinite()) sharpeRatio * sqrt(years) else 0.0
+        val isStatisticallySignificant = tStat >= 2.0
+
+        // Hold-out 30% terakhir OOS (adaptasi disiplin qtlib.py untuk deteksi edge decay)
+        val (holdoutReturnPct, holdoutSharpeRatio, holdoutMaxDrawdownPct) = if (oosDays >= 20) {
+            val splitIdx = (oosDays * 0.70).toInt().coerceIn(1, oosDays - 1)
+            val holdoutReturns = dailyNetReturns.subList(splitIdx, oosDays)
+            var hEq = 1.0
+            var hPeak = 1.0
+            var hMaxDd = 0.0
+            for (r in holdoutReturns) {
+                hEq *= (1.0 + r)
+                if (hEq > hPeak) hPeak = hEq
+                if (hPeak > 1e-9) {
+                    val dd = ((hPeak - hEq) / hPeak) * 100.0
+                    if (dd > hMaxDd) hMaxDd = dd
+                }
+            }
+            val (hSharpe, _) = computeSharpeAndSortino(holdoutReturns)
+            Triple((hEq - 1.0) * 100.0, hSharpe, hMaxDd)
+        } else {
+            Triple(null, null, null)
+        }
+
+        // 2x Cost Stress Test (apakah edge bertahan jika fee BEI + slippage didobel)
+        val doubleCostReturnPct: Double? = if (computeCostStress && (safeBuyFee + safeSellFee + safeSlippage) > 0.0) {
+            run(
+                barsByTicker = barsByTicker,
+                ihsgBars = ihsgBars,
+                sectorByTicker = sectorByTicker,
+                initialCapitalIdr = safeCapital,
+                rebalanceEveryTradingDays = step,
+                topN = kTopN,
+                buyFeePct = safeBuyFee * 2.0,
+                sellFeePct = safeSellFee * 2.0,
+                slippagePct = safeSlippage * 2.0,
+                computeCostStress = false
+            ).totalReturnPct
+        } else {
+            null
+        }
+        val doubleCostSurvivesEdge = doubleCostReturnPct != null &&
+            doubleCostReturnPct > 0.0 &&
+            doubleCostReturnPct >= ihsgTotalReturnPct
+
         val winRateRebalancesPct = (periodLogs.count { it.periodReturnPct > 0.0 }.toDouble() / periodLogs.size.toDouble()) * 100.0
 
         val alphaPrefix = if (alphaPct >= 0.0) "+" else ""
@@ -357,7 +423,7 @@ object WalkForwardPortfolioBacktestEngine {
         val ihsgPrefix = if (ihsgTotalReturnPct >= 0.0) "+" else ""
         val summaryNote = "Walk-Forward OOS (${periodLogs.size}x rebalance, $oosDays hari bursa): " +
             "Portofolio $retPrefix${fmt2(totalReturnPct)}% vs IHSG $ihsgPrefix${fmt2(ihsgTotalReturnPct)}% " +
-            "(Alpha $alphaPrefix${fmt2(alphaPct)}%, Sharpe ${fmt2(sharpeRatio)}, MaxDD ${fmt2(maxDrawdownPct)}%)."
+            "(Alpha $alphaPrefix${fmt2(alphaPct)}%, Sharpe ${fmt2(sharpeRatio)}, t-stat ${fmt2(tStat)}, MaxDD ${fmt2(maxDrawdownPct)}%)."
 
         return WalkForwardBacktestResult(
             initialCapitalIdr = safeCapital,
@@ -374,7 +440,14 @@ object WalkForwardPortfolioBacktestEngine {
             equityCurvePortfolio = equityCurvePortfolio,
             equityCurveIhsg = equityCurveIhsg,
             periodLogs = periodLogs,
-            summaryNote = summaryNote
+            summaryNote = summaryNote,
+            tStat = tStat,
+            isStatisticallySignificant = isStatisticallySignificant,
+            holdoutReturnPct = holdoutReturnPct,
+            holdoutSharpeRatio = holdoutSharpeRatio,
+            holdoutMaxDrawdownPct = holdoutMaxDrawdownPct,
+            doubleCostReturnPct = doubleCostReturnPct,
+            doubleCostSurvivesEdge = doubleCostSurvivesEdge
         )
     }
 

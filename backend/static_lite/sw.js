@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sahambot-lite-shell-v4';
+const CACHE_NAME = 'sahambot-lite-shell-v5';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -60,10 +60,23 @@ self.addEventListener('push', (event) => {
   );
 });
 
+function resolveSafeTargetUrl(rawUrl) {
+  const base = (self.registration && self.registration.scope) || self.location.href;
+  try {
+    const resolved = new URL(rawUrl || './', base);
+    if (resolved.origin === self.location.origin) {
+      return resolved.href;
+    }
+  } catch {
+    // fallback to scoped app root
+  }
+  return new URL('./', base).href;
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const notifData = event.notification.data || {};
-  const targetUrl = notifData.url || './';
+  const targetUrl = resolveSafeTargetUrl(notifData.url);
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {

@@ -1030,12 +1030,20 @@ class StockbitProvider:
         did_refresh: bool,
         *,
         can_refresh: bool = True,
+        env_seed_key: Optional[str] = None,
     ) -> tuple[Optional[dict[str, Any]], bool]:
         """If upstream returned 401 (TOKEN_EXPIRED) and we haven't refreshed yet, refresh once."""
         if err == CIRCUIT_TOKEN_EXPIRED and can_refresh and norm_refresh and not did_refresh:
-            refreshed, _ = self.refresh_access_token(norm_refresh)
+            refreshed, refresh_err = self.refresh_access_token(norm_refresh)
             if refreshed is not None:
                 return refreshed, True
+            if env_seed_key and refresh_err in (CIRCUIT_TOKEN_EXPIRED, CIRCUIT_PAYMENT_REQUIRED):
+                try:
+                    from alpha.stockbit_cron_session import record_cron_stockbit_error
+
+                    record_cron_stockbit_error(env_seed_key, refresh_err)
+                except Exception as exc:
+                    logger.warning("Failed recording reactive Stockbit revocation health: %s", exc)
             return None, True
         return None, did_refresh
 
@@ -1063,18 +1071,21 @@ class StockbitProvider:
         if not server_mode and caller_explicit_refresh:
             return new_refreshed, active_token
         if not server_mode and env_seed_key:
+            saved = False
             try:
                 from alpha.stockbit_cron_session import save_cron_stockbit_tokens
 
-                save_cron_stockbit_tokens(
-                    env_seed_key,
-                    access_token=active_token,
-                    refresh_token=new_refreshed.get("refreshToken") or effective_refresh,
-                    expires_at=new_refreshed.get("expiresAt"),
+                saved = bool(
+                    save_cron_stockbit_tokens(
+                        env_seed_key,
+                        access_token=active_token,
+                        refresh_token=new_refreshed.get("refreshToken") or effective_refresh,
+                        expires_at=new_refreshed.get("expiresAt"),
+                    )
                 )
             except Exception as exc:
                 logger.warning("Failed persisting reactively refreshed server env Stockbit token: %s", exc)
-            return None, None
+            return (None, None) if saved else (None, active_token)
         return None, active_token
 
     def get_bandar_with_refresh(
@@ -1133,7 +1144,7 @@ class StockbitProvider:
         bandar, err = self.fetch_bandar(symbol, header_token=active_token, device_id=dev_id)
         if bandar is None:
             new_refreshed, did_refresh = self._try_reactive_refresh(
-                err, effective_refresh, did_refresh, can_refresh=can_refresh
+                err, effective_refresh, did_refresh, can_refresh=can_refresh, env_seed_key=env_seed_key
             )
             if new_refreshed is not None:
                 refreshed_tokens, active_token = self._apply_reactive_refresh(
@@ -1220,7 +1231,7 @@ class StockbitProvider:
         ob, err = self.fetch_orderbook(symbol, header_token=active_token, device_id=dev_id)
         if ob is None:
             new_refreshed, did_refresh = self._try_reactive_refresh(
-                err, effective_refresh, did_refresh, can_refresh=can_refresh
+                err, effective_refresh, did_refresh, can_refresh=can_refresh, env_seed_key=env_seed_key
             )
             if new_refreshed is not None:
                 refreshed_tokens, active_token = self._apply_reactive_refresh(
@@ -1312,7 +1323,7 @@ class StockbitProvider:
         bandar, err_bandar = self.fetch_bandar(symbol, header_token=active_token, device_id=dev_id)
         if bandar is None:
             new_refreshed, did_refresh = self._try_reactive_refresh(
-                err_bandar, effective_refresh, did_refresh, can_refresh=can_refresh
+                err_bandar, effective_refresh, did_refresh, can_refresh=can_refresh, env_seed_key=env_seed_key
             )
             if new_refreshed is not None:
                 refreshed_tokens, active_token = self._apply_reactive_refresh(
@@ -1336,7 +1347,7 @@ class StockbitProvider:
             orderbook, err_ob = self.fetch_orderbook(symbol, header_token=active_token, device_id=dev_id)
             if orderbook is None:
                 new_refreshed, did_refresh = self._try_reactive_refresh(
-                    err_ob, effective_refresh, did_refresh, can_refresh=can_refresh
+                    err_ob, effective_refresh, did_refresh, can_refresh=can_refresh, env_seed_key=env_seed_key
                 )
                 if new_refreshed is not None:
                     refreshed_tokens, active_token = self._apply_reactive_refresh(
@@ -1355,7 +1366,7 @@ class StockbitProvider:
                 keystats, err_ks = self.fetch_keystats(symbol, header_token=active_token, device_id=dev_id)
                 if keystats is None:
                     new_refreshed, did_refresh = self._try_reactive_refresh(
-                        err_ks, effective_refresh, did_refresh, can_refresh=can_refresh
+                        err_ks, effective_refresh, did_refresh, can_refresh=can_refresh, env_seed_key=env_seed_key
                     )
                     if new_refreshed is not None:
                         refreshed_tokens, active_token = self._apply_reactive_refresh(

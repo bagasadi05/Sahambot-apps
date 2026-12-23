@@ -137,6 +137,8 @@ import com.example.ui.components.stockSharedElement
 import com.example.ui.theme.CoralBearish
 import com.example.ui.theme.CoralSurface
 import com.example.ui.theme.CyanMuted
+import com.example.ui.viewmodel.isNegatedOrAvoidScreenerVerdict
+import com.example.ui.viewmodel.isPositiveScreenerBuyVerdict
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ElevatedNavy
 import com.example.ui.theme.EmeraldBullish
@@ -602,6 +604,8 @@ internal fun ScreenerEditorialEmptyState(
     }
 }
 
+private val ScreenerCardShape = RoundedCornerShape(20.dp)
+
 @Composable
 internal fun ScreenerStockCard(
     item: ScreenerItemDto,
@@ -626,8 +630,8 @@ internal fun ScreenerStockCard(
     val verdictUpper = remember(item.verdict) { item.verdict?.uppercase().orEmpty() }
     val verdictLabel = remember(item.verdict) { formatVerdictLabel(item.verdict) }
     val verdictColor = when {
-        verdictUpper.contains("BUY") || verdictUpper.contains("ACCUM") || verdictUpper.contains("LAYAK") -> EmeraldBullish
-        verdictUpper.contains("AVOID") || verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") -> CoralBearish
+        isPositiveScreenerBuyVerdict(verdictUpper) -> EmeraldBullish
+        isNegatedOrAvoidScreenerVerdict(verdictUpper) -> CoralBearish
         else -> WarmAmber
     }
     val priceFormatted = remember(item.price) { BeiPricing.formatPriceIdr(item.price) }
@@ -643,7 +647,7 @@ internal fun ScreenerStockCard(
         relativeRank?.quintile
     ) {
         buildList {
-            item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.1fx".format(it)) }
+            item.netRiskReward?.takeIf { it > 0.0 }?.let { add(String.format(Locale.US, "R:R %.1fx", it)) }
             val tpPct = item.probTpPct
             val ev = item.expectedR?.takeIf { it.isFinite() }
             if (tpPct != null && ev != null) {
@@ -654,12 +658,12 @@ internal fun ScreenerStockCard(
     }
 
     val cardInteractionSource = remember { MutableInteractionSource() }
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = ScreenerCardShape
     val cardBg = if (isSelected) ElevatedNavy.copy(alpha = 0.85f) else SlateSurface
     val cardBorderColor = if (isSelected) ElectricCyan.copy(alpha = 0.55f) else HairlineBorder.copy(alpha = 0.60f)
     val verdictBadgeBg = when {
-        verdictUpper.contains("BUY") || verdictUpper.contains("ACCUM") || verdictUpper.contains("LAYAK") -> EmeraldSurface
-        verdictUpper.contains("AVOID") || verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") -> CoralSurface
+        isPositiveScreenerBuyVerdict(verdictUpper) -> EmeraldSurface
+        isNegatedOrAvoidScreenerVerdict(verdictUpper) -> CoralSurface
         else -> AmberSurface
     }
     val tpPctVal = item.probTpPct
@@ -674,7 +678,6 @@ internal fun ScreenerStockCard(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .bentoPressScale(cardInteractionSource)
-            .clip(cardShape)
             .clickable(
                 interactionSource = cardInteractionSource,
                 indication = LocalIndication.current,
@@ -828,11 +831,15 @@ internal fun ScreenerStockCard(
                                     }
                                 }
                         )
-                        val evSummary = buildList {
-                            add("TP $tpPctVal%")
-                            if (evVal != null) add(String.format(Locale.US, "%+.1fR", evVal))
-                            item.netRiskReward?.takeIf { it > 0.0 }?.let { add("R:R %.1fx".format(it)) }
-                        }.joinToString(" · ")
+                        val evSummary = remember(tpPctVal, evVal, item.netRiskReward) {
+                            buildList {
+                                add("TP $tpPctVal%")
+                                if (evVal != null) add(String.format(Locale.US, "%+.1fR", evVal))
+                                item.netRiskReward?.takeIf { it > 0.0 }?.let {
+                                    add(String.format(Locale.US, "R:R %.1fx", it))
+                                }
+                            }.joinToString(" · ")
+                        }
                         Text(
                             text = evSummary,
                             style = MonoLabelSmallStyle,

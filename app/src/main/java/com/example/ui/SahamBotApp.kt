@@ -1866,6 +1866,7 @@ private fun ResearchTabSlot(
         modifier = modifier,
         walkForwardResult = sevenLayerState.walkForwardResult,
         isRunningWalkForward = sevenLayerState.isRunningWalkForward,
+        walkForwardError = sevenLayerState.walkForwardError,
         activeCapitalIdr = userSettings.defaultCapitalIdr,
         onRunWalkForward = {
             sevenLayerViewModel.runWalkForwardPortfolioBacktest(userSettings.defaultCapitalIdr)

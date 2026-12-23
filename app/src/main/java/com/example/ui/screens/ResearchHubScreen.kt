@@ -115,6 +115,7 @@ import com.example.ui.theme.CoralBearish
 import com.example.ui.theme.CoralSurface
 import com.example.ui.theme.CyanMuted
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ResearchHeroTokens
 import com.example.ui.theme.ElevatedNavy
 import com.example.ui.theme.EmeraldBullish
 import com.example.ui.theme.EmeraldSurface
@@ -143,6 +144,7 @@ fun ResearchHubScreen(
     modifier: Modifier = Modifier,
     walkForwardResult: WalkForwardBacktestResult? = null,
     isRunningWalkForward: Boolean = false,
+    walkForwardError: String? = null,
     activeCapitalIdr: Double = 10_000_000.0,
     onRunWalkForward: () -> Unit = {}
 ) {
@@ -230,7 +232,8 @@ fun ResearchHubScreen(
                 result = walkForwardResult,
                 isRunning = isRunningWalkForward,
                 capitalIdr = activeCapitalIdr,
-                onRunWalkForward = onRunWalkForward
+                onRunWalkForward = onRunWalkForward,
+                errorMessage = walkForwardError
             )
         }
     }
@@ -241,18 +244,6 @@ private enum class ResearchSubTab(val label: String, val testTag: String) {
     SCORECARD("Scorecard", "research_tab_scorecard"),
     GLOSSARY("Kamus / Belajar", "research_tab_glossary"),
     WALK_FORWARD("Walk-Forward", "research_tab_walk_forward")
-}
-
-private object ResearchHeroTokens {
-    val ScrimStart = Color(0xE00B141E)
-    val ScrimMid = Color(0xB80E1E2B)
-    val ScrimEnd = Color(0x520E1E2B)
-    val LabPillSurface = Color(0xFF0F2922)
-    val LabPillBorder = Color(0xFF34D399)
-    val LabPillText = Color(0xFF6EE7B7)
-    val StatusPillSurface = Color(0xFF0F172A)
-    val OnDarkPrimary = Color(0xFFF8FAFC)
-    val OnDarkSecondary = Color(0xFFE2E8F0)
 }
 
 @Composable
@@ -462,7 +453,7 @@ private fun LiveScorecardSubTab(
                             Surface(
                                 color = CyanMuted,
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -650,7 +641,7 @@ private fun LiveScorecardSubTab(
                         Surface(
                             color = CyanMuted,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -1274,7 +1265,7 @@ private fun AlphaEngineLiveEvaluationCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = { showBaselineInfo = true },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Info,
@@ -1283,7 +1274,7 @@ private fun AlphaEngineLiveEvaluationCard(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        IconButton(onClick = onRefreshClick, enabled = !isFetching, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = onRefreshClick, enabled = !isFetching, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = "Muat ulang ujian LIVE",

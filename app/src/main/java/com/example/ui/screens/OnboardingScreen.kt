@@ -87,6 +87,7 @@ import com.example.ui.components.ComplianceSheetTab
 import com.example.ui.components.LegalComplianceSheet
 import com.example.ui.theme.CoralBearish
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.OnboardingHeroScrim
 import com.example.ui.theme.ElevatedNavy
 import com.example.ui.theme.EmeraldBullish
 import com.example.ui.theme.HairlineBorder
@@ -270,7 +271,7 @@ fun OnboardingScreen(
                                     .align(Alignment.BottomCenter)
                                     .background(
                                         Brush.verticalGradient(
-                                            colors = listOf(Color.Transparent, Color(0x8A0B141E))
+                                            colors = listOf(Color.Transparent, OnboardingHeroScrim)
                                         )
                                     )
                             )

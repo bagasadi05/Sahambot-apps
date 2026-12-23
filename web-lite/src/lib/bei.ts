@@ -129,8 +129,19 @@ export function formatPct(value?: number | null, digits = 1): string {
 
 export function normalizeVerdict(raw?: string | null): 'BELI' | 'TUNGGU' | 'HINDARI' {
   const v = (raw || '').toUpperCase();
+  if (
+    v.includes('TIDAK LAYAK') ||
+    v.includes('BELUM LAYAK') ||
+    v.includes('NOT BUY') ||
+    v.includes('NON-BUY') ||
+    v.includes('JANGAN BELI') ||
+    v.includes('HINDARI') ||
+    v.includes('AVOID') ||
+    v.includes('SELL')
+  ) {
+    return 'HINDARI';
+  }
   if (v.includes('BUY') || v.includes('BELI') || v.includes('LAYAK') || v.includes('ACCUM')) return 'BELI';
-  if (v.includes('SELL') || v.includes('AVOID') || v.includes('HINDARI')) return 'HINDARI';
   return 'TUNGGU';
 }
 

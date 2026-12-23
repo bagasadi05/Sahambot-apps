@@ -478,10 +478,12 @@ fun EquityBenchmarkChart(
                                 // Portfolio line (solid electric cyan)
                                 drawPath(path = portPath, color = colors.electricCyan, style = portStroke)
 
-                                // Active point markers + scrub crosshair
-                                val ax = activeIdx * stepX
-                                val apy = valToY(activePortPct)
-                                if (selectedIdx != null) {
+                                // Active point markers + scrub crosshair (state read deferred to draw phase)
+                                val drawSelectedIdx = selectedIdx
+                                val drawActiveIdx = (drawSelectedIdx ?: (pointCount - 1)).coerceIn(0, pointCount - 1)
+                                val ax = drawActiveIdx * stepX
+                                val apy = valToY(alignedPort.getOrElse(drawActiveIdx) { 0.0 })
+                                if (drawSelectedIdx != null) {
                                     drawLine(
                                         color = crosshairColor,
                                         start = Offset(ax, 0f),
@@ -491,7 +493,7 @@ fun EquityBenchmarkChart(
                                     )
                                 }
                                 if (hasBenchmark) {
-                                    val aby = valToY(activeIhsgPct)
+                                    val aby = valToY(alignedIhsg.getOrElse(drawActiveIdx) { 0.0 })
                                     drawCircle(
                                         color = colors.warmAmber,
                                         radius = benchDotRadius,

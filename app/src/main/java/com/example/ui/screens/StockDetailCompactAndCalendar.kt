@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.viewmodel.isNegatedOrAvoidScreenerVerdict
+import com.example.ui.viewmodel.isPositiveScreenerBuyVerdict
+
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -459,7 +462,10 @@ internal fun DetailCompactSignalCard(
     onExpandFullAnalysis: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val verdictUpper = detail.cek?.verdict?.uppercase().orEmpty()
+    val verdictUpper = detail.cek?.verdict?.uppercase(Locale.US).orEmpty()
+    val isPositiveBuyVerdict = isPositiveScreenerBuyVerdict(verdictUpper)
+    val isNegatedOrAvoidVerdict = isNegatedOrAvoidScreenerVerdict(verdictUpper)
+    val isPositiveAccumVerdict = isPositiveBuyVerdict && verdictUpper.contains("ACCUM")
     val allVetos = detail.powerScore?.vetoReasons.orEmpty()
     val hasArbRisk = detail.levels?.arbGapRisk == true
     val isNonSyariahWarn = !detail.isSyariah && userSettings.syariahOnlyDefault
@@ -471,7 +477,7 @@ internal fun DetailCompactSignalCard(
     val simpleSignalDesc: String
     when (assistantDirective?.action) {
         AssistantAction.BELI -> {
-            simpleSignalLabel = if (verdictUpper.contains("ACCUM")) "CICIL BELI" else "BELI"
+            simpleSignalLabel = if (isPositiveAccumVerdict) "CICIL BELI" else "BELI"
             simpleSignalColor = EmeraldBullish
             simpleSignalBg = EmeraldSurface.copy(alpha = 0.65f)
             simpleSignalDesc = assistantDirective.headline
@@ -496,23 +502,23 @@ internal fun DetailCompactSignalCard(
         }
         null -> {
             when {
-                verdictUpper.contains("ACCUM") -> {
+                isNegatedOrAvoidVerdict -> {
+                    simpleSignalLabel = "HINDARI"
+                    simpleSignalColor = CoralBearish
+                    simpleSignalBg = CoralSurface.copy(alpha = 0.65f)
+                    simpleSignalDesc = "Risiko tinggi"
+                }
+                isPositiveAccumVerdict -> {
                     simpleSignalLabel = "CICIL BELI"
                     simpleSignalColor = EmeraldBullish
                     simpleSignalBg = EmeraldSurface.copy(alpha = 0.65f)
                     simpleSignalDesc = "Cicil bertahap"
                 }
-                verdictUpper.contains("BUY") || verdictUpper.contains("LAYAK") -> {
+                isPositiveBuyVerdict -> {
                     simpleSignalLabel = "BELI"
                     simpleSignalColor = EmeraldBullish
                     simpleSignalBg = EmeraldSurface.copy(alpha = 0.65f)
                     simpleSignalDesc = "Tren & volume kuat"
-                }
-                verdictUpper.contains("SELL") || verdictUpper.contains("AVOID") || verdictUpper.contains("HINDARI") -> {
-                    simpleSignalLabel = "HINDARI"
-                    simpleSignalColor = CoralBearish
-                    simpleSignalBg = CoralSurface.copy(alpha = 0.65f)
-                    simpleSignalDesc = "Risiko tinggi"
                 }
                 else -> {
                     simpleSignalLabel = "TUNGGU"
@@ -527,7 +533,7 @@ internal fun DetailCompactSignalCard(
     // 2. Risky Buy Signal section
     val hasRiskyBuySignal = tacticalCandidate != null ||
         assistantDirective?.action == AssistantAction.BELI_TAKTIS ||
-        ((verdictUpper.contains("BUY") || verdictUpper.contains("ACCUM") || verdictUpper.contains("LAYAK")) &&
+        (isPositiveBuyVerdict &&
             (hasArbRisk || allVetos.isNotEmpty() || isNonSyariahWarn))
 
     val riskyBuySummary: String = when {

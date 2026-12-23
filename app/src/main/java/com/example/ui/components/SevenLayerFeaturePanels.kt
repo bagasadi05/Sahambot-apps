@@ -1620,7 +1620,7 @@ fun PortfolioRiskAndJournalSubTab(
                             color = TextPrimary,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = onRefreshRisk, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = onRefreshRisk) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "Hitung Risiko", tint = ElectricCyan, modifier = Modifier.size(18.dp))
                         }
                     }

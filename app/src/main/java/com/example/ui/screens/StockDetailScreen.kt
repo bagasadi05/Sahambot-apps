@@ -208,6 +208,7 @@ import com.example.ui.viewmodel.ChartTimeframe
 import com.example.ui.viewmodel.DetailUiState
 import com.example.ui.viewmodel.MuseSendUiState
 import com.example.ui.viewmodel.UiLoadState
+import com.example.ui.viewmodel.isPositiveScreenerBuyVerdict
 import java.util.Locale
 
 internal val TICKER_SANITIZE_REGEX = Regex("[^A-Z0-9]")
@@ -811,8 +812,8 @@ fun StockDetailScreen(
         }
 
         if (activeDetail != null) {
-            val verdictUpper = activeDetail.cek?.verdict?.uppercase().orEmpty()
-            val isBuyVerdict = verdictUpper.contains("BUY") || verdictUpper.contains("ACCUM") || verdictUpper.contains("LAYAK")
+            val verdictUpper = activeDetail.cek?.verdict?.uppercase(Locale.US).orEmpty()
+            val isBuyVerdict = isPositiveScreenerBuyVerdict(verdictUpper)
             val entryPrice = activeDetail.levels?.entryPullbackMa20 ?: activeDetail.price
             val rrRatio = activeDetail.levels?.netRiskRewardRatio
             Surface(
@@ -843,7 +844,7 @@ fun StockDetailScreen(
                         )
                         Text(
                             text = if (rrRatio != null && rrRatio > 0.0) {
-                                "R:R %.1fx".format(rrRatio)
+                                String.format(Locale.US, "R:R %.1fx", rrRatio)
                             } else {
                                 formatVerdictLabel(activeDetail.cek?.verdict)
                             },

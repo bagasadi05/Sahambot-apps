@@ -253,9 +253,7 @@ fun SettingsScreen(
         // Background alerts remain enabled and still evaluate in-app even if system notifications are declined
     }
 
-    val fileDateStamp = remember {
-        SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-    }
+    // Timestamp dibentuk dinamis saat tombol ekspor ditekan agar ekspor berulang tidak memakai stempel lama.
 
     var expandAppearance by rememberSaveable { mutableStateOf(false) }
     var expandServerStockbit by rememberSaveable {
@@ -1640,9 +1638,9 @@ fun SettingsScreen(
         item(key = "settings_card_backup_restore", contentType = "settings_data_backup") {
             SettingsBackupRestoreCard(
                 isBackupBusy = uiState.isBackupBusy,
-                onExportJson = { exportJsonLauncher.launch("sahambot_backup_$fileDateStamp.json") },
+                onExportJson = { exportJsonLauncher.launch("sahambot_backup_${formatBackupFileTimestamp()}.json") },
                 onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                onExportCsv = { exportCsvLauncher.launch("sahambot_portofolio_$fileDateStamp.csv") }
+                onExportCsv = { exportCsvLauncher.launch("sahambot_portofolio_${formatBackupFileTimestamp()}.csv") }
             )
         }
 
@@ -1674,3 +1672,6 @@ fun SettingsScreen(
         )
     }
 }
+
+internal fun formatBackupFileTimestamp(now: Date = Date()): String =
+    SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(now)

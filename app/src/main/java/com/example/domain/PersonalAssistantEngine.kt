@@ -338,7 +338,8 @@ object PersonalAssistantEngine {
             sectorRegime = sectorRegime,
             eventCalendarRisk = eventCalendarRisk,
             priceVsVwap20Pct = entryRefinement.priceVsVwap20Pct,
-            portfolioGuard = portfolioGuard
+            portfolioGuard = portfolioGuard,
+            tripleBarrier = detail.levels?.tripleBarrier
         )
 
         val baseDirective = if (isHolding) {
@@ -446,7 +447,8 @@ object PersonalAssistantEngine {
         sectorRegime: SectorRegimeSummary? = null,
         eventCalendarRisk: EventCalendarRiskResult? = null,
         priceVsVwap20Pct: Double? = null,
-        portfolioGuard: PreTradePortfolioGuardResult? = null
+        portfolioGuard: PreTradePortfolioGuardResult? = null,
+        tripleBarrier: com.example.data.remote.TripleBarrierForecastDto? = null
     ): List<AssistantOverlayWarning> {
         val list = mutableListOf<AssistantOverlayWarning>()
 
@@ -556,14 +558,32 @@ object PersonalAssistantEngine {
         }
         if (portfolioGuard != null && portfolioGuard.warnings.isNotEmpty()) {
             for (guardWarning in portfolioGuard.warnings) {
+                val isCriticalKillSwitch = guardWarning.code == PreTradePortfolioGuard.CODE_DRAWDOWN_KILL_SWITCH ||
+                    guardWarning.severity.equals("CRITICAL", ignoreCase = true)
                 list += AssistantOverlayWarning(
-                    level = 5,
+                    level = if (isCriticalKillSwitch) 1 else 5,
                     severity = guardWarning.severity,
                     category = "PORTFOLIO",
                     title = guardWarning.title,
                     explanation = guardWarning.explanation
                 )
             }
+        }
+
+        // Level 6: Triple-Barrier 20H Probability Calibration (non-veto caution when calibrated N >= 10)
+        if (tripleBarrier != null &&
+            tripleBarrier.rawSampleCount >= 10 &&
+            (tripleBarrier.expectedR <= -0.10 || tripleBarrier.probSlPct >= tripleBarrier.probTpPct + 10)
+        ) {
+            val expRText = String.format(Locale.US, "%+.2fR", tripleBarrier.expectedR)
+            list += AssistantOverlayWarning(
+                level = 6,
+                severity = "MEDIUM",
+                category = "PROBABILITY",
+                title = "Peluang Historis ${tripleBarrier.horizonDays}H Negatif ($expRText)",
+                explanation = "Simulasi Triple-Barrier (N=${tripleBarrier.rawSampleCount}, ${tripleBarrier.confidenceTier}): " +
+                    "TP ${tripleBarrier.probTpPct}% vs SL ${tripleBarrier.probSlPct}%. Pertimbangkan ukuran lot lebih konservatif."
+            )
         }
 
         return list
@@ -1321,12 +1341,19 @@ object PersonalAssistantEngine {
 
     private fun isRegularBuyVerdict(verdict: String?): Boolean {
         val u = verdict.orEmpty().trim().uppercase()
+        if (u.isEmpty() || isAvoidVerdict(u)) return false
         return u.contains("BUY") || u.contains("LAYAK") || u.contains("ACCUMULATE")
     }
 
     private fun isAvoidVerdict(verdict: String?): Boolean {
         val u = verdict.orEmpty().trim().uppercase()
-        return u.contains("HINDARI") || u.contains("AVOID") || u.contains("SELL")
+        return u.contains("TIDAK LAYAK") ||
+            u.contains("BELUM LAYAK") ||
+            u.contains("NOT BUY") ||
+            u.contains("NON-BUY") ||
+            u.contains("HINDARI") ||
+            u.contains("AVOID") ||
+            u.contains("SELL")
     }
 
     private fun normalizeTicker(ticker: String): String {

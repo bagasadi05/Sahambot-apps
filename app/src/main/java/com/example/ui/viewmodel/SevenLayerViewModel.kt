@@ -29,6 +29,8 @@ import com.example.domain.RelativeTwelveFactorRank
 import com.example.domain.SectorRotationRow
 import com.example.domain.SevenLayerProEngine
 import com.example.domain.SevenLayerStockReport
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -63,6 +65,7 @@ data class SevenLayerUiState(
     val isLoadingScorecard: Boolean = false,
     val walkForwardResult: WalkForwardBacktestResult? = null,
     val isRunningWalkForward: Boolean = false,
+    val walkForwardError: String? = null,
     val feedbackBanner: String? = null
 )
 
@@ -132,11 +135,24 @@ class SevenLayerViewModel(
 
     fun refreshMacroNews(forceRefresh: Boolean = true) {
         macroNewsJob?.cancel()
-        macroNewsJob = viewModelScope.launch {
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _uiState.update { it.copy(isLoadingMacroNews = true) }
-            val summary = runCatching { coordinator.fetchMacroNewsSummary(forceRefresh) }.getOrNull()
-            _uiState.update { it.copy(macroNews = summary, isLoadingMacroNews = false) }
+            try {
+                val summary = runCatchingNonCancellation {
+                    coordinator.fetchMacroNewsSummary(forceRefresh)
+                }.getOrNull()
+                if (macroNewsJob === currentJob) {
+                    _uiState.update { it.copy(macroNews = summary, isLoadingMacroNews = false) }
+                }
+            } finally {
+                if (macroNewsJob === currentJob) {
+                    _uiState.update { it.copy(isLoadingMacroNews = false) }
+                }
+            }
         }
+        macroNewsJob = currentJob
+        currentJob.start()
     }
 
     fun refreshIntermarketMacro(forceRefresh: Boolean = false) {
@@ -144,31 +160,69 @@ class SevenLayerViewModel(
             return
         }
         intermarketJob?.cancel()
-        intermarketJob = viewModelScope.launch {
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _uiState.update { it.copy(isLoadingIntermarket = true) }
-            val summary = runCatching { coordinator.fetchIntermarketMacroSummary(forceRefresh) }.getOrNull()
-            _uiState.update { current ->
-                current.copy(
-                    intermarketMacro = summary ?: current.intermarketMacro,
-                    isLoadingIntermarket = false
-                )
+            try {
+                val summary = runCatchingNonCancellation {
+                    coordinator.fetchIntermarketMacroSummary(forceRefresh)
+                }.getOrNull()
+                if (intermarketJob === currentJob) {
+                    _uiState.update { current ->
+                        current.copy(
+                            intermarketMacro = summary ?: current.intermarketMacro,
+                            isLoadingIntermarket = false
+                        )
+                    }
+                }
+            } finally {
+                if (intermarketJob === currentJob) {
+                    _uiState.update { it.copy(isLoadingIntermarket = false) }
+                }
             }
         }
+        intermarketJob = currentJob
+        currentJob.start()
     }
 
     fun runWalkForwardPortfolioBacktest(capitalIdr: Double) {
         if (_uiState.value.isRunningWalkForward) return
         walkForwardJob?.cancel()
-        walkForwardJob = viewModelScope.launch {
-            _uiState.update { it.copy(isRunningWalkForward = true) }
-            val result = runCatching { coordinator.runWalkForwardPortfolioBacktest(capitalIdr) }.getOrNull()
-            _uiState.update { current ->
-                current.copy(
-                    walkForwardResult = result ?: current.walkForwardResult,
-                    isRunningWalkForward = false
-                )
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            _uiState.update { it.copy(isRunningWalkForward = true, walkForwardError = null) }
+            try {
+                val outcome = runCatchingNonCancellation {
+                    coordinator.runWalkForwardPortfolioBacktest(capitalIdr)
+                }
+                if (walkForwardJob === currentJob) {
+                    _uiState.update { current ->
+                        outcome.fold(
+                            onSuccess = { res ->
+                                current.copy(
+                                    walkForwardResult = res,
+                                    isRunningWalkForward = false,
+                                    walkForwardError = null
+                                )
+                            },
+                            onFailure = { err ->
+                                current.copy(
+                                    isRunningWalkForward = false,
+                                    walkForwardError = err.message?.takeIf { it.isNotBlank() }
+                                        ?: "Gagal menjalankan simulasi Walk-Forward. Coba lagi saat koneksi stabil."
+                                )
+                            }
+                        )
+                    }
+                }
+            } finally {
+                if (walkForwardJob === currentJob) {
+                    _uiState.update { it.copy(isRunningWalkForward = false) }
+                }
             }
         }
+        walkForwardJob = currentJob
+        currentJob.start()
     }
 
     /**
@@ -220,7 +274,8 @@ class SevenLayerViewModel(
         val incomingTicker = detail.ticker.trim().uppercase()
         val isTickerSwitch = lastDetailTicker != null && lastDetailTicker != incomingTicker
         lastDetailTicker = incomingTicker
-        detailReportJob = viewModelScope.launch {
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _uiState.update { current ->
                 if (isTickerSwitch) {
                     current.copy(
@@ -233,70 +288,80 @@ class SevenLayerViewModel(
                     current.copy(isLoadingStockReport = true)
                 }
             }
-            val barsDeferred = async(Dispatchers.Default) {
-                detail.candles.mapNotNull { c ->
-                    val close = c.close?.takeIf { it.isFinite() && it > 0.0 } ?: return@mapNotNull null
-                    val open = c.open?.takeIf { it.isFinite() && it > 0.0 } ?: close
-                    val high = c.high?.takeIf { it.isFinite() && it > 0.0 }?.coerceAtLeast(maxOf(open, close))
-                        ?: maxOf(open, close)
-                    val low = c.low?.takeIf { it.isFinite() && it > 0.0 }?.coerceAtMost(minOf(open, close))
-                        ?: minOf(open, close)
-                    RawBar(
-                        timestamp = c.timestamp,
-                        open = open,
-                        high = high,
-                        low = low,
-                        close = close,
-                        volume = (c.volume ?: 0L).coerceAtLeast(0L)
-                    )
+            try {
+                val barsDeferred = async(Dispatchers.Default) {
+                    detail.candles.mapNotNull { c ->
+                        val close = c.close?.takeIf { it.isFinite() && it > 0.0 } ?: return@mapNotNull null
+                        val open = c.open?.takeIf { it.isFinite() && it > 0.0 } ?: close
+                        val high = c.high?.takeIf { it.isFinite() && it > 0.0 }?.coerceAtLeast(maxOf(open, close))
+                            ?: maxOf(open, close)
+                        val low = c.low?.takeIf { it.isFinite() && it > 0.0 }?.coerceAtMost(minOf(open, close))
+                            ?: minOf(open, close)
+                        RawBar(
+                            timestamp = c.timestamp,
+                            open = open,
+                            high = high,
+                            low = low,
+                            close = close,
+                            volume = (c.volume ?: 0L).coerceAtLeast(0L)
+                        )
+                    }
+                }
+                val quantDeferred = async(Dispatchers.Default) {
+                    runCatchingNonCancellation {
+                        val bars = barsDeferred.await()
+                        val sector = IdxIcSector.fromRawSector(detail.sector)
+                        val isFca = detail.board?.let { b ->
+                            b.contains("FCA", ignoreCase = true) || b.contains("Pemantauan", ignoreCase = true)
+                        } ?: false
+                        InstitutionalQuantEngine.analyze(
+                            ticker = detail.ticker,
+                            bars = bars,
+                            fundamental = detail.fundamental,
+                            sector = sector,
+                            currentPrice = detail.price,
+                            capitalIdr = capitalIdr,
+                            isFca = isFca
+                        )
+                    }.getOrNull()
+                }
+                val report = runCatchingNonCancellation {
+                    coordinator.buildSevenLayerReport(detail, regime, forceRefreshNews)
+                }.getOrNull()
+                val realismDeferred = async(Dispatchers.Default) {
+                    runCatchingNonCancellation {
+                        val bars = barsDeferred.await()
+                        val orderVal = if (capitalIdr.isFinite() && capitalIdr > 0.0) capitalIdr else 10_000_000.0
+                        EmpiricalRealismEngine.evaluate(
+                            detail = detail,
+                            bars = bars,
+                            universeItems = universeItems,
+                            regime = regime,
+                            orderValueIdr = orderVal,
+                            hasNews = report?.newsSummary?.articles?.isNotEmpty() == true
+                        )
+                    }.getOrNull()
+                }
+                val quantReport = quantDeferred.await()
+                val realismReport = realismDeferred.await()
+                if (detailReportJob === currentJob) {
+                    _uiState.update {
+                        it.copy(
+                            activeStockReport = report,
+                            activeQuantReport = quantReport,
+                            activeRealismReport = realismReport,
+                            isLoadingStockReport = false
+                        )
+                    }
+                }
+            } finally {
+                if (detailReportJob === currentJob) {
+                    _uiState.update { it.copy(isLoadingStockReport = false) }
                 }
             }
-            val quantDeferred = async(Dispatchers.Default) {
-                runCatching {
-                    val bars = barsDeferred.await()
-                    val sector = IdxIcSector.fromRawSector(detail.sector)
-                    val isFca = detail.board?.let { b ->
-                        b.contains("FCA", ignoreCase = true) || b.contains("Pemantauan", ignoreCase = true)
-                    } ?: false
-                    InstitutionalQuantEngine.analyze(
-                        ticker = detail.ticker,
-                        bars = bars,
-                        fundamental = detail.fundamental,
-                        sector = sector,
-                        currentPrice = detail.price,
-                        capitalIdr = capitalIdr,
-                        isFca = isFca
-                    )
-                }.getOrNull()
-            }
-            val report = runCatching {
-                coordinator.buildSevenLayerReport(detail, regime, forceRefreshNews)
-            }.getOrNull()
-            val realismDeferred = async(Dispatchers.Default) {
-                runCatching {
-                    val bars = barsDeferred.await()
-                    val orderVal = if (capitalIdr.isFinite() && capitalIdr > 0.0) capitalIdr else 10_000_000.0
-                    EmpiricalRealismEngine.evaluate(
-                        detail = detail,
-                        bars = bars,
-                        universeItems = universeItems,
-                        regime = regime,
-                        orderValueIdr = orderVal,
-                        hasNews = report?.newsSummary?.articles?.isNotEmpty() == true
-                    )
-                }.getOrNull()
-            }
-            val quantReport = quantDeferred.await()
-            val realismReport = realismDeferred.await()
-            _uiState.update {
-                it.copy(
-                    activeStockReport = report,
-                    activeQuantReport = quantReport,
-                    activeRealismReport = realismReport,
-                    isLoadingStockReport = false
-                )
-            }
         }
+        detailReportJob = currentJob
+        currentJob.start()
     }
 
     fun toggleCompareTicker(ticker: String) {
@@ -315,26 +380,50 @@ class SevenLayerViewModel(
 
     fun refreshPortfolioRisk(positions: List<PortfolioPositionEntity>, totalCapitalIdr: Double) {
         portfolioRiskJob?.cancel()
-        portfolioRiskJob = viewModelScope.launch {
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _uiState.update { it.copy(isLoadingPortfolioRisk = true) }
-            val risk = runCatching {
-                coordinator.computePortfolioRiskAnalytics(positions, totalCapitalIdr)
-            }.getOrNull()
-            _uiState.update {
-                it.copy(portfolioRisk = risk, isLoadingPortfolioRisk = false)
+            try {
+                val risk = runCatchingNonCancellation {
+                    coordinator.computePortfolioRiskAnalytics(positions, totalCapitalIdr)
+                }.getOrNull()
+                if (portfolioRiskJob === currentJob) {
+                    _uiState.update {
+                        it.copy(portfolioRisk = risk, isLoadingPortfolioRisk = false)
+                    }
+                }
+            } finally {
+                if (portfolioRiskJob === currentJob) {
+                    _uiState.update { it.copy(isLoadingPortfolioRisk = false) }
+                }
             }
         }
+        portfolioRiskJob = currentJob
+        currentJob.start()
     }
 
     fun refreshLiveScorecard() {
         liveScorecardJob?.cancel()
-        liveScorecardJob = viewModelScope.launch {
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _uiState.update { it.copy(isLoadingScorecard = true) }
-            val sc = runCatching { coordinator.evaluateAndBuildLiveScorecard() }.getOrNull()
-            _uiState.update {
-                it.copy(liveScorecard = sc, isLoadingScorecard = false)
+            try {
+                val sc = runCatchingNonCancellation {
+                    coordinator.evaluateAndBuildLiveScorecard()
+                }.getOrNull()
+                if (liveScorecardJob === currentJob) {
+                    _uiState.update {
+                        it.copy(liveScorecard = sc, isLoadingScorecard = false)
+                    }
+                }
+            } finally {
+                if (liveScorecardJob === currentJob) {
+                    _uiState.update { it.copy(isLoadingScorecard = false) }
+                }
             }
         }
+        liveScorecardJob = currentJob
+        currentJob.start()
     }
 
     fun emitFeedback(message: String) {
@@ -345,3 +434,12 @@ class SevenLayerViewModel(
         _uiState.update { it.copy(feedbackBanner = null) }
     }
 }
+
+internal inline fun <T> runCatchingNonCancellation(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }

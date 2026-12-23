@@ -108,6 +108,7 @@ import com.example.ui.theme.CoralBearish
 import com.example.ui.theme.CoralSurface
 import com.example.ui.theme.CyanMuted
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.MarketHeroTokens
 import com.example.ui.theme.ElevatedNavy
 import com.example.ui.theme.EmeraldBullish
 import com.example.ui.theme.EmeraldSurface
@@ -125,23 +126,6 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private object MarketHeroTokens {
-    val ScrimHorizontalStart = Color(0xE60B1520)
-    val ScrimHorizontalMid = Color(0xBD0B1520)
-    val ScrimHorizontalEnd = Color(0x730B1520)
-    val ScrimVerticalStart = Color(0x330B1520)
-    val ScrimVerticalMid = Color(0x660B1520)
-    val ScrimVerticalEnd = Color(0xCC0B1520)
-    val PillSurface = Color(0xB30F172A)
-    val OnDarkPrimary = Color(0xFFF8FAFC)
-    val OnDarkSecondary = Color(0xFFE2E8F0)
-    val OnDarkMuted = Color(0xFFCBD5E1)
-    val DotClosed = Color(0xFF94A3B8)
-    val AccentBullish = Color(0xFF34D399)
-    val AccentDefensive = Color(0xFFFBBF24)
-    val AccentBearish = Color(0xFFF87171)
-}
 
 private val ISO_DATE_UTC_FORMAT = object : ThreadLocal<SimpleDateFormat>() {
     override fun initialValue(): SimpleDateFormat =

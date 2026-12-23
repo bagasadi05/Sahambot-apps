@@ -1,4 +1,4 @@
-import type { ApiConfig } from './api';
+import { DEFAULT_BASE_URL, type ApiConfig } from './api';
 
 export type NotifPermission = 'granted' | 'denied' | 'default' | 'unsupported';
 
@@ -11,7 +11,8 @@ export interface NotificationStatus {
 }
 
 function normalizeBaseUrl(raw: string): string {
-  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  const trimmed = (raw || DEFAULT_BASE_URL).trim().replace(/\/+$/, '');
+  if (!trimmed) return DEFAULT_BASE_URL;
   return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
 }
 
@@ -126,19 +127,25 @@ export async function showLocalNotification(opts: {
   }
 }
 
-async function apiPushFetch<T>(cfg: ApiConfig, path: string, init: RequestInit = {}): Promise<T> {
+async function apiPushFetch<T>(cfg: ApiConfig, path: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<T> {
   const base = normalizeBaseUrl(cfg.baseUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...(init.body ? { 'Content-Type': 'application/json' } : {})
   };
   if (cfg.apiKey?.trim()) headers['X-API-Key'] = cfg.apiKey.trim();
-  const res = await fetch(`${base}${path}`, { ...init, headers });
-  if (!res.ok) {
-    const txt = await res.text().catch(() => '');
-    throw new Error(`HTTP ${res.status}${txt ? `: ${txt.slice(0, 100)}` : ''}`);
+  try {
+    const res = await fetch(`${base}${path}`, { ...init, headers, signal: controller.signal });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}${txt ? `: ${txt.slice(0, 100)}` : ''}`);
+    }
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
   }
-  return (await res.json()) as T;
 }
 
 export async function subscribeWebPush(cfg: ApiConfig): Promise<{ subscribed: boolean; message: string }> {
@@ -165,6 +172,13 @@ export async function subscribeWebPush(cfg: ApiConfig): Promise<{ subscribed: bo
     }
 
     let sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      const existingKey = arrayBufferToBase64Url(sub.options?.applicationServerKey ?? null);
+      if (existingKey && existingKey !== vapid.publicKey) {
+        await sub.unsubscribe().catch(() => {});
+        sub = null;
+      }
+    }
     if (!sub) {
       sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,

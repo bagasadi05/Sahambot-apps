@@ -103,7 +103,7 @@ private val MonoValueStyle = TextStyle(
 
 private val MonoLabelStyle = TextStyle(
     fontFamily = JetBrainsMonoFontFamily,
-    fontSize = 10.5.sp,
+    fontSize = 11.sp,
     fontWeight = FontWeight.Normal,
     fontFeatureSettings = "tnum"
 )
@@ -1107,7 +1107,7 @@ private fun ProPricePanelCanvas(
 
                 val axisStyle = TextStyle(
                     fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 9.5.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.textMuted,
                     fontFeatureSettings = "tnum"

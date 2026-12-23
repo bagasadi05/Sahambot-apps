@@ -713,35 +713,44 @@ def backfill_shadow_v2_outcomes(db_path: Optional[Path | str] = None) -> dict[st
         past = [b for b in bars if str(b["timestamp"])[:10] <= sd]
         if not past:
             continue
-        c0 = float(past[-1]["close"])
-        c20 = float(fut[19]["close"])
-        if c0 <= 0 or c20 <= 0:
+        c0 = _safe_finite(past[-1].get("close"))
+        c20 = _safe_finite(fut[19].get("close"))
+        if c0 is None or c20 is None or c0 <= 0 or c20 <= 0:
             continue
         out20 = ((c20 / c0) - 1.0) * 100.0
 
-        ihsg_ret = 0.0
+        exc20 = None
         i0 = ihsg_by_d.get(sd)
-        if i0 is not None and i0 + 20 < len(ihsg_bars):
-            ic0 = float(ihsg_bars[i0]["close"])
-            ic20 = float(ihsg_bars[i0 + 20]["close"])
-            if ic0 > 0:
+        end_d = str(fut[19].get("timestamp", ""))[:10]
+        i20 = ihsg_by_d.get(end_d) if end_d else None
+        if i20 is None and i0 is not None and i0 + 20 < len(ihsg_bars):
+            i20 = i0 + 20
+        if i0 is not None and i20 is not None:
+            ic0 = _safe_finite(ihsg_bars[i0].get("close"))
+            ic20 = _safe_finite(ihsg_bars[i20].get("close"))
+            if ic0 is not None and ic20 is not None and ic0 > 0 and ic20 > 0:
                 ihsg_ret = ((ic20 / ic0) - 1.0) * 100.0
-        exc20 = out20 - ihsg_ret
+                exc20 = out20 - ihsg_ret
 
         # Realistic BEI entry: next_open + 1 tick; exit - 1 tick; round-trip cost 0.45%
-        nxt_o = float(fut[0]["open"])
-        entry = nxt_o + bei_tick_size(nxt_o) if nxt_o > 0 else c0
+        nxt_o = _safe_finite(fut[0].get("open"))
+        entry = nxt_o + bei_tick_size(nxt_o) if (nxt_o is not None and nxt_o > 0) else c0
 
         # Primary exit per 5Y benchmark: Hold 20D time-stop
         slip_hold_exit = max(1.0, c20 - bei_tick_size_down(c20))
         hold20_net = ((slip_hold_exit / entry) - 1.0) * 100.0 - ROUNDTRIP_COST_PCT
 
-        # Secondary exit: Close-based SL -10% (exit T+1 open on close <= SL)
+        # Secondary exit: Close-based SL -10% (exit T+1 open on close <= SL; day 20 exits at close)
         sl_exit_px = c20
         sl_px = entry * 0.90
         for d_i, b in enumerate(fut[:20]):
-            if float(b["close"]) <= sl_px:
-                sl_exit_px = float(fut[d_i + 1]["open"]) if d_i + 1 < len(fut) else float(b["close"])
+            b_close = _safe_finite(b.get("close"))
+            if b_close is not None and b_close <= sl_px:
+                if d_i < 19:
+                    nxt_sl_o = _safe_finite(fut[d_i + 1].get("open"))
+                    sl_exit_px = nxt_sl_o if (nxt_sl_o is not None and nxt_sl_o > 0) else b_close
+                else:
+                    sl_exit_px = b_close
                 break
         slip_sl_exit = max(1.0, sl_exit_px - bei_tick_size_down(sl_exit_px))
         sl10_ret = ((slip_sl_exit / entry) - 1.0) * 100.0 - ROUNDTRIP_COST_PCT
@@ -750,7 +759,7 @@ def backfill_shadow_v2_outcomes(db_path: Optional[Path | str] = None) -> dict[st
             (
                 round(out20, 4),
                 round(hold20_net, 4),
-                round(exc20, 4),
+                round(exc20, 4) if exc20 is not None else None,
                 round(sl10_ret, 4),
                 int(row["id"]),
             )

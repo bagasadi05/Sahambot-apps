@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import kotlinx.coroutines.CancellationException
+
 import android.Manifest
 import android.net.Uri
 import android.os.Build
@@ -614,8 +616,15 @@ internal fun SettingsStockbitIntegrationCard(
                                         }
                                         if (cleanAccess.isNotBlank() || cleanRefresh.isNotBlank()) {
                                             localIsCheckingStockbit = true
-                                            localStockbitStatus = runCatching { appRepo.checkStockbitStatus() }.getOrNull()
-                                            localIsCheckingStockbit = false
+                                            try {
+                                                localStockbitStatus = appRepo.checkStockbitStatus()
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Exception) {
+                                                localStockbitStatus = null
+                                            } finally {
+                                                localIsCheckingStockbit = false
+                                            }
                                         }
                                     }
                                 }
@@ -695,12 +704,18 @@ internal fun SettingsStockbitIntegrationCard(
                             } else if (appRepo != null) {
                                 localIsCheckingStockbit = true
                                 localStockbitBanner = null
-                                localStockbitStatus = runCatching {
-                                    appRepo.checkStockbitStatus()
-                                }.getOrNull()
-                                localIsCheckingStockbit = false
-                                if (localStockbitStatus == null) {
+                                try {
+                                    localStockbitStatus = appRepo.checkStockbitStatus()
+                                    if (localStockbitStatus == null) {
+                                        localStockbitBanner = "Server belum terhubung atau gagal memeriksa status Stockbit."
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    localStockbitStatus = null
                                     localStockbitBanner = "Server belum terhubung atau gagal memeriksa status Stockbit."
+                                } finally {
+                                    localIsCheckingStockbit = false
                                 }
                             }
                         }
@@ -748,15 +763,20 @@ internal fun SettingsStockbitIntegrationCard(
                                 } else if (appRepo != null) {
                                     localIsCheckingStockbit = true
                                     localStockbitBanner = null
-                                    val refreshed = runCatching {
-                                        appRepo.refreshStockbitSessionNow()
-                                    }.getOrNull()
-                                    localIsCheckingStockbit = false
-                                    if (refreshed?.refreshed == true) {
-                                        localStockbitStatus = refreshed.status
-                                        localStockbitBanner = refreshed.message ?: "Sesi Stockbit berhasil diperbarui."
-                                    } else {
-                                        localStockbitBanner = refreshed?.message ?: "Gagal memperbarui sesi Stockbit."
+                                    try {
+                                        val refreshed = appRepo.refreshStockbitSessionNow()
+                                        if (refreshed?.refreshed == true) {
+                                            localStockbitStatus = refreshed.status
+                                            localStockbitBanner = refreshed.message ?: "Sesi Stockbit berhasil diperbarui."
+                                        } else {
+                                            localStockbitBanner = refreshed?.message ?: "Gagal memperbarui sesi Stockbit."
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        localStockbitBanner = "Gagal memperbarui sesi Stockbit."
+                                    } finally {
+                                        localIsCheckingStockbit = false
                                     }
                                 }
                             }

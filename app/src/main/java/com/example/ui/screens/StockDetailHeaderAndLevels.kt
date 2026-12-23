@@ -827,7 +827,7 @@ internal fun EligibilityAndLevelsCard(
                     IconButton(
                         onClick = { showLevelsInfoDialog = true },
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(48.dp)
                             .testTag("detail_levels_info_button")
                     ) {
                         Icon(
@@ -1441,7 +1441,7 @@ internal fun WhyWaitingUnlockCard(
                             color = TextSecondary
                         )
                         Text(
-                            text = "+%.1f%% di atas entry".format(distPct),
+                            text = String.format(java.util.Locale.US, "+%.1f%% di atas entry", distPct),
                             style = MonoLabelSmallStyle,
                             fontWeight = FontWeight.Bold,
                             color = accent

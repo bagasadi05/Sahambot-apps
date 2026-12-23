@@ -141,7 +141,7 @@ fun IntermarketMacroCard(
                             backgroundColor = regimeBg
                         )
                     }
-                    IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onRefresh) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Segarkan Makro Intermarket",
@@ -536,7 +536,8 @@ fun WalkForwardPortfolioBacktestSection(
     isRunning: Boolean,
     capitalIdr: Double,
     onRunWalkForward: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    errorMessage: String? = null
 ) {
     LazyColumn(
         modifier = modifier
@@ -639,6 +640,34 @@ fun WalkForwardPortfolioBacktestSection(
             }
         }
 
+        if (!errorMessage.isNullOrBlank()) {
+            item(key = "wf_error") {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CoralSurface.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.dp, CoralBearish.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.testTag("walk_forward_error_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Simulasi Walk-Forward Gagal",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = CoralBearish
+                        )
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary
+                        )
+                    }
+                }
+            }
+        }
+
         if (result == null) {
             item(key = "wf_empty") {
                 Card(
@@ -698,6 +727,49 @@ fun WalkForwardPortfolioBacktestSection(
                             value = String.format(Locale.US, "-%.1f%%", result.maxDrawdownPct),
                             badge = String.format(Locale.US, "Win %.0f%%", result.winRateRebalancesPct),
                             accentColor = CoralBearish,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val holdoutRet = result.holdoutReturnPct
+                        val holdoutColor = when {
+                            holdoutRet == null -> TextMuted
+                            holdoutRet >= 0.0 -> EmeraldBullish
+                            else -> CoralBearish
+                        }
+                        val holdoutBadge = if (result.holdoutSharpeRatio != null) {
+                            String.format(Locale.US, "t=%.1f • S=%.1f", result.tStat, result.holdoutSharpeRatio)
+                        } else {
+                            String.format(Locale.US, "t-stat %.2f", result.tStat)
+                        }
+                        BentoMetricTile(
+                            label = "Hold-Out 30%",
+                            value = holdoutRet?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "N/A",
+                            badge = holdoutBadge,
+                            accentColor = holdoutColor,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        val stressRet = result.doubleCostReturnPct
+                        val stressColor = when {
+                            stressRet == null -> TextMuted
+                            result.doubleCostSurvivesEdge -> EmeraldBullish
+                            else -> WarmAmber
+                        }
+                        val stressBadge = when {
+                            stressRet == null -> "TANPA BIAYA"
+                            result.doubleCostSurvivesEdge -> "TAHAN"
+                            else -> "TERGERUS"
+                        }
+                        BentoMetricTile(
+                            label = "Biaya 2x BEI",
+                            value = stressRet?.let { String.format(Locale.US, "%+.2f%%", it) } ?: "N/A",
+                            badge = stressBadge,
+                            accentColor = stressColor,
                             modifier = Modifier.weight(1f)
                         )
                     }

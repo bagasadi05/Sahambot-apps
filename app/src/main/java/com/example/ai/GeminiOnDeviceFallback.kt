@@ -120,8 +120,9 @@ internal fun GeminiStockAnalyzer.synthesizeOnDeviceStockDecisionImpl(
     val mtfAlignedBearish = mtf?.alignment.equals("BEARISH_ALIGNED", ignoreCase = true) ||
         mtf?.alignment.equals("ALIGNED_BEARISH", ignoreCase = true) ||
         mtf?.alignment.equals("ALIGNED_BEAR", ignoreCase = true)
-    val bandarAccum = bandar?.phase?.contains("AKUMULASI", ignoreCase = true) == true
-    val bandarDistrib = bandar?.phase?.contains("DISTRIBUSI", ignoreCase = true) == true
+    val bandarPhaseUpper = bandar?.phase?.trim()?.uppercase(Locale.US).orEmpty()
+    val bandarAccum = bandarPhaseUpper.contains("AKUMULASI") || bandarPhaseUpper.contains("ACCUM")
+    val bandarDistrib = bandarPhaseUpper.contains("DISTRIBUSI") || bandarPhaseUpper.contains("DISTRIB")
 
     val matchedPos = portfolioPositions.firstOrNull {
         it.ticker.equals(ticker, ignoreCase = true) && it.status.equals("MATCHED", ignoreCase = true)
@@ -149,7 +150,17 @@ internal fun GeminiStockAnalyzer.synthesizeOnDeviceStockDecisionImpl(
         else -> AiVerdict.HOLD
     }
 
-    val baseConfidence = buildConfidenceScore(
+    val tripleBarrier = lv?.tripleBarrier
+    val tbCalibrated = tripleBarrier != null && tripleBarrier.rawSampleCount >= 10
+    val tbNegativeExpectancy = tbCalibrated && (
+        tripleBarrier.expectedR <= -0.10 ||
+            tripleBarrier.probSlPct >= tripleBarrier.probTpPct + 10
+        )
+    val tbPositiveExpectancy = tbCalibrated &&
+        tripleBarrier.expectedR >= 0.20 &&
+        tripleBarrier.probTpPct >= 55
+
+    val rawConfidence = buildConfidenceScore(
         powerPct = powerPct,
         pillars = pillars,
         instScore = instReport?.institutionalScore,
@@ -158,6 +169,11 @@ internal fun GeminiStockAnalyzer.synthesizeOnDeviceStockDecisionImpl(
         winRatePct = bt?.winRatePct,
         hasAnyVeto = hasAnyVeto
     )
+    val baseConfidence = when {
+        tbNegativeExpectancy -> (rawConfidence - 8).coerceAtLeast(35)
+        tbPositiveExpectancy && !hasAnyVeto -> (rawConfidence + 3).coerceAtMost(95)
+        else -> rawConfidence
+    }
 
     val horizonLabel = when (rawVerdict) {
         AiVerdict.STRONG_BUY, AiVerdict.BUY -> when (profile) {
@@ -301,9 +317,12 @@ internal fun GeminiStockAnalyzer.synthesizeOnDeviceStockDecisionImpl(
         append(", peluang akselerasi menuju TP2 ${BeiPricing.formatPriceIdr(tp2Price)}.")
     }
 
+    val partialExitPrice = if (entryPrice > 0.0 && tp1Price > 0.0) {
+        BeiPricing.roundToBeiFraction(minOf(tp1Price, entryPrice * 1.04))
+    } else tp1Price
     val baseScenario = buildString {
         append("Konsolidasi sehat di sekitar MA20/VWAP ${BeiPricing.formatPriceIdr(bandar?.vwap20 ?: entryPrice)} ")
-        append("sebelum menguji TP1 ${BeiPricing.formatPriceIdr(tp1Price)} dalam 5-14 hari bursa.")
+        append("sebelum menguji TP1 ${BeiPricing.formatPriceIdr(tp1Price)} (exit parsial 50% di ${BeiPricing.formatPriceIdr(partialExitPrice)}, sisanya trail Chandelier).")
     }
 
     val bearScenario = buildString {
@@ -332,6 +351,12 @@ internal fun GeminiStockAnalyzer.synthesizeOnDeviceStockDecisionImpl(
             val evt = smc.latestStructureEvent?.takeIf { it.type != StructureEventType.NONE }?.type?.labelId
             add("SMC & Wyckoff: ${smc.wyckoffPhase.labelId}${evt?.let { " • $it" }.orEmpty()}")
         }
+        if (tbPositiveExpectancy) {
+            add(
+                "Triple-Barrier 20H positif: Peluang TP ${tripleBarrier.probTpPct}% vs SL ${tripleBarrier.probSlPct}% " +
+                    "(E[R] ${String.format(Locale.US, "%+.2fR", tripleBarrier.expectedR)}, N=${tripleBarrier.rawSampleCount})"
+            )
+        }
         if ((bt?.totalTrades ?: 0) >= 5 && (bt?.profitFactor ?: 0.0) >= 1.2) {
             add("Backtest Walk-Forward positif: Win Rate ${fmt(bt?.winRatePct, "%")}, Profit Factor ${fmt(bt?.profitFactor)}")
         }
@@ -357,6 +382,12 @@ internal fun GeminiStockAnalyzer.synthesizeOnDeviceStockDecisionImpl(
         if (vcpPivot != null && vcpPivot.trapWarning != TrapWarningType.NONE) {
             add("${vcpPivot.trapWarning.labelId}: ${vcpPivot.trapWarning.detailId}")
         }
+        if (tbNegativeExpectancy) {
+            add(
+                "Ekspektasi Triple-Barrier 20H negatif: E[R] ${String.format(Locale.US, "%+.2fR", tripleBarrier.expectedR)} " +
+                    "(TP ${tripleBarrier.probTpPct}% vs SL ${tripleBarrier.probSlPct}%, N=${tripleBarrier.rawSampleCount})"
+            )
+        }
         if (lv?.arbGapRisk == true) {
             add("Risiko gap ARB BEI (${fmt(lv.arbLimitPct, "%")}); hindari posisi terlalu besar.")
         }
@@ -374,7 +405,11 @@ internal fun GeminiStockAnalyzer.synthesizeOnDeviceStockDecisionImpl(
         }
         detail.cek?.warnings.orEmpty().forEach { add(it) }
         detail.cek?.bearPoints.orEmpty().forEach { add(it) }
-    }.distinct().take(4)
+        if (rawVerdict.name in setOf("STRONG_BUY", "BUY")) {
+            val slLabel = if (slPrice > 0.0) BeiPricing.formatPriceIdr(slPrice) else "support terdekat"
+            add("Skeptis (Pembatal Sinyal): Jika harga jebol $slLabel atau muncul distribusi volume besar, tesis beli otomatis batal — disiplin cut-loss tanpa averaging down.")
+        }
+    }.distinct().take(5)
 
     val rawDecision = AiStockDecision(
         ticker = ticker,

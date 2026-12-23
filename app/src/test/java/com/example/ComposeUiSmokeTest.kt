@@ -2775,6 +2775,83 @@ class ComposeUiSmokeTest {
     }
 
     @Test
+    fun stockDetailScreen_rendersLevel6TripleBarrierProbabilityWarningInFullAnalysis() {
+        val sampleDetail = StockDetailResponse(
+            ticker = "BBCA",
+            name = "Bank Central Asia Tbk",
+            sector = "Financials",
+            board = "Main",
+            isSyariah = true,
+            price = 9500.0,
+            changePercent = 0.8,
+            powerScore = com.example.data.remote.PowerScoreDto(pct = 78, rating = "STRONG", vetoCapped = false),
+            cek = CekDto(verdict = "BUY", points = 78),
+            levels = LevelsDto(
+                entryPullbackMa20 = 9450.0,
+                sl1xAtr = 9000.0,
+                tp1 = 10350.0,
+                netRiskRewardRatio = 2.0,
+                tripleBarrier = TripleBarrierForecastDto(
+                    horizonDays = 20,
+                    probTpPct = 26,
+                    probSlPct = 56,
+                    probTimeoutPct = 18,
+                    expectedR = -0.32,
+                    rawSampleCount = 22,
+                    medianResolveDays = 9,
+                    matchTier = "STRICT",
+                    confidenceTier = "TERKALIBRASI"
+                )
+            )
+        )
+        val directive = com.example.domain.PersonalAssistantEngine.evaluateStockDirective(
+            detail = sampleDetail,
+            openPosition = null
+        )
+        composeRule.setContent {
+            SahamBotTheme {
+                StockDetailScreen(
+                    uiState = DetailUiState(
+                        selectedTicker = "BBCA",
+                        detailState = UiLoadState.Ready(
+                            data = sampleDetail,
+                            sourceLabel = "SahamBot Server"
+                        )
+                    ),
+                    userSettings = UserSettings(experienceMode = ExperienceMode.PRO),
+                    isWatchlisted = false,
+                    showBackButton = false,
+                    onBack = {},
+                    onSearchTicker = {},
+                    onSelectTimeframe = {},
+                    onUpdateOverlays = {},
+                    onRefresh = {},
+                    onToggleWatchlist = {},
+                    onRecordToTracker = {},
+                    onSaveOrderToPortfolio = { _, _, _, _, _ -> },
+                    onAnalyzeWithAi = {},
+                    onSendAiChat = {},
+                    onSelectTradingProfile = {},
+                    onOpenSettings = {},
+                    assistantDirective = directive,
+                    initialShowFullAnalysis = true
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performScrollToNode(hasTestTag("assistant_directive_details_toggle"))
+        composeRule.onNodeWithTag("detail_summary_list")
+            .performTouchInput { swipeUp(startY = centerY, endY = top) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_directive_details_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("assistant_overlay_warnings_section").assertIsDisplayed()
+        composeRule.onNodeWithText("Peluang Historis 20H Negatif (-0.32R)", substring = true, useUnmergedTree = true)
+            .assertIsDisplayed()
+    }
+
+    @Test
     fun postFreezeReadinessCard_rendersPromotionGateChecksAndMlV3WarehouseBars() {
         val sampleReadiness = PostFreezeReadinessResponseDto(
             readyForPostFreezePromotion = false,

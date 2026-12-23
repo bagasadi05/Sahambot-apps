@@ -1,5 +1,6 @@
-# ART Baseline Profile for SahamBot Pro v22.0
-# Startup & hot Jetpack Compose UI / chart paths
+# ART Baseline Profile for SahamBot Pro v23.18
+# Startup & hot Jetpack Compose UI / LazyColumn scroll / chart paths
+# (Compose/Foundation/Material3 library profiles are merged automatically via androidx.profileinstaller)
 
 # Application & Activity startup
 Lcom/example/SahamBotApplication;
@@ -11,17 +12,27 @@ HSPLcom/example/MainActivity;->**(**)**
 Lcom/example/ui/SahamBotAppKt;
 HSPLcom/example/ui/SahamBotAppKt;->**(**)**
 
-# Hot UI screens (Market, Screener, Stock Detail)
+# Hot UI screens (Market, Screener, Stock Detail, Portfolio & modular sub-files)
 Lcom/example/ui/screens/MarketOverviewScreenKt;
 HSPLcom/example/ui/screens/MarketOverviewScreenKt;->**(**)**
 Lcom/example/ui/screens/ScreenerScreenKt;
 HSPLcom/example/ui/screens/ScreenerScreenKt;->**(**)**
+Lcom/example/ui/screens/ScreenerCardsAndBadgesKt;
+HSPLcom/example/ui/screens/ScreenerCardsAndBadgesKt;->**(**)**
 Lcom/example/ui/screens/StockDetailScreenKt;
 HSPLcom/example/ui/screens/StockDetailScreenKt;->**(**)**
+Lcom/example/ui/screens/PortfolioTrackerScreenKt;
+HSPLcom/example/ui/screens/PortfolioTrackerScreenKt;->**(**)**
+Lcom/example/ui/screens/PortfolioPositionComponentsKt;
+HSPLcom/example/ui/screens/PortfolioPositionComponentsKt;->**(**)**
 
-# Hot 4-panel native Compose Canvas technical chart
+# Hot 4-panel native Compose Canvas technical chart & visual components
 Lcom/example/ui/components/FourPanelProChartKt;
 HSPLcom/example/ui/components/FourPanelProChartKt;->**(**)**
+Lcom/example/ui/components/FintechVisualComponentsKt;
+HSPLcom/example/ui/components/FintechVisualComponentsKt;->**(**)**
+Lcom/example/ui/components/MaterialMotionKt;
+HSPLcom/example/ui/components/MaterialMotionKt;->**(**)**
 
 # Primary ViewModel & DTO startup paths
 Lcom/example/ui/viewmodel/ScreenerDetailViewModel;

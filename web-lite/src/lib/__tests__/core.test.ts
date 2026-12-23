@@ -50,6 +50,11 @@ describe('BEI Tick & Position Sizing Engine', () => {
   it('normalizes verdict strings cleanly to BELI / TUNGGU / HINDARI', () => {
     expect(normalizeVerdict('STRONG_BUY')).toBe('BELI');
     expect(normalizeVerdict('LAYAK')).toBe('BELI');
+    expect(normalizeVerdict('TIDAK LAYAK')).toBe('HINDARI');
+    expect(normalizeVerdict('BELUM LAYAK BELI')).toBe('HINDARI');
+    expect(normalizeVerdict('NOT BUY')).toBe('HINDARI');
+    expect(normalizeVerdict('NON-BUY')).toBe('HINDARI');
+    expect(normalizeVerdict('JANGAN BELI')).toBe('HINDARI');
     expect(normalizeVerdict('AVOID')).toBe('HINDARI');
     expect(normalizeVerdict('WAIT')).toBe('TUNGGU');
   });

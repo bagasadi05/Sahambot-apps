@@ -244,7 +244,7 @@ fun ScreenerScreen(
                 val normalized = DynamicServerClient.normalizeBaseUrl(rawUrl) ?: rawUrl.trim()
                 normalized.hashCode().toUInt().toString(16)
             }
-            val syariahScope = if (settings?.syariahOnlyDefault ?: uiState.syariahOnly) "syariah" else "all"
+            val syariahScope = if (uiState.syariahOnly) "syariah" else "all"
             val tickers = rawScreenerItems.map { it.ticker.uppercase() }.distinct()
 
             val candidateKeysByTicker = HashMap<String, List<String>>(tickers.size)
@@ -675,8 +675,9 @@ fun ScreenerScreen(
                         ),
                         keyboardActions = KeyboardActions(
                             onSearch = {
-                                if (uiState.searchQuery.length >= 4) {
-                                    onOpenTicker(uiState.searchQuery)
+                                val trimmedQuery = uiState.searchQuery.trim()
+                                if (trimmedQuery.length in 4..7 && !trimmedQuery.contains(' ')) {
+                                    onOpenTicker(trimmedQuery)
                                 }
                             }
                         ),
@@ -692,9 +693,10 @@ fun ScreenerScreen(
                             .testTag("screener_search_input")
                     )
 
-                    if (uiState.searchQuery.length >= 4) {
+                    val directTickerCandidate = uiState.searchQuery.trim()
+                    if (directTickerCandidate.length in 4..7 && !directTickerCandidate.contains(' ')) {
                         FilledTonalButton(
-                            onClick = { onOpenTicker(uiState.searchQuery) },
+                            onClick = { onOpenTicker(directTickerCandidate) },
                             shape = CircleShape,
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = CyanMuted,
@@ -1267,21 +1269,33 @@ fun ScreenerScreen(
                             OfflineCacheBanner(message = sState.notice)
                         }
                     }
-                    val totalUniverse = maxOf(
-                        uiState.universeCount,
-                        sState.data.items.size,
-                        uiState.sortedItems.size
-                    )
+                    val scopedRawTotal = if (uiState.syariahOnly) {
+                        uiState.universeCount.takeIf { it > 0 } ?: sState.data.items.count { it.isSyariah }
+                    } else {
+                        maxOf(uiState.universeCount, sState.data.items.size)
+                    }
+                    val totalUniverse = maxOf(scopedRawTotal, uiState.sortedItems.size)
+                    val usesProxyFallback = (liquidityFilterEnabled || bandarAccumFilterEnabled) &&
+                        displayedItems.any { item ->
+                            val sig = cachedSignalsMap[item.ticker.uppercase()]
+                            (liquidityFilterEnabled && sig?.avgDailyValueIdr == null) ||
+                                (bandarAccumFilterEnabled && sig?.bandarPhase.isNullOrBlank())
+                        }
                     val hasAnyFilter = !uiState.verdictFilter.equals("ALL", ignoreCase = true) ||
                         uiState.searchQuery.isNotBlank() ||
                         nearValidOnly ||
                         activeProFilter != ProQuickFilter.ALL ||
                         liquidityFilterEnabled ||
                         bandarAccumFilterEnabled
-                    val emitenCounterText = if (hasAnyFilter && totalUniverse > 0) {
+                    val baseCounterText = if (hasAnyFilter && totalUniverse > 0) {
                         "${displayedItems.size}/$totalUniverse emiten"
                     } else {
                         "${displayedItems.size} emiten"
+                    }
+                    val emitenCounterText = if (usesProxyFallback) {
+                        "$baseCounterText · proxy"
+                    } else {
+                        baseCounterText
                     }
 
                     if (!sState.data.updatedAt.isNullOrBlank() || totalUniverse > 0) {

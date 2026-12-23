@@ -8,9 +8,11 @@ background push notifications without requiring Firebase credentials.
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import logging
 import os
+import socket
 import struct
 import threading
 import time
@@ -25,6 +27,51 @@ logger = logging.getLogger("sahambot.webpush")
 
 WIB_TZ = timezone(timedelta(hours=7))
 DEFAULT_VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "mailto:alerts@sahambot.app").strip() or "mailto:alerts@sahambot.app"
+# RFC 8291 single-record aes128gcm (rs=4096): 4096 - 86 byte header - 16 byte AES-GCM tag - 1 byte delimiter
+MAX_WEBPUSH_PLAINTEXT_BYTES = 3993
+
+_BLOCKED_ENDPOINT_HOSTS = frozenset({
+    "localhost",
+    "localhost.localdomain",
+    "metadata.google.internal",
+    "metadata",
+})
+_BLOCKED_ENDPOINT_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
+
+
+def validate_push_endpoint(endpoint: str, *, check_dns: bool = False) -> str:
+    """Validate Web Push endpoint URL to prevent SSRF to loopback/private/internal targets."""
+    ep = (endpoint or "").strip()
+    parsed = urlparse(ep)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError("Endpoint Web Push harus HTTPS yang valid")
+    if parsed.username or parsed.password:
+        raise ValueError("Endpoint Web Push tidak boleh mengandung kredensial URL")
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        raise ValueError("Hostname endpoint Web Push tidak valid")
+    if host in _BLOCKED_ENDPOINT_HOSTS or any(host.endswith(sfx) for sfx in _BLOCKED_ENDPOINT_SUFFIXES):
+        raise ValueError("Endpoint Web Push mengarah ke host internal yang dilarang")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and not ip.is_global:
+        raise ValueError("Endpoint Web Push tidak boleh mengarah ke alamat IP privat atau loopback")
+    if check_dns and ip is None:
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+        except OSError:
+            infos = []
+        for info in infos:
+            addr = info[4][0]
+            try:
+                resolved_ip = ipaddress.ip_address(addr)
+            except ValueError:
+                continue
+            if not resolved_ip.is_global:
+                raise ValueError("Hostname endpoint Web Push me-resolve ke alamat IP non-publik")
+    return ep
 
 
 def _now_wib_iso() -> str:
@@ -243,6 +290,9 @@ def encrypt_webpush_payload(payload: bytes, p256dh_b64: str, auth_b64: str) -> b
         info=b"Content-Encoding: nonce\x00",
     ).derive(ikm)
 
+    if len(payload) > MAX_WEBPUSH_PLAINTEXT_BYTES:
+        raise ValueError(f"Payload Web Push melebihi batas {MAX_WEBPUSH_PLAINTEXT_BYTES} byte")
+
     # Single final record delimiter byte 0x02
     ciphertext = AESGCM(cek).encrypt(nonce, payload + b"\x02", None)
     rs = 4096
@@ -283,16 +333,23 @@ class WebPushSubscriptionStore:
             self.store_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.store_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self._subs, indent=2), encoding="utf-8")
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
             tmp.replace(self.store_path)
         except Exception as exc:
             logger.warning("Gagal menyimpan %s: %s", self.store_path, exc)
 
     def register(self, endpoint: str, p256dh: str, auth: str, user_agent: str = "") -> int:
-        ep = endpoint.strip()
-        if not ep.startswith("https://"):
-            raise ValueError("Endpoint Web Push harus HTTPS")
-        # Validate keys upfront
-        if len(_b64url_decode(p256dh)) != 65 or len(_b64url_decode(auth)) < 16:
+        ep = validate_push_endpoint(endpoint)
+        # Validate keys upfront (catch malformed base64 as ValueError -> HTTP 422)
+        try:
+            p256dh_bytes = _b64url_decode(p256dh)
+            auth_bytes = _b64url_decode(auth)
+        except Exception as exc:
+            raise ValueError("Format base64url kunci subscription tidak valid") from exc
+        if len(p256dh_bytes) != 65 or p256dh_bytes[0] != 0x04 or len(auth_bytes) < 16:
             raise ValueError("Kunci enkripsi subscription tidak valid")
 
         with self._lock:
@@ -385,26 +442,35 @@ class WebPushClient:
                 "message": "Belum ada browser PWA yang subscribe Web Push",
             }
 
-        payload_bytes = json.dumps(
-            {
-                "title": title,
-                "body": body,
-                "tag": tag,
-                "url": url,
-                "data": data or {},
-                "sentAt": _now_wib_iso(),
-            },
-            ensure_ascii=False,
-        ).encode("utf-8")
+        def _encode_payload(body_text: str) -> bytes:
+            return json.dumps(
+                {
+                    "title": title,
+                    "body": body_text,
+                    "tag": tag,
+                    "url": url,
+                    "data": data or {},
+                    "sentAt": _now_wib_iso(),
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+
+        payload_bytes = _encode_payload(body)
+        if len(payload_bytes) > MAX_WEBPUSH_PLAINTEXT_BYTES:
+            trimmed = body[:1000]
+            while len(trimmed) > 32 and len(_encode_payload(trimmed + "…")) > MAX_WEBPUSH_PLAINTEXT_BYTES:
+                trimmed = trimmed[: len(trimmed) // 2]
+            payload_bytes = _encode_payload(trimmed + "…")
 
         sent = 0
         failed = 0
         removed_invalid = 0
 
-        with httpx.Client(timeout=self.timeout) as client:
+        with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
             for sub in subs:
                 endpoint = sub["endpoint"]
                 try:
+                    validate_push_endpoint(endpoint, check_dns=True)
                     encrypted = encrypt_webpush_payload(payload_bytes, sub["p256dh"], sub["auth"])
                     auth_header = build_vapid_auth_header(
                         endpoint=endpoint,

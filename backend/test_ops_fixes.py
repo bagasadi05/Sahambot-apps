@@ -358,5 +358,66 @@ class TestOpsHardeningFixes(unittest.TestCase):
             self.assertEqual(refresh_calls, 1)
 
 
+
+
+class ReactiveRefreshAndShadowV2HardeningTests(unittest.TestCase):
+    def test_apply_reactive_refresh_keeps_active_token_when_sqlite_save_fails(self):
+        from unittest.mock import patch
+        from stockbit_provider import StockbitProvider
+
+        provider = StockbitProvider()
+        rotated = {"accessToken": "fresh-rotated-jwt", "refreshToken": "new-ref", "expiresAt": 9999999999}
+        with patch("alpha.stockbit_cron_session.save_cron_stockbit_tokens", return_value=False):
+            refreshed_out, fallback_tok = provider._apply_reactive_refresh(
+                rotated,
+                effective_refresh="old-ref",
+                caller_explicit_refresh=False,
+                server_mode=False,
+                dev_id="",
+                env_seed_key="env-seed-1",
+            )
+        self.assertIsNone(refreshed_out)
+        self.assertEqual(fallback_tok, "fresh-rotated-jwt")
+
+    def test_apply_reactive_refresh_returns_none_when_sqlite_save_succeeds(self):
+        from unittest.mock import patch
+        from stockbit_provider import StockbitProvider
+
+        provider = StockbitProvider()
+        rotated = {"accessToken": "fresh-rotated-jwt", "refreshToken": "new-ref", "expiresAt": 9999999999}
+        with patch("alpha.stockbit_cron_session.save_cron_stockbit_tokens", return_value=True):
+            refreshed_out, fallback_tok = provider._apply_reactive_refresh(
+                rotated,
+                effective_refresh="old-ref",
+                caller_explicit_refresh=False,
+                server_mode=False,
+                dev_id="",
+                env_seed_key="env-seed-1",
+            )
+        self.assertIsNone(refreshed_out)
+        self.assertIsNone(fallback_tok)
+
+    def test_reactive_refresh_records_revocation_error_for_env_seed_key(self):
+        from unittest.mock import patch
+        from stockbit_provider import CIRCUIT_TOKEN_EXPIRED, StockbitProvider
+
+        provider = StockbitProvider()
+        recorded = []
+        with patch.object(provider, "refresh_access_token", return_value=(None, CIRCUIT_TOKEN_EXPIRED)), patch(
+            "alpha.stockbit_cron_session.record_cron_stockbit_error",
+            side_effect=lambda seed, err: recorded.append((seed, err)),
+        ):
+            refreshed_out, did_refresh = provider._try_reactive_refresh(
+                CIRCUIT_TOKEN_EXPIRED,
+                "stale-refresh",
+                False,
+                can_refresh=True,
+                env_seed_key="env-seed-revoked",
+            )
+        self.assertIsNone(refreshed_out)
+        self.assertTrue(did_refresh)
+        self.assertEqual(recorded, [("env-seed-revoked", CIRCUIT_TOKEN_EXPIRED)])
+
+
 if __name__ == "__main__":
     unittest.main()

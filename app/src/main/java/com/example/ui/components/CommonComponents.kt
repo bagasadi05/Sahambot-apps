@@ -610,7 +610,7 @@ fun CompactRegimePillCard(
                         IconButton(
                             onClick = onRefresh,
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .testTag("refresh_regime_button")
                         ) {
                             Icon(
@@ -910,31 +910,35 @@ fun EmptyStateCard(
                     alpha = 0.16f,
                     modifier = Modifier.matchParentSize()
                 )
+                val surfaceColor = SlateSurface
+                val darkScrim = remember(surfaceColor) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            surfaceColor.copy(alpha = 0.18f),
+                            surfaceColor.copy(alpha = 0.72f),
+                            surfaceColor.copy(alpha = 0.94f)
+                        )
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    SlateSurface.copy(alpha = 0.18f),
-                                    SlateSurface.copy(alpha = 0.72f),
-                                    SlateSurface.copy(alpha = 0.94f)
-                                )
-                            )
-                        )
+                        .background(darkScrim)
                 )
             } else {
+                val cyanMutedColor = CyanMuted
+                val lightScrim = remember(cyanMutedColor) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            cyanMutedColor.copy(alpha = 0.32f),
+                            Color.Transparent
+                        )
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    CyanMuted.copy(alpha = 0.32f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
+                        .background(lightScrim)
                 )
             }
             Column(

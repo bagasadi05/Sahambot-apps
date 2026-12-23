@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -80,7 +81,9 @@ import androidx.compose.ui.platform.testTag
 import com.example.R
 import com.example.data.remote.PillarScoresDto
 import com.example.ui.theme.CoralBearish
+import com.example.ui.theme.EditorialHeroTokens
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.EmeraldBullish
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.MetricLargeStyle
@@ -141,20 +144,6 @@ fun FintechIconBadge(
             )
         }
     }
-}
-
-private object EditorialHeroTokens {
-    val SurfaceBase = Color(0xFF0E1C1E)
-    val ScrimHorizontalStart = Color(0xE8091719)
-    val ScrimHorizontalMid = Color(0xB80B1D20)
-    val ScrimHorizontalEnd = Color(0x380B1D20)
-    val ScrimVerticalStart = Color(0x1A091719)
-    val ScrimVerticalMid = Color(0x52091719)
-    val ScrimVerticalEnd = Color(0xCC071214)
-    val BadgeSurface = Color(0xCC0E2225)
-    val EyebrowOnDark = Color(0xFFD0ECE8)
-    val BadgeOnDark = Color(0xFFF3F8F7)
-    val SubtitleOnDark = Color(0xFFDDE9E8)
 }
 
 /**
@@ -472,9 +461,10 @@ fun CircularScoreGauge(
     val safeMax = maxScore.coerceAtLeast(1)
     val clampedScore = score.coerceIn(0, safeMax)
     val targetProgress = clampedScore.toFloat() / safeMax.toFloat()
+    val reducedMotion = LocalReducedMotion.current
     val animatedProgressState = animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = spring(
+        animationSpec = if (reducedMotion) snap() else spring(
             dampingRatio = 0.80f,
             stiffness = Spring.StiffnessLow
         ),
@@ -983,9 +973,10 @@ fun SignalZoneMeter(
     modifier: Modifier = Modifier
 ) {
     val clamped = score.coerceIn(0, 100)
-    val animatedFrac by animateFloatAsState(
+    val reducedMotion = LocalReducedMotion.current
+    val animatedFracState = animateFloatAsState(
         targetValue = clamped / 100f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessLow),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessLow),
         label = "signal_zone_pin"
     )
     val avoidColor = CoralBearish.copy(alpha = 0.85f)
@@ -1022,7 +1013,7 @@ fun SignalZoneMeter(
                         drawLine(accumColor, Offset(z2End + gap, cy), Offset((z3End - gap).coerceAtLeast(z2End + gap + 2f), cy), barH, StrokeCap.Round)
                         drawLine(buyColor, Offset(z3End + gap, cy), Offset((totalW - barH / 2f).coerceAtLeast(z3End + gap + 2f), cy), barH, StrokeCap.Round)
 
-                        val pinX = (totalW * animatedFrac).coerceIn(pinHaloR, (totalW - pinHaloR).coerceAtLeast(pinHaloR))
+                        val pinX = (totalW * animatedFracState.value).coerceIn(pinHaloR, (totalW - pinHaloR).coerceAtLeast(pinHaloR))
                         drawCircle(color = pinHalo, radius = pinHaloR, center = Offset(pinX, cy))
                         drawCircle(color = pinCore, radius = pinCoreR, center = Offset(pinX, cy))
                     }
@@ -1032,10 +1023,10 @@ fun SignalZoneMeter(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Hindari", style = MonoLabelSmallStyle.copy(fontSize = 9.sp), color = TextMuted)
-            Text("Tunggu", style = MonoLabelSmallStyle.copy(fontSize = 9.sp), color = TextMuted)
-            Text("Cicil", style = MonoLabelSmallStyle.copy(fontSize = 9.sp), color = TextMuted)
-            Text("Beli", style = MonoLabelSmallStyle.copy(fontSize = 9.sp), color = EmeraldBullish)
+            Text("Hindari", style = MonoLabelSmallStyle.copy(fontSize = 11.sp), color = TextMuted)
+            Text("Tunggu", style = MonoLabelSmallStyle.copy(fontSize = 11.sp), color = TextMuted)
+            Text("Cicil", style = MonoLabelSmallStyle.copy(fontSize = 11.sp), color = TextMuted)
+            Text("Beli", style = MonoLabelSmallStyle.copy(fontSize = 11.sp), color = EmeraldBullish)
         }
     }
 }
@@ -1071,9 +1062,10 @@ fun FivePillarVisualBars(
                 clamped >= 45 -> WarmAmber
                 else -> CoralBearish
             }
-            val animatedFill by animateFloatAsState(
+            val reducedMotion = LocalReducedMotion.current
+            val animatedFillState = animateFloatAsState(
                 targetValue = clamped / 100f,
-                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow),
+                animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow),
                 label = "pillar_bar_$label"
             )
             val track = SurfaceHighest
@@ -1099,7 +1091,7 @@ fun FivePillarVisualBars(
                             val h = size.height
                             onDrawBehind {
                                 drawRect(color = track, size = Size(size.width, h))
-                                val fillW = size.width * animatedFill.coerceIn(0f, 1f)
+                                val fillW = size.width * animatedFillState.value.coerceIn(0f, 1f)
                                 if (fillW > 0f) {
                                     drawRect(color = barColor, size = Size(fillW, h))
                                 }
@@ -1128,9 +1120,10 @@ fun MiniExposureArcGauge(
     modifier: Modifier = Modifier
 ) {
     val clamped = exposurePct.coerceIn(0, 100)
-    val animatedSweep by animateFloatAsState(
+    val reducedMotion = LocalReducedMotion.current
+    val animatedSweepState = animateFloatAsState(
         targetValue = (clamped / 100f) * 240f,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessLow),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessLow),
         label = "exposure_arc_sweep"
     )
     val track = SurfaceHighest
@@ -1149,8 +1142,9 @@ fun MiniExposureArcGauge(
                     val stroke = Stroke(width = strokeW, cap = StrokeCap.Round)
                     onDrawBehind {
                         drawArc(track, 150f, 240f, false, topLeft, arcSize, style = stroke)
-                        if (animatedSweep > 0f) {
-                            drawArc(accentColor, 150f, animatedSweep, false, topLeft, arcSize, style = stroke)
+                        val sweep = animatedSweepState.value
+                        if (sweep > 0f) {
+                            drawArc(accentColor, 150f, sweep, false, topLeft, arcSize, style = stroke)
                         }
                     }
                 }
@@ -1177,14 +1171,15 @@ fun SignalDistributionBentoCard(
     modifier: Modifier = Modifier
 ) {
     val total = (buyCount + waitCount + avoidCount).coerceAtLeast(1)
-    val buyFrac by animateFloatAsState(
+    val reducedMotion = LocalReducedMotion.current
+    val buyFracState = animateFloatAsState(
         targetValue = buyCount.toFloat() / total.toFloat(),
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow),
         label = "dist_buy"
     )
-    val waitFrac by animateFloatAsState(
+    val waitFracState = animateFloatAsState(
         targetValue = waitCount.toFloat() / total.toFloat(),
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow),
         label = "dist_wait"
     )
     val interactionSource = remember { MutableInteractionSource() }
@@ -1239,8 +1234,9 @@ fun SignalDistributionBentoCard(
                         val h = size.height
                         onDrawBehind {
                             val totalW = size.width.coerceAtLeast(1f)
-                            val bW = totalW * buyFrac.coerceIn(0f, 1f)
-                            val wW = totalW * waitFrac.coerceIn(0f, 1f - buyFrac.coerceIn(0f, 1f))
+                            val bFrac = buyFracState.value.coerceIn(0f, 1f)
+                            val bW = totalW * bFrac
+                            val wW = totalW * waitFracState.value.coerceIn(0f, 1f - bFrac)
                             val aW = (totalW - bW - wW).coerceAtLeast(0f)
                             if (bW > 0f) drawRect(buyCol, Offset.Zero, Size(bW, h))
                             if (wW > 0f) drawRect(waitCol, Offset(bW, 0f), Size(wW, h))

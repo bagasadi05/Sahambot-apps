@@ -208,8 +208,11 @@ class PortfolioSettingsViewModel(
     val isCheckingStockbit: StateFlow<Boolean> = _isCheckingStockbit.asStateFlow()
 
     private var trackerJob: Job? = null
+    private var evaluateTrackerJob: Job? = null
     private var aiAuditJob: Job? = null
     private var alertCheckJob: Job? = null
+    private var backupJob: Job? = null
+    private var healthTestJob: Job? = null
     private var stockbitActionJob: Job? = null
     private var lastProxyConfig: Triple<DataSourceMode, String, String>? = null
     private var hasInitializedSettings = false
@@ -411,10 +414,13 @@ class PortfolioSettingsViewModel(
         rawBuyPrice: Double,
         notes: String
     ) {
-        if (addedLots <= 0 || rawBuyPrice <= 0.0) return
-        val buyRounded = BeiPricing.roundToBeiFraction(rawBuyPrice)
-        val totalLots = position.lots + addedLots
-        val weightedAvg = ((position.lots * position.entryPrice) + (addedLots * buyRounded)) / totalLots.toDouble()
+        val computed = computeAverageDownResult(
+            existingLots = position.lots,
+            existingEntryPrice = position.entryPrice,
+            addedLots = addedLots,
+            rawBuyPrice = rawBuyPrice
+        ) ?: return
+        val (totalLots, weightedAvg, buyRounded) = computed
         viewModelScope.launch {
             repository.updatePortfolioPosition(
                 position.copy(
@@ -529,33 +535,55 @@ class PortfolioSettingsViewModel(
 
     fun checkPriceAlertsNow() {
         alertCheckJob?.cancel()
-        alertCheckJob = viewModelScope.launch {
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _priceAlertUiState.update { it.copy(isChecking = true, statusBanner = null) }
-            val result = repository.checkAllActivePriceAlertsNow()
-            _priceAlertUiState.update { state ->
-                result.fold(
-                    onSuccess = { summary ->
-                        val msg = when {
-                            summary.checkedTickers == 0 -> "Tidak ada alert aktif untuk diperiksa."
-                            summary.triggeredAlerts.isNotEmpty() ->
-                                "${summary.triggeredAlerts.size} alert terpicu dari ${summary.checkedTickers} saham diperiksa!"
-                            else -> "Selesai cek ${summary.checkedTickers} saham — belum ada target harga yang tersentuh."
-                        }
-                        state.copy(
-                            isChecking = false,
-                            lastCheckedAtMillis = summary.checkedAtMillis,
-                            statusBanner = msg
-                        )
-                    },
-                    onFailure = { err ->
-                        state.copy(
-                            isChecking = false,
-                            statusBanner = err.message ?: "Gagal memeriksa alert harga."
+            try {
+                val result = repository.checkAllActivePriceAlertsNow()
+                if (alertCheckJob === currentJob) {
+                    _priceAlertUiState.update { state ->
+                        result.fold(
+                            onSuccess = { summary ->
+                                val msg = when {
+                                    summary.checkedTickers == 0 -> "Tidak ada alert aktif untuk diperiksa."
+                                    summary.triggeredAlerts.isNotEmpty() ->
+                                        "${summary.triggeredAlerts.size} alert terpicu dari ${summary.checkedTickers} saham diperiksa!"
+                                    else -> "Selesai cek ${summary.checkedTickers} saham — belum ada target harga yang tersentuh."
+                                }
+                                state.copy(
+                                    isChecking = false,
+                                    lastCheckedAtMillis = summary.checkedAtMillis,
+                                    statusBanner = msg
+                                )
+                            },
+                            onFailure = { err ->
+                                state.copy(
+                                    isChecking = false,
+                                    statusBanner = err.message ?: "Gagal memeriksa alert harga."
+                                )
+                            }
                         )
                     }
-                )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (alertCheckJob === currentJob) {
+                    _priceAlertUiState.update {
+                        it.copy(
+                            isChecking = false,
+                            statusBanner = e.message ?: "Gagal memeriksa alert harga."
+                        )
+                    }
+                }
+            } finally {
+                if (alertCheckJob === currentJob) {
+                    _priceAlertUiState.update { it.copy(isChecking = false) }
+                }
             }
         }
+        alertCheckJob = currentJob
+        currentJob.start()
     }
 
     fun dismissTriggeredAlertBanner() {
@@ -564,37 +592,71 @@ class PortfolioSettingsViewModel(
 
     fun refreshTrackerReport() {
         trackerJob?.cancel()
-        trackerJob = viewModelScope.launch {
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _trackerState.update { it.copy(reportState = UiLoadState.Loading, feedback = null) }
-            val result = repository.fetchTrackerReport()
-            _trackerState.update { state ->
-                state.copy(
-                    reportState = when (result) {
-                        is RepoResult.Success -> UiLoadState.Ready(result.data)
-                        is RepoResult.StandaloneModeNotice -> UiLoadState.StandaloneNotice(result.message)
-                        is RepoResult.NeedsConfiguration -> UiLoadState.NeedsConfig(result.message)
-                        is RepoResult.Error -> UiLoadState.Error(result.message)
-                    }
-                )
+            val result = try {
+                repository.fetchTrackerReport()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                RepoResult.Error(e.message ?: "Gagal memuat laporan tracker.")
+            }
+            if (trackerJob === currentJob) {
+                _trackerState.update { state ->
+                    state.copy(
+                        reportState = when (result) {
+                            is RepoResult.Success -> UiLoadState.Ready(result.data)
+                            is RepoResult.StandaloneModeNotice -> UiLoadState.StandaloneNotice(result.message)
+                            is RepoResult.NeedsConfiguration -> UiLoadState.NeedsConfig(result.message)
+                            is RepoResult.Error -> UiLoadState.Error(result.message)
+                        }
+                    )
+                }
             }
         }
+        trackerJob = currentJob
+        currentJob.start()
     }
 
     fun evaluateTracker() {
-        viewModelScope.launch {
+        if (evaluateTrackerJob?.isActive == true) return
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _trackerState.update { it.copy(isEvaluating = true, feedback = null) }
-            val res = repository.evaluateTracker()
-            _trackerState.update {
-                it.copy(
-                    isEvaluating = false,
-                    feedback = res.fold(
-                        onSuccess = { resp -> resp.message ?: "Evaluasi akurasi selesai (${resp.updatedCount ?: 0} diperbarui)" },
-                        onFailure = { err -> err.message ?: "Gagal mengevaluasi tracker" }
-                    )
-                )
+            try {
+                val res = repository.evaluateTracker()
+                if (evaluateTrackerJob === currentJob) {
+                    _trackerState.update {
+                        it.copy(
+                            isEvaluating = false,
+                            feedback = res.fold(
+                                onSuccess = { resp -> resp.message ?: "Evaluasi akurasi selesai (${resp.updatedCount ?: 0} diperbarui)" },
+                                onFailure = { err -> err.message ?: "Gagal mengevaluasi tracker" }
+                            )
+                        )
+                    }
+                    if (res.isSuccess) refreshTrackerReport()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (evaluateTrackerJob === currentJob) {
+                    _trackerState.update {
+                        it.copy(
+                            isEvaluating = false,
+                            feedback = e.message ?: "Gagal mengevaluasi tracker"
+                        )
+                    }
+                }
+            } finally {
+                if (evaluateTrackerJob === currentJob) {
+                    _trackerState.update { it.copy(isEvaluating = false) }
+                }
             }
-            if (res.isSuccess) refreshTrackerReport()
         }
+        evaluateTrackerJob = currentJob
+        currentJob.start()
     }
 
     // --- Settings Actions ---
@@ -1090,98 +1152,136 @@ class PortfolioSettingsViewModel(
     }
 
     fun exportBackupJson(uri: Uri) {
-        viewModelScope.launch {
+        if (backupJob?.isActive == true) return
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _settingsState.update { it.copy(isBackupBusy = true, savedBanner = null) }
-            val result = repository.exportBackupJson(uri)
-            _settingsState.update {
-                it.copy(
-                    isBackupBusy = false,
-                    savedBanner = result.fold(
-                        onSuccess = { sum ->
-                            val settingsSuffix = if (sum.settingsRestored) " + Pengaturan & Server" else ""
-                            "Backup JSON tersimpan (${sum.watchlistCount} Watchlist, ${sum.positionsCount} Posisi, ${sum.realizedCount} Jurnal, ${sum.alertsCount} Alert$settingsSuffix)."
-                        },
-                        onFailure = { err -> err.message ?: "Gagal mengekspor backup JSON." }
-                    )
-                )
+            try {
+                val result = repository.exportBackupJson(uri)
+                if (backupJob === currentJob) {
+                    _settingsState.update {
+                        it.copy(
+                            isBackupBusy = false,
+                            savedBanner = result.fold(
+                                onSuccess = { sum ->
+                                    val settingsSuffix = if (sum.settingsRestored) " + Pengaturan & Server" else ""
+                                    "Backup JSON tersimpan (${sum.watchlistCount} Watchlist, ${sum.positionsCount} Posisi, ${sum.realizedCount} Jurnal, ${sum.alertsCount} Alert$settingsSuffix)."
+                                },
+                                onFailure = { err -> err.message ?: "Gagal mengekspor backup JSON." }
+                            )
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (backupJob === currentJob) {
+                    _settingsState.update {
+                        it.copy(
+                            isBackupBusy = false,
+                            savedBanner = e.message ?: "Gagal mengekspor backup JSON."
+                        )
+                    }
+                }
+            } finally {
+                if (backupJob === currentJob) {
+                    _settingsState.update { it.copy(isBackupBusy = false) }
+                }
             }
         }
+        backupJob = currentJob
+        currentJob.start()
     }
 
     fun exportPortfolioCsv(uri: Uri) {
-        viewModelScope.launch {
+        if (backupJob?.isActive == true) return
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _settingsState.update { it.copy(isBackupBusy = true, savedBanner = null) }
-            val result = repository.exportPortfolioCsv(uri)
-            _settingsState.update {
-                it.copy(
-                    isBackupBusy = false,
-                    savedBanner = result.fold(
-                        onSuccess = { count -> "Ekspor CSV selesai ($count baris posisi & jurnal realisasi)." },
-                        onFailure = { err -> err.message ?: "Gagal mengekspor CSV." }
-                    )
-                )
+            try {
+                val result = repository.exportPortfolioCsv(uri)
+                if (backupJob === currentJob) {
+                    _settingsState.update {
+                        it.copy(
+                            isBackupBusy = false,
+                            savedBanner = result.fold(
+                                onSuccess = { count -> "Ekspor CSV selesai ($count baris posisi & jurnal realisasi)." },
+                                onFailure = { err -> err.message ?: "Gagal mengekspor CSV." }
+                            )
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (backupJob === currentJob) {
+                    _settingsState.update {
+                        it.copy(
+                            isBackupBusy = false,
+                            savedBanner = e.message ?: "Gagal mengekspor CSV."
+                        )
+                    }
+                }
+            } finally {
+                if (backupJob === currentJob) {
+                    _settingsState.update { it.copy(isBackupBusy = false) }
+                }
             }
         }
+        backupJob = currentJob
+        currentJob.start()
     }
 
     fun importBackupJson(uri: Uri) {
-        viewModelScope.launch {
+        if (backupJob?.isActive == true) return
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _settingsState.update { it.copy(isBackupBusy = true, savedBanner = null) }
-            val result = repository.importBackupJson(uri)
-            val restoredPrefs = if (result.getOrNull()?.settingsRestored == true) {
-                runCatching { repository.settingsFlow.first() }.getOrNull()
-            } else {
-                null
-            }
-            _settingsState.update { current ->
-                val synced = if (restoredPrefs != null) {
-                    current.copy(
-                        dataSourceMode = restoredPrefs.dataSourceMode,
-                        baseUrlInput = restoredPrefs.baseUrl,
-                        apiKeyInput = restoredPrefs.apiKey,
-                        capitalInput = restoredPrefs.defaultCapitalIdr.toLong().toString(),
-                        freeBalanceInput = if (restoredPrefs.freeBalanceIdr > 0.0) restoredPrefs.freeBalanceIdr.toLong().toString() else "",
-                        riskPctInput = restoredPrefs.defaultRiskPct.toString(),
-                        syariahOnlyDefault = restoredPrefs.syariahOnlyDefault,
-                        tradingProfile = restoredPrefs.tradingProfile,
-                        themeMode = restoredPrefs.themeMode,
-                        hidePortfolioBalance = restoredPrefs.hidePortfolioBalance,
-                        appLockEnabled = restoredPrefs.appLockEnabled,
-                        backgroundAlertsEnabled = restoredPrefs.backgroundAlertsEnabled,
-                        backgroundAlertsMarketHoursOnly = restoredPrefs.backgroundAlertsMarketHoursOnly,
-                        experienceMode = restoredPrefs.experienceMode,
-                        autoMorningReportEnabled = restoredPrefs.autoMorningReportEnabled,
-                        autoClosingReportEnabled = restoredPrefs.autoClosingReportEnabled,
-                        dividendExDateReminderEnabled = restoredPrefs.dividendExDateReminderEnabled,
-                        layakAlarmEnabled = restoredPrefs.layakAlarmEnabled,
-                        layakAlarmInsistent = restoredPrefs.layakAlarmInsistent,
-                        layakAlarmIncludeTactical = restoredPrefs.layakAlarmIncludeTactical,
-                        liveMonitorServiceEnabled = restoredPrefs.liveMonitorServiceEnabled,
-                        stockbitAccessToken = restoredPrefs.stockbitAccessToken,
-                        stockbitRefreshToken = restoredPrefs.stockbitRefreshToken,
-                        overlayBandarEnabled = restoredPrefs.overlayBandarEnabled,
-                        overlayForensicEnabled = restoredPrefs.overlayForensicEnabled,
-                        overlayLiquidityEnabled = restoredPrefs.overlayLiquidityEnabled,
-                        overlayShadowMode = restoredPrefs.overlayShadowMode,
-                        overlaySectorRegimeEnabled = restoredPrefs.overlaySectorRegimeEnabled,
-                        overlayCalendarEnabled = restoredPrefs.overlayCalendarEnabled,
-                        overlayPortfolioRiskEnabled = restoredPrefs.overlayPortfolioRiskEnabled
-                    )
+            try {
+                val result = repository.importBackupJson(uri)
+                val restoredPrefs = if (result.getOrNull()?.settingsRestored == true) {
+                    runCatchingNonCancellation { repository.settingsFlow.first() }.getOrNull()
                 } else {
-                    current
+                    null
                 }
-                synced.copy(
-                    isBackupBusy = false,
-                    savedBanner = result.fold(
-                        onSuccess = { sum ->
-                            val settingsSuffix = if (sum.settingsRestored) " + Pengaturan & Server" else ""
-                            "Restore berhasil: ${sum.watchlistCount} Watchlist, ${sum.positionsCount} Posisi baru, ${sum.realizedCount} Jurnal baru, ${sum.alertsCount} Alert baru$settingsSuffix."
-                        },
-                        onFailure = { err -> err.message ?: "Gagal membaca file backup JSON." }
-                    )
-                )
+                if (backupJob === currentJob) {
+                    _settingsState.update { current ->
+                        val synced = if (restoredPrefs != null) {
+                            applyRestoredPreferencesToSettingsUiState(current, restoredPrefs)
+                        } else {
+                            current
+                        }
+                        synced.copy(
+                            isBackupBusy = false,
+                            savedBanner = result.fold(
+                                onSuccess = { sum ->
+                                    val settingsSuffix = if (sum.settingsRestored) " + Pengaturan & Server" else ""
+                                    "Restore berhasil: ${sum.watchlistCount} Watchlist, ${sum.positionsCount} Posisi baru, ${sum.realizedCount} Jurnal baru, ${sum.alertsCount} Alert baru$settingsSuffix."
+                                },
+                                onFailure = { err -> err.message ?: "Gagal membaca file backup JSON." }
+                            )
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (backupJob === currentJob) {
+                    _settingsState.update {
+                        it.copy(
+                            isBackupBusy = false,
+                            savedBanner = e.message ?: "Gagal membaca file backup JSON."
+                        )
+                    }
+                }
+            } finally {
+                if (backupJob === currentJob) {
+                    _settingsState.update { it.copy(isBackupBusy = false) }
+                }
             }
         }
+        backupJob = currentJob
+        currentJob.start()
     }
 
     private fun syncFcmTokenAsync(context: Context? = null) {
@@ -1212,25 +1312,41 @@ class PortfolioSettingsViewModel(
 
     fun testServerConnection() {
         val s = _settingsState.value
-        viewModelScope.launch {
+        healthTestJob?.cancel()
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _settingsState.update { it.copy(healthTestState = HealthTestState.Testing, savedBanner = null) }
-            val result = repository.testHealth(s.baseUrlInput, s.apiKeyInput)
-            val nextHealthState = result.fold(
-                onSuccess = { ok ->
-                    repository.saveServerConfig(s.baseUrlInput, s.apiKeyInput, s.backupBaseUrlInput, s.backupApiKeyInput)
-                    HealthTestState.Connected(ok)
-                },
-                onFailure = { err ->
-                    HealthTestState.Failed(err.message ?: "Koneksi gagal")
+            try {
+                val result = repository.testHealth(s.baseUrlInput, s.apiKeyInput)
+                val nextHealthState = result.fold(
+                    onSuccess = { ok ->
+                        repository.saveServerConfig(s.baseUrlInput, s.apiKeyInput, s.backupBaseUrlInput, s.backupApiKeyInput)
+                        HealthTestState.Connected(ok)
+                    },
+                    onFailure = { err ->
+                        HealthTestState.Failed(err.message ?: "Koneksi gagal")
+                    }
+                )
+                if (healthTestJob === currentJob) {
+                    _settingsState.update {
+                        it.copy(healthTestState = nextHealthState)
+                    }
+                    if (result.isSuccess && _settingsState.value.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
+                        syncFcmTokenAsync()
+                    }
                 }
-            )
-            _settingsState.update {
-                it.copy(healthTestState = nextHealthState)
-            }
-            if (result.isSuccess && _settingsState.value.dataSourceMode == DataSourceMode.SAHAM_BOT_SERVER) {
-                syncFcmTokenAsync()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (healthTestJob === currentJob) {
+                    _settingsState.update {
+                        it.copy(healthTestState = HealthTestState.Failed(e.message ?: "Koneksi gagal"))
+                    }
+                }
             }
         }
+        healthTestJob = currentJob
+        currentJob.start()
     }
 
     fun clearCaches() {
@@ -1285,12 +1401,14 @@ class PortfolioSettingsViewModel(
 
     fun updateStockbitRefreshToken(token: String) {
         viewModelScope.launch {
-            repository.updateStockbitRefreshToken(token)
+            val cleaned = com.example.data.local.StockbitJwtHelper.stripBearerPrefix(token)
+            repository.updateStockbitRefreshToken(cleaned)
             _stockbitStatus.value = null
             _settingsState.update {
                 it.copy(
+                    stockbitRefreshToken = cleaned,
                     stockbitStatus = null,
-                    savedBanner = if (token.isBlank()) {
+                    savedBanner = if (cleaned.isBlank()) {
                         "Refresh Token Stockbit dihapus dari penyimpanan terenkripsi."
                     } else {
                         "Refresh Token Stockbit tersimpan terenkripsi (auto-refresh 7 hari aktif)."
@@ -1306,6 +1424,8 @@ class PortfolioSettingsViewModel(
             _stockbitStatus.value = null
             _settingsState.update {
                 it.copy(
+                    stockbitAccessToken = "",
+                    stockbitRefreshToken = "",
                     stockbitStatus = null,
                     savedBanner = "Access Token & Refresh Token Stockbit dihapus dari perangkat."
                 )
@@ -1480,3 +1600,69 @@ class PortfolioSettingsViewModel(
         }
     }
 }
+
+internal data class AverageDownComputation(
+    val totalLots: Int,
+    val weightedAveragePrice: Double,
+    val roundedBuyPrice: Double
+)
+
+internal fun computeAverageDownResult(
+    existingLots: Int,
+    existingEntryPrice: Double,
+    addedLots: Int,
+    rawBuyPrice: Double
+): AverageDownComputation? {
+    if (existingLots < 0 || addedLots <= 0 || !rawBuyPrice.isFinite() || rawBuyPrice <= 0.0) return null
+    if (existingLots > 0 && (!existingEntryPrice.isFinite() || existingEntryPrice <= 0.0)) return null
+    val totalLotsLong = existingLots.toLong() + addedLots.toLong()
+    if (totalLotsLong <= 0L || totalLotsLong > Int.MAX_VALUE.toLong()) return null
+    val buyRounded = BeiPricing.roundToBeiFraction(rawBuyPrice)
+    if (!buyRounded.isFinite() || buyRounded <= 0.0) return null
+    val weightedAvg = ((existingLots.toDouble() * existingEntryPrice) + (addedLots.toDouble() * buyRounded)) /
+        totalLotsLong.toDouble()
+    if (!weightedAvg.isFinite() || weightedAvg <= 0.0) return null
+    return AverageDownComputation(
+        totalLots = totalLotsLong.toInt(),
+        weightedAveragePrice = weightedAvg,
+        roundedBuyPrice = buyRounded
+    )
+}
+
+internal fun applyRestoredPreferencesToSettingsUiState(
+    current: SettingsUiState,
+    restoredPrefs: UserSettings
+): SettingsUiState = current.copy(
+    dataSourceMode = restoredPrefs.dataSourceMode,
+    baseUrlInput = restoredPrefs.baseUrl,
+    apiKeyInput = restoredPrefs.apiKey,
+    backupBaseUrlInput = restoredPrefs.backupBaseUrl,
+    backupApiKeyInput = restoredPrefs.backupApiKey,
+    capitalInput = restoredPrefs.defaultCapitalIdr.toLong().toString(),
+    freeBalanceInput = if (restoredPrefs.freeBalanceIdr > 0.0) restoredPrefs.freeBalanceIdr.toLong().toString() else "",
+    riskPctInput = restoredPrefs.defaultRiskPct.toString(),
+    syariahOnlyDefault = restoredPrefs.syariahOnlyDefault,
+    tradingProfile = restoredPrefs.tradingProfile,
+    themeMode = restoredPrefs.themeMode,
+    hidePortfolioBalance = restoredPrefs.hidePortfolioBalance,
+    appLockEnabled = restoredPrefs.appLockEnabled,
+    backgroundAlertsEnabled = restoredPrefs.backgroundAlertsEnabled,
+    backgroundAlertsMarketHoursOnly = restoredPrefs.backgroundAlertsMarketHoursOnly,
+    experienceMode = restoredPrefs.experienceMode,
+    autoMorningReportEnabled = restoredPrefs.autoMorningReportEnabled,
+    autoClosingReportEnabled = restoredPrefs.autoClosingReportEnabled,
+    dividendExDateReminderEnabled = restoredPrefs.dividendExDateReminderEnabled,
+    layakAlarmEnabled = restoredPrefs.layakAlarmEnabled,
+    layakAlarmInsistent = restoredPrefs.layakAlarmInsistent,
+    layakAlarmIncludeTactical = restoredPrefs.layakAlarmIncludeTactical,
+    liveMonitorServiceEnabled = restoredPrefs.liveMonitorServiceEnabled,
+    stockbitAccessToken = restoredPrefs.stockbitAccessToken,
+    stockbitRefreshToken = restoredPrefs.stockbitRefreshToken,
+    overlayBandarEnabled = restoredPrefs.overlayBandarEnabled,
+    overlayForensicEnabled = restoredPrefs.overlayForensicEnabled,
+    overlayLiquidityEnabled = restoredPrefs.overlayLiquidityEnabled,
+    overlayShadowMode = restoredPrefs.overlayShadowMode,
+    overlaySectorRegimeEnabled = restoredPrefs.overlaySectorRegimeEnabled,
+    overlayCalendarEnabled = restoredPrefs.overlayCalendarEnabled,
+    overlayPortfolioRiskEnabled = restoredPrefs.overlayPortfolioRiskEnabled
+)

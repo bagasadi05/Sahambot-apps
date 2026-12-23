@@ -146,6 +146,20 @@ internal fun GeminiStockAnalyzer.buildStockAnalysisPromptImpl(
         lv.entryFillOdds?.let { odds ->
             appendLine("Peluang Entry Tersentuh: ${odds.probability ?: "-"} (Target ${odds.targetEntry ?: "n/a"}, Jarak ${fmt(odds.distAtr, " ATR")}, Berlaku ${odds.expiryDays ?: 5} hari)")
         }
+        val entryRef = lv.entryPullbackMa20 ?: detail.price
+        val tp1Ref = lv.tp1
+        if (entryRef != null && entryRef > 0.0 && tp1Ref != null && tp1Ref > 0.0) {
+            val partialTarget = BeiPricing.roundToBeiFraction(minOf(tp1Ref, entryRef * 1.04))
+            appendLine("Standar Exit Parsial 2-Segmen (exit_partial): Jual 50% di ${BeiPricing.formatPriceIdr(partialTarget)} (min(TP1, Entry*1.04) fraksi BEI), trail sisa 50% dengan Chandelier Stop, evaluasi posisi >= 5 hari bursa.")
+        }
+        lv.tripleBarrier?.let { tb ->
+            appendLine("\n=== KALIBRASI PROBABILITAS TRIPLE-BARRIER (${tb.horizonDays} HARI BURSA) ===")
+            appendLine(
+                "P(TP)=${tb.probTpPct}% | P(SL)=${tb.probSlPct}% | P(Timeout)=${tb.probTimeoutPct}% | " +
+                    "E[R]=${String.format(Locale.US, "%+.2fR", tb.expectedR)} | Median Resolve=${tb.medianResolveDays}H | " +
+                    "Sampel N=${tb.rawSampleCount} (Match=${tb.matchTier}, Kalibrasi=${tb.confidenceTier})"
+            )
+        }
     } ?: appendLine("Level teknikal tidak tersedia.")
 
     appendLine("\n=== MULTI-TIMEFRAME (1W + 1D) & DIVERGENCE ===")
@@ -237,6 +251,9 @@ internal fun GeminiStockAnalyzer.buildStockAnalysisPromptImpl(
             appendLine("${c.timestamp}: O=${fmt(c.open)} H=${fmt(c.high)} L=${fmt(c.low)} C=${fmt(c.close)} Vol=${c.volume ?: 0} RSI14=${fmt(c.rsi14)}")
         }
     }
+
+    appendLine("\n=== MANDAT HOSTILE QUANT REVIEWER (SKEPTIS) ===")
+    appendLine("Pada bearScenario dan riskWarnings, wajib berperan sebagai manajer risiko skeptis: cari 1-2 alasan terkuat mengapa setup ini bisa gagal (mis. distribusi tersembunyi, R:R sempit, volatilitas tinggi, atau rezim pasar lemah) dan sebutkan level harga/kondisi pembatal spesifik.")
 }
 
 internal fun GeminiStockAnalyzer.buildScreenerBriefingPromptImpl(

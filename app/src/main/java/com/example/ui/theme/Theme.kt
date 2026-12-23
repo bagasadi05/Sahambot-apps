@@ -7,10 +7,16 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import android.provider.Settings
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppThemeMode
+
+val LocalReducedMotion = staticCompositionLocalOf { false }
 
 private val TerminalDarkColorScheme = darkColorScheme(
     primary = DarkTerminalColors.electricCyan,
@@ -107,7 +113,20 @@ fun SahamBotTheme(
     val colorScheme = if (useDark) TerminalDarkColorScheme else TerminalLightColorScheme
 
     // Dynamic color intentionally disabled so market semantics (Bullish/Bearish/Warning) remain unambiguous.
-    CompositionLocalProvider(LocalTerminalColors provides terminalColors) {
+    val context = LocalContext.current
+    val reducedMotion = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) == 0f
+        }.getOrDefault(false)
+    }
+    CompositionLocalProvider(
+        LocalTerminalColors provides terminalColors,
+        LocalReducedMotion provides reducedMotion
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,

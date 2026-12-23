@@ -157,5 +157,62 @@ class TestWebPushRfc8291And8292(unittest.TestCase):
                 self.assertEqual(st.count(), 0)
 
 
+    def test_ssrf_malformed_keys_permissions_and_payload_limit(self):
+        import os
+        import stat
+        from webpush import (
+            MAX_WEBPUSH_PLAINTEXT_BYTES,
+            WebPushSubscriptionStore,
+            encrypt_webpush_payload,
+            validate_push_endpoint,
+        )
+
+        # 1) SSRF endpoints must be rejected
+        for bad_ep in [
+            "http://fcm.googleapis.com/fcm/send/1",
+            "https://localhost/push",
+            "https://127.0.0.1/push",
+            "https://169.254.169.254/latest/meta-data",
+            "https://10.0.0.5/push",
+            "https://192.168.1.10/push",
+            "https://sahambot-db.internal/push",
+            "https://[::1]/push",
+            "https://user:pass@fcm.googleapis.com/push",
+        ]:
+            with self.assertRaises(ValueError, msg=f"Expected SSRF rejection for {bad_ep}"):
+                validate_push_endpoint(bad_ep)
+
+        self.assertEqual(
+            validate_push_endpoint("https://fcm.googleapis.com/fcm/send/abc123"),
+            "https://fcm.googleapis.com/fcm/send/abc123",
+        )
+
+        # 2) Malformed base64 or wrong EC prefix (0x02 instead of 0x04) raises ValueError (-> HTTP 422)
+        with tempfile.TemporaryDirectory() as tmp:
+            st = WebPushSubscriptionStore(store_path=f"{tmp}/subs.json")
+            with self.assertRaises(ValueError):
+                st.register("https://fcm.googleapis.com/fcm/send/1", "!!!not-base64!!!", "!!!bad!!!")
+
+            bad_prefix_key = base64.urlsafe_b64encode(b"\x02" + b"\x11" * 64).rstrip(b"=").decode("ascii")
+            good_auth = base64.urlsafe_b64encode(os.urandom(16)).rstrip(b"=").decode("ascii")
+            with self.assertRaises(ValueError):
+                st.register("https://fcm.googleapis.com/fcm/send/1", bad_prefix_key, good_auth)
+
+            # 3) Valid subscription writes store with 0o600 permissions
+            ua_priv = ec.generate_private_key(ec.SECP256R1())
+            ua_pub = ua_priv.public_key().public_bytes(
+                encoding=serialization.Encoding.X962,
+                format=serialization.PublicFormat.UncompressedPoint,
+            )
+            good_p256dh = base64.urlsafe_b64encode(ua_pub).rstrip(b"=").decode("ascii")
+            st.register("https://fcm.googleapis.com/fcm/send/ok", good_p256dh, good_auth)
+            mode = stat.S_IMODE(os.stat(st.store_path).st_mode)
+            self.assertEqual(mode, 0o600)
+
+            # 4) Oversized payload (> MAX_WEBPUSH_PLAINTEXT_BYTES) rejected cleanly
+            with self.assertRaises(ValueError):
+                encrypt_webpush_payload(b"A" * (MAX_WEBPUSH_PLAINTEXT_BYTES + 1), good_p256dh, good_auth)
+
+
 if __name__ == "__main__":
     unittest.main()

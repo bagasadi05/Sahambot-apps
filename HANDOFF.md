@@ -1,8 +1,8 @@
 # SahamBot Pro — Project Handoff & Engineering Rules
 
 ## 1. Overview
-- **Android App**: Native Kotlin + Jetpack Compose (Material 3, Obsidian Dark & Clean Light themes), `applicationId = "com.aistudio.sahambot.kxmpzq"`, currently **v23.16 (`versionCode = 56`)**. Visual-first compact UI (`minim teks, padat, visual menjawab data`). Zero root `.env` secrets required (cloud AI uses Firebase AI Logic + App Check).
-- **Backend**: FastAPI IDX/BEI proxy & Alpha Research Engine (`backend/`, Docker image `sahambot-backend:2.0.0`, env template in `backend/.env.example`) deployed live on **Fly.io** (`https://sahambot-apps.fly.dev`) with persistent SQLite volume (`/app/data/alpha.db`, `242` verified Syariah DES OJK tickers).
+- **Android App**: Native Kotlin + Jetpack Compose (Material 3, Obsidian Dark & Clean Light themes), `applicationId = "com.aistudio.sahambot.kxmpzq"`, currently **v23.21 (`versionCode = 61`)**. Visual-first compact UI (`minim teks, padat, visual menjawab data`). Zero root `.env` secrets required (cloud AI uses Firebase AI Logic + App Check).
+- **Backend**: FastAPI IDX/BEI proxy & Alpha Research Engine (`backend/`, Docker image `sahambot-backend:2.0.0`, env template in `backend/.env.example`) deployed solely on **Fly.io** (`https://sahambot-apps.fly.dev`) with persistent SQLite volume (`/app/data/alpha.db`, `242` verified Syariah DES OJK tickers). Legacy Prized server `rambutan` is retired/suspended — do NOT wake or deploy to it.
 - **Stockbit MCP & Server Auto-Refresh**: The backend automatically exchanges & refreshes the Stockbit JWT via `STOCKBIT_REFRESH_TOKEN` stored in Fly.io Secrets, with H-2 renewal alert (`< 36h` remaining) surfaced in the Android Research Hub. Users connecting to the Fly.io server do NOT need to enter a separate Stockbit token in the app.
 
 ## 2. Hard Rule — Frozen `v1` Scoring Engine
@@ -65,4 +65,11 @@ KEY_PASSWORD="..." \
 fly deploy --app sahambot-apps
 # Update Stockbit refresh token secret when H-2 renewal alert fires:
 fly secrets set STOCKBIT_REFRESH_TOKEN="<new_refresh_token>" --app sahambot-apps
+```
+
+### Local Verification Gate (GitHub Actions Disabled)
+Run local verification scripts before every commit/deploy:
+```bash
+./scripts/verify_lite.sh         # Svelte 5 check, Vitest, Vite PWA build & static_lite sync
+./scripts/verify_all.sh --android # Frozen engine guard, 198+ backend tests, 356+ Android unit/UI tests
 ```

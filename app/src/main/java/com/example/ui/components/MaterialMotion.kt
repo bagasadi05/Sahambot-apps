@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import com.example.ui.theme.LocalReducedMotion
+
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ContentTransform
@@ -9,6 +11,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -18,15 +21,23 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -281,19 +292,95 @@ fun materialSharedAxisXTransition(forward: Boolean): ContentTransform {
 fun Modifier.bentoPressScale(
     interactionSource: InteractionSource,
     pressedScale: Float = 0.97f
-): Modifier = composed {
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = 620f
-        ),
-        label = "bento_press_scale"
-    )
-    this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
+): Modifier = this then BentoPressScaleElement(
+    interactionSource = interactionSource,
+    pressedScale = pressedScale
+)
+
+private data class BentoPressScaleElement(
+    val interactionSource: InteractionSource,
+    val pressedScale: Float
+) : ModifierNodeElement<BentoPressScaleNode>() {
+    override fun create(): BentoPressScaleNode = BentoPressScaleNode(interactionSource, pressedScale)
+
+    override fun update(node: BentoPressScaleNode) {
+        node.updateParams(interactionSource, pressedScale)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "bentoPressScale"
+        properties["pressedScale"] = pressedScale
+    }
+}
+
+private class BentoPressScaleNode(
+    private var interactionSource: InteractionSource,
+    private var pressedScale: Float
+) : Modifier.Node(), DrawModifierNode {
+    private val scaleAnim = Animatable(1f)
+    private var collectJob: Job? = null
+    private var animJob: Job? = null
+
+    override fun onAttach() {
+        startCollecting()
+    }
+
+    override fun onDetach() {
+        collectJob?.cancel()
+        collectJob = null
+        animJob?.cancel()
+        animJob = null
+    }
+
+    fun updateParams(newSource: InteractionSource, newPressedScale: Float) {
+        pressedScale = newPressedScale
+        if (interactionSource != newSource) {
+            interactionSource = newSource
+            if (isAttached) startCollecting()
+        }
+    }
+
+    private fun startCollecting() {
+        collectJob?.cancel()
+        collectJob = coroutineScope.launch {
+            var activePresses = 0
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> {
+                        activePresses++
+                        if (activePresses == 1) animateScaleTo(pressedScale)
+                    }
+                    is PressInteraction.Release, is PressInteraction.Cancel -> {
+                        if (activePresses > 0) activePresses--
+                        if (activePresses == 0) animateScaleTo(1f)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun animateScaleTo(target: Float) {
+        animJob?.cancel()
+        animJob = coroutineScope.launch {
+            scaleAnim.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f)
+            ) {
+                invalidateDraw()
+            }
+            invalidateDraw()
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        val currentScale = scaleAnim.value
+        if (currentScale == 1f) {
+            drawContent()
+        } else {
+            scale(scaleX = currentScale, scaleY = currentScale) {
+                this@draw.drawContent()
+            }
+        }
     }
 }
 
@@ -310,9 +397,10 @@ fun AnimatedSpringIntCounter(
     prefix: String = "",
     suffix: String = ""
 ) {
+    val reducedMotion = LocalReducedMotion.current
     val animatedValue by animateIntAsState(
         targetValue = targetValue,
-        animationSpec = spring(
+        animationSpec = if (reducedMotion) snap() else spring(
             dampingRatio = 0.86f,
             stiffness = Spring.StiffnessLow
         ),
@@ -343,9 +431,10 @@ fun AnimatedSpringDoubleCounter(
     fontWeight: FontWeight? = null
 ) {
     val safeTarget = if (targetValue.isFinite()) targetValue.toFloat() else 0f
+    val reducedMotion = LocalReducedMotion.current
     val animatedValue by animateFloatAsState(
         targetValue = safeTarget,
-        animationSpec = spring(
+        animationSpec = if (reducedMotion) snap() else spring(
             dampingRatio = 0.88f,
             stiffness = Spring.StiffnessLow
         ),

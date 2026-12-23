@@ -47,6 +47,7 @@ import java.util.LinkedHashMap
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -693,9 +694,37 @@ class ScreenerDetailViewModel(
                     }
                 }
             }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _screenerState.update { state ->
+                    val existingReady = state.screenerState as? UiLoadState.Ready
+                    val fallbackState = if (existingReady != null && existingReady.data.items.isNotEmpty()) {
+                        existingReady.copy(notice = e.message ?: "Gagal memperbarui screener")
+                    } else {
+                        UiLoadState.Error(e.message ?: "Gagal memuat screener")
+                    }
+                    state.copy(
+                        scanProgress = null,
+                        isRefreshing = false,
+                        isServerWarming = false,
+                        screenerState = fallbackState
+                    )
+                }
             } finally {
                 warmingHintJob?.cancel()
-                _screenerState.update { it.copy(isServerWarming = false) }
+                val currentJob = coroutineContext[Job]
+                _screenerState.update { state ->
+                    if (screenerJob === currentJob) {
+                        state.copy(
+                            scanProgress = null,
+                            isRefreshing = false,
+                            isServerWarming = false
+                        )
+                    } else {
+                        state.copy(isServerWarming = false)
+                    }
+                }
             }
         }
     }
@@ -738,7 +767,7 @@ class ScreenerDetailViewModel(
     }
 
     fun setSearchQuery(query: String) {
-        val clean = query.uppercase().replace(Regex("[^A-Z0-9.]"), "").take(10)
+        val clean = sanitizeScreenerSearchQuery(query)
         val previousQuery = _screenerState.value.searchQuery
         var needsFetch = false
         _screenerState.update { state ->
@@ -817,12 +846,11 @@ class ScreenerDetailViewModel(
             val verdictUpper = item.verdict.orEmpty().uppercase()
             val matchVerdict = when (state.verdictFilter.uppercase()) {
                 "ALL" -> true
-                "LAYAK" -> verdictUpper.contains("LAYAK") ||
-                    verdictUpper.contains("BUY") ||
-                    verdictUpper.contains("ACCUMULATE")
+                "LAYAK" -> isPositiveScreenerBuyVerdict(verdictUpper)
                 TacticalCandidateEvaluator.SIGNAL_LABEL_TACTICAL -> item.ticker.uppercase() in tacticalOrderIndex
-                "TUNGGU" -> verdictUpper.contains("TUNGGU") || verdictUpper.contains("WAIT") || verdictUpper.contains("HOLD")
-                "HINDARI" -> verdictUpper.contains("HINDARI") || verdictUpper.contains("SELL") || verdictUpper.contains("AVOID")
+                "TUNGGU" -> !isNegatedOrAvoidScreenerVerdict(verdictUpper) &&
+                    (verdictUpper.contains("TUNGGU") || verdictUpper.contains("WAIT") || verdictUpper.contains("HOLD"))
+                "HINDARI" -> isNegatedOrAvoidScreenerVerdict(verdictUpper)
                 else -> verdictUpper == state.verdictFilter.uppercase()
             }
             val matchQuery = state.searchQuery.isBlank() ||
@@ -1072,61 +1100,81 @@ class ScreenerDetailViewModel(
         val clean = currentTicker.uppercase().trim().removeSuffix(".JK")
         if (clean.isEmpty()) return
         catalystAuditJob?.cancel()
-        catalystAuditJob = viewModelScope.launch {
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             _detailState.update {
                 it.copy(
                     isRunningCatalystAudit = true,
                     catalystAuditError = null
                 )
             }
-            val result = repository.runMlCatalystAudit(clean, forceRefresh = forceRefresh)
-            if (isCurrentDetailTicker(clean)) {
-                result.fold(
-                    onSuccess = { audit ->
-                        _detailState.update { state ->
-                            val existing = state.mlShadowTicker ?: MlShadowTickerResponseDto(
-                                status = "OK",
-                                shadowOnly = true,
-                                ticker = clean,
-                                prediction = null,
-                                catalystAudit = null
-                            )
-                            state.copy(
-                                mlShadowTicker = existing.copy(catalystAudit = audit),
-                                isRunningCatalystAudit = false,
-                                catalystAuditError = null
-                            )
-                        }
-                        _screenerState.update { sState ->
-                            val rankings = sState.mlShadowRankings ?: return@update sState
-                            if (rankings.rankings.none { it.ticker.equals(clean, ignoreCase = true) }) {
-                                return@update sState
+            try {
+                val result = repository.runMlCatalystAudit(clean, forceRefresh = forceRefresh)
+                if (catalystAuditJob === currentJob && isCurrentDetailTicker(clean)) {
+                    result.fold(
+                        onSuccess = { audit ->
+                            _detailState.update { state ->
+                                val existing = state.mlShadowTicker ?: MlShadowTickerResponseDto(
+                                    status = "OK",
+                                    shadowOnly = true,
+                                    ticker = clean,
+                                    prediction = null,
+                                    catalystAudit = null
+                                )
+                                state.copy(
+                                    mlShadowTicker = existing.copy(catalystAudit = audit),
+                                    isRunningCatalystAudit = false,
+                                    catalystAuditError = null
+                                )
                             }
-                            val updated = rankings.rankings.map { item ->
-                                if (item.ticker.equals(clean, ignoreCase = true)) {
-                                    item.copy(
-                                        catalystVerdict = audit.verdict,
-                                        catalystBias = audit.sentimentBias,
-                                        catalystSource = audit.auditSource
-                                    )
-                                } else {
-                                    item
+                            _screenerState.update { sState ->
+                                val rankings = sState.mlShadowRankings ?: return@update sState
+                                if (rankings.rankings.none { it.ticker.equals(clean, ignoreCase = true) }) {
+                                    return@update sState
                                 }
+                                val updated = rankings.rankings.map { item ->
+                                    if (item.ticker.equals(clean, ignoreCase = true)) {
+                                        item.copy(
+                                            catalystVerdict = audit.verdict,
+                                            catalystBias = audit.sentimentBias,
+                                            catalystSource = audit.auditSource
+                                        )
+                                    } else {
+                                        item
+                                    }
+                                }
+                                sState.copy(mlShadowRankings = rankings.copy(rankings = updated))
                             }
-                            sState.copy(mlShadowRankings = rankings.copy(rankings = updated))
+                        },
+                        onFailure = { err ->
+                            _detailState.update {
+                                it.copy(
+                                    isRunningCatalystAudit = false,
+                                    catalystAuditError = err.message ?: "Gagal menjalankan Audit Katalis AI."
+                                )
+                            }
                         }
-                    },
-                    onFailure = { err ->
-                        _detailState.update {
-                            it.copy(
-                                isRunningCatalystAudit = false,
-                                catalystAuditError = err.message ?: "Gagal menjalankan Audit Katalis AI."
-                            )
-                        }
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (catalystAuditJob === currentJob && isCurrentDetailTicker(clean)) {
+                    _detailState.update {
+                        it.copy(
+                            isRunningCatalystAudit = false,
+                            catalystAuditError = e.message ?: "Gagal menjalankan Audit Katalis AI."
+                        )
                     }
-                )
+                }
+            } finally {
+                if (catalystAuditJob === currentJob) {
+                    _detailState.update { it.copy(isRunningCatalystAudit = false) }
+                }
             }
         }
+        catalystAuditJob = currentJob
+        currentJob.start()
     }
 
     private fun loadStockDetail(
@@ -1166,7 +1214,8 @@ class ScreenerDetailViewModel(
             refreshMlShadowTicker(ticker, forceRefresh = forceRefresh)
         }
         detailJob?.cancel()
-        detailJob = viewModelScope.launch {
+        lateinit var currentJob: Job
+        currentJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val currentReady = _detailState.value.detailState as? UiLoadState.Ready
             val hasSameTickerData = currentReady != null &&
                 currentReady.data.ticker.equals(ticker, ignoreCase = true)
@@ -1194,9 +1243,17 @@ class ScreenerDetailViewModel(
                     interval = timeframe.interval,
                     forceRefresh = forceRefresh
                 )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                RepoResult.Error(e.message ?: "Gagal memuat detail saham $ticker.")
             } finally {
                 warmingHintJob?.cancel()
+                if (detailJob === currentJob) {
+                    _detailState.update { it.copy(isRefreshing = false, isServerWarming = false) }
+                }
             }
+            if (detailJob !== currentJob) return@launch
             _detailState.update { state ->
                 state.copy(
                     isRefreshing = false,
@@ -1224,6 +1281,8 @@ class ScreenerDetailViewModel(
                 }
             }
         }
+        detailJob = currentJob
+        currentJob.start()
     }
 
     fun updateOverlays(transform: (ChartOverlays) -> ChartOverlays) {
@@ -1736,4 +1795,30 @@ class ScreenerDetailViewModel(
             }
         }
     }
+}
+
+internal fun sanitizeScreenerSearchQuery(raw: String): String =
+    raw.uppercase(Locale.US)
+        .replace(Regex("[^A-Z0-9. ]"), "")
+        .replace(Regex("\\s+"), " ")
+        .trimStart()
+        .take(24)
+
+internal fun isNegatedOrAvoidScreenerVerdict(verdictUpper: String): Boolean {
+    if (verdictUpper.isBlank()) return false
+    return verdictUpper.contains("TIDAK LAYAK") ||
+        verdictUpper.contains("BELUM LAYAK") ||
+        verdictUpper.contains("NOT BUY") ||
+        verdictUpper.contains("NON-BUY") ||
+        verdictUpper.contains("JANGAN BELI") ||
+        verdictUpper.contains("HINDARI") ||
+        verdictUpper.contains("AVOID") ||
+        verdictUpper.contains("SELL")
+}
+
+internal fun isPositiveScreenerBuyVerdict(verdictUpper: String): Boolean {
+    if (verdictUpper.isBlank() || isNegatedOrAvoidScreenerVerdict(verdictUpper)) return false
+    return verdictUpper.contains("LAYAK") ||
+        verdictUpper.contains("BUY") ||
+        verdictUpper.contains("ACCUM")
 }

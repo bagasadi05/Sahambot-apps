@@ -203,3 +203,49 @@ val HeroOnDarkSecondary: Color
 
 val HeroOnDarkMuted: Color
     @Composable @ReadOnlyComposable get() = LocalTerminalColors.current.heroOnDarkMuted
+
+// Centralized dark-image scrim & overlay tokens (M3 scrim surface guidance — never scattered outside theme/)
+internal object EditorialHeroTokens {
+    val SurfaceBase = Color(0xFF0E1C1E)
+    val ScrimHorizontalStart = Color(0xE8091719)
+    val ScrimHorizontalMid = Color(0xB80B1D20)
+    val ScrimHorizontalEnd = Color(0x380B1D20)
+    val ScrimVerticalStart = Color(0x1A091719)
+    val ScrimVerticalMid = Color(0x52091719)
+    val ScrimVerticalEnd = Color(0xCC071214)
+    val BadgeSurface = Color(0xCC0E2225)
+    val EyebrowOnDark = Color(0xFFD0ECE8)
+    val BadgeOnDark = Color(0xFFF3F8F7)
+    val SubtitleOnDark = Color(0xFFDDE9E8)
+}
+
+internal object MarketHeroTokens {
+    val ScrimHorizontalStart = Color(0xE60B1520)
+    val ScrimHorizontalMid = Color(0xBD0B1520)
+    val ScrimHorizontalEnd = Color(0x730B1520)
+    val ScrimVerticalStart = Color(0x330B1520)
+    val ScrimVerticalMid = Color(0x660B1520)
+    val ScrimVerticalEnd = Color(0xCC0B1520)
+    val PillSurface = Color(0xB30F172A)
+    val OnDarkPrimary = Color(0xFFF8FAFC)
+    val OnDarkSecondary = Color(0xFFE2E8F0)
+    val OnDarkMuted = Color(0xFFCBD5E1)
+    val DotClosed = Color(0xFF94A3B8)
+    val AccentBullish = Color(0xFF34D399)
+    val AccentDefensive = Color(0xFFFBBF24)
+    val AccentBearish = Color(0xFFF87171)
+}
+
+internal object ResearchHeroTokens {
+    val ScrimStart = Color(0xE00B141E)
+    val ScrimMid = Color(0xB80E1E2B)
+    val ScrimEnd = Color(0x520E1E2B)
+    val LabPillSurface = Color(0xFF0F2922)
+    val LabPillBorder = Color(0xFF34D399)
+    val LabPillText = Color(0xFF6EE7B7)
+    val StatusPillSurface = Color(0xFF0F172A)
+    val OnDarkPrimary = Color(0xFFF8FAFC)
+    val OnDarkSecondary = Color(0xFFE2E8F0)
+}
+
+internal val OnboardingHeroScrim = Color(0x8A0B141E)
