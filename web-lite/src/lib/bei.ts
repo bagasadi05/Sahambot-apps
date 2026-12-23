@@ -150,3 +150,116 @@ export function currentWibIsoDate(): string {
   const wib = new Date(now.getTime() + 7 * 3600 * 1000);
   return wib.toISOString().slice(0, 10);
 }
+
+/**
+ * Client-side 20-trading-day Triple-Barrier probability calibrator (matching Android TripleBarrierForecastEngine).
+ * Simulates historical TP / SL / Timeout outcomes using the stock's current TP/SL percentage distances and BEI fees.
+ */
+export function computeTripleBarrier20d(
+  candles?: Array<{ open?: number; high?: number; low?: number; close?: number }> | null,
+  entryPrice?: number | null,
+  stopLoss?: number | null,
+  tp1?: number | null,
+  horizonDays = 20
+): {
+  horizonDays: number;
+  probTpPct: number;
+  probSlPct: number;
+  probTimeoutPct: number;
+  expectedR: number;
+  rawSampleCount: number;
+  medianResolveDays: number;
+  matchTier: string;
+  confidenceTier: string;
+} | null {
+  if (!candles || candles.length < horizonDays + 15) return null;
+  if (!entryPrice || !stopLoss || !tp1 || entryPrice <= 0 || stopLoss <= 0 || stopLoss >= entryPrice || tp1 <= entryPrice) {
+    return null;
+  }
+
+  const tpGainFrac = (tp1 - entryPrice) / entryPrice;
+  const slLossFrac = (entryPrice - stopLoss) / entryPrice;
+  if (tpGainFrac <= 0.005 || slLossFrac <= 0.005) return null;
+
+  const netRiskFrac = slLossFrac + BEI_BUY_FEE_RATE + BEI_SELL_FEE_RATE;
+  const rReward = Math.max(0.2, (tpGainFrac - (BEI_BUY_FEE_RATE + BEI_SELL_FEE_RATE)) / netRiskFrac);
+
+  let tpHits = 0;
+  let slHits = 0;
+  let timeouts = 0;
+  let sumR = 0;
+  const resolveDays: number[] = [];
+
+  const maxStart = candles.length - horizonDays - 1;
+  for (let i = 0; i <= maxStart; i++) {
+    const baseClose = candles[i]?.close;
+    if (!baseClose || baseClose <= 0) continue;
+    const upBar = baseClose * (1 + tpGainFrac);
+    const dnBar = baseClose * (1 - slLossFrac);
+
+    let outcome: 'TP' | 'SL' | 'TO' = 'TO';
+    let days = horizonDays;
+    let timeoutClose = baseClose;
+
+    for (let d = 1; d <= horizonDays; d++) {
+      const b = candles[i + d];
+      if (!b || !b.close || b.close <= 0) continue;
+      timeoutClose = b.close;
+      const hi = b.high && b.high > 0 ? b.high : b.close;
+      const lo = b.low && b.low > 0 ? b.low : b.close;
+      const hitSl = lo <= dnBar;
+      const hitTp = hi >= upBar;
+      if (hitSl && hitTp) {
+        // Conservative tie-breaker: assume SL hit first on ambiguous intrabar touch
+        outcome = 'SL';
+        days = d;
+        break;
+      }
+      if (hitSl) {
+        outcome = 'SL';
+        days = d;
+        break;
+      }
+      if (hitTp) {
+        outcome = 'TP';
+        days = d;
+        break;
+      }
+    }
+
+    if (outcome === 'TP') {
+      tpHits++;
+      sumR += rReward;
+    } else if (outcome === 'SL') {
+      slHits++;
+      sumR -= 1.0;
+    } else {
+      timeouts++;
+      const netRet = (timeoutClose - baseClose) / baseClose - (BEI_BUY_FEE_RATE + BEI_SELL_FEE_RATE);
+      sumR += Math.max(-1.5, Math.min(rReward, netRet / netRiskFrac));
+    }
+    resolveDays.push(days);
+  }
+
+  const n = tpHits + slHits + timeouts;
+  if (n < 10) return null;
+
+  const probTpPct = Math.round((tpHits / n) * 100);
+  const probSlPct = Math.round((slHits / n) * 100);
+  const probTimeoutPct = Math.max(0, 100 - probTpPct - probSlPct);
+  const expectedR = Number((sumR / n).toFixed(2));
+  resolveDays.sort((a, b) => a - b);
+  const medianResolveDays = resolveDays[Math.floor(resolveDays.length / 2)] ?? horizonDays;
+
+  return {
+    horizonDays,
+    probTpPct,
+    probSlPct,
+    probTimeoutPct,
+    expectedR,
+    rawSampleCount: n,
+    medianResolveDays,
+    matchTier: 'HISTORICAL',
+    confidenceTier: n >= 60 ? 'TERKALIBRASI' : n >= 25 ? 'MODEST' : 'SAMPEL_MINIM'
+  };
+}

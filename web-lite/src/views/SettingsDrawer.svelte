@@ -10,6 +10,16 @@
   let pingResult = $state<string | null>(null);
   let pinging = $state(false);
 
+  $effect(() => {
+    if (store.settingsOpen && store.hydrated) {
+      baseUrl = store.settings.baseUrl || DEFAULT_BASE_URL;
+      apiKey = store.settings.apiKey;
+      capitalIdr = String(store.settings.capitalIdr);
+      riskPct = String(store.settings.riskPct);
+      pingResult = null;
+    }
+  });
+
   async function save() {
     await store.updateSettings({
       baseUrl: baseUrl.trim() || DEFAULT_BASE_URL,

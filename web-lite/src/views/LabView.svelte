@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { api } from '../lib/api';
   import { store } from '../lib/store.svelte';
   import ApiKeyPromptCard from '../components/visual/ApiKeyPromptCard.svelte';
@@ -15,23 +14,28 @@
   let warehouse = $state<AlphaWarehouseStatus | null>(null);
   let shadowV2 = $state<ShadowV2Report | null>(null);
   let postFreeze = $state<PostFreezeReadiness | null>(null);
-
-  const cfg = $derived({ baseUrl: store.settings.baseUrl, apiKey: store.settings.apiKey });
+  let labSeq = 0;
 
   async function loadLab() {
+    const seq = ++labSeq;
+    const currentCfg = { baseUrl: store.settings.baseUrl, apiKey: store.settings.apiKey };
     loading = true;
     try {
-      const res = await api.labBundle(cfg);
+      const res = await api.labBundle(currentCfg);
+      if (seq !== labSeq) return;
       liveProgress = res.liveProgress;
       warehouse = res.warehouse;
       shadowV2 = res.shadowV2;
       postFreeze = res.postFreeze;
     } finally {
-      loading = false;
+      if (seq === labSeq) loading = false;
     }
   }
 
-  onMount(() => {
+  $effect(() => {
+    if (!store.hydrated) return;
+    void store.settings.baseUrl;
+    void store.settings.apiKey;
     void loadLab();
   });
 

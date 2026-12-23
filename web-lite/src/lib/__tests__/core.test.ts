@@ -3,6 +3,7 @@ import {
   calcBeiLotSizing,
   calcExitPartialTarget,
   calcMatchedNetPnl,
+  computeTripleBarrier20d,
   getBeiTickSize,
   normalizeVerdict,
   roundToBeiTick
@@ -57,6 +58,20 @@ describe('BEI Tick & Position Sizing Engine', () => {
     expect(normalizeVerdict('JANGAN BELI')).toBe('HINDARI');
     expect(normalizeVerdict('AVOID')).toBe('HINDARI');
     expect(normalizeVerdict('WAIT')).toBe('TUNGGU');
+  });
+
+  it('computes calibrated Triple-Barrier 20D probabilities from historical candles', () => {
+    // Steady uptrend candles: TP should dominate with positive expectedR
+    const candles = Array.from({ length: 65 }, (_, i) => {
+      const c = 1000 + i * 12;
+      return { open: c - 4, high: c + 8, low: c - 6, close: c };
+    });
+    const tb = computeTripleBarrier20d(candles, 1500, 1425, 1620, 20);
+    expect(tb).not.toBeNull();
+    expect(tb!.rawSampleCount).toBeGreaterThanOrEqual(40);
+    expect(tb!.probTpPct).toBeGreaterThan(70);
+    expect(tb!.probTpPct + tb!.probSlPct + tb!.probTimeoutPct).toBe(100);
+    expect(tb!.expectedR).toBeGreaterThan(0.5);
   });
 });
 

@@ -74,17 +74,28 @@
 
   async function createAlarm() {
     const target = Number(alarmTarget);
-    if (!alarmTicker.trim() || !Number.isFinite(target) || target <= 0) return;
+    if (!alarmTicker.trim() || !Number.isFinite(target) || target <= 0) {
+      store.notify('Isi kode saham & harga target yang valid');
+      return;
+    }
     await store.addAlarm(alarmTicker, alarmCond, target);
     alarmTicker = '';
     alarmTarget = '';
+  }
+
+  function openManualAdd() {
+    formIsSyariah = store.settings.syariahOnly;
+    addOpen = true;
   }
 
   async function submitManualPosition() {
     const ticker = formTicker.trim().toUpperCase().replace(/\.JK$/i, '');
     const lots = Math.max(1, Math.round(Number(formLots) || 1));
     const entry = Number(formEntry);
-    if (ticker.length < 3 || !Number.isFinite(entry) || entry <= 0) return;
+    if (ticker.length < 3 || !Number.isFinite(entry) || entry <= 0) {
+      store.notify('Isi kode saham (min 3 huruf) & harga beli');
+      return;
+    }
     const known = store.screenerItems.find((i) => i.ticker.toUpperCase() === ticker);
     await store.addPosition({
       ticker,
@@ -143,7 +154,7 @@
     <div class="flex items-center gap-1.5">
       <button
         type="button"
-        onclick={() => (addOpen = true)}
+        onclick={openManualAdd}
         aria-label="Catat posisi manual"
         class="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--bull)] text-[#04110b] font-extrabold text-base cursor-pointer active:scale-95"
       >
@@ -325,24 +336,30 @@
       <button type="button" onclick={createAlarm} class="pill pill-bull h-8 px-3 cursor-pointer">+</button>
     </div>
 
-    <div class="space-y-1.5">
-      {#each store.alarms as al (al.id)}
-        <div class="surface-card flex items-center justify-between p-3">
-          <div class="mono flex items-center gap-2">
-            <span class="text-[14px] font-extrabold">{al.ticker}</span>
-            <span class="pill {al.condition === 'ABOVE' ? 'pill-bull' : 'pill-bear'}">
-              {al.condition === 'ABOVE' ? '≥' : '≤'} {formatPrice(al.targetPrice)}
-            </span>
+    {#if store.alarms.length === 0}
+      <div class="surface-card p-6 text-center text-[12px] text-[var(--text-muted)]">
+        Belum ada alarm harga · masukkan ticker & target di atas atau tap ikon lonceng di tab Chart.
+      </div>
+    {:else}
+      <div class="space-y-1.5">
+        {#each store.alarms as al (al.id)}
+          <div class="surface-card flex items-center justify-between p-3">
+            <div class="mono flex items-center gap-2">
+              <span class="text-[14px] font-extrabold">{al.ticker}</span>
+              <span class="pill {al.condition === 'ABOVE' ? 'pill-bull' : 'pill-bear'}">
+                {al.condition === 'ABOVE' ? '≥' : '≤'} {formatPrice(al.targetPrice)}
+              </span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" onclick={() => store.toggleAlarm(al.id)} class="pill cursor-pointer {al.isActive ? 'pill-info' : 'pill-muted'}">
+                {al.isActive ? 'Aktif' : 'Selesai'}
+              </button>
+              <button type="button" onclick={() => store.deleteAlarm(al.id)} class="pill pill-muted cursor-pointer">✕</button>
+            </div>
           </div>
-          <div class="flex items-center gap-1.5">
-            <button type="button" onclick={() => store.toggleAlarm(al.id)} class="pill cursor-pointer {al.isActive ? 'pill-info' : 'pill-muted'}">
-              {al.isActive ? 'Aktif' : 'Selesai'}
-            </button>
-            <button type="button" onclick={() => store.deleteAlarm(al.id)} class="pill pill-muted cursor-pointer">✕</button>
-          </div>
-        </div>
-      {/each}
-    </div>
+        {/each}
+      </div>
+    {/if}
   {/if}
 </div>
 

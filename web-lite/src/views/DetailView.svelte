@@ -1,6 +1,13 @@
 <script lang="ts">
   import { api } from '../lib/api';
-  import { calcBeiLotSizing, formatPct, formatPrice, formatRp, normalizeVerdict } from '../lib/bei';
+  import {
+    calcBeiLotSizing,
+    computeTripleBarrier20d,
+    formatPct,
+    formatPrice,
+    formatRp,
+    normalizeVerdict
+  } from '../lib/bei';
   import { store } from '../lib/store.svelte';
   import ApiKeyPromptCard from '../components/visual/ApiKeyPromptCard.svelte';
   import BandarTugOfWar from '../components/visual/BandarTugOfWar.svelte';
@@ -41,7 +48,15 @@
   const cfg = $derived({ baseUrl: store.settings.baseUrl, apiKey: store.settings.apiKey });
   const isWatch = $derived(store.watchlist.includes(store.selectedTicker.toUpperCase()));
   const latestRsi = $derived(detail?.candles?.[detail.candles.length - 1]?.rsi14 ?? null);
-  const tb = $derived(detail?.levels?.tripleBarrier ?? null);
+  const tb = $derived(
+    detail?.levels?.tripleBarrier ??
+      computeTripleBarrier20d(
+        detail?.candles,
+        detail?.levels?.entryPullbackMa20 ?? detail?.price,
+        detail?.levels?.sl1xAtr,
+        detail?.levels?.tp1
+      )
+  );
   const mlPred = $derived(mlTicker?.prediction ?? null);
   const ob = $derived(stockbit?.available ? stockbit.orderbook ?? null : null);
 
@@ -53,6 +68,9 @@
     loading = true;
     needsAuth = false;
     aiBrief = null;
+    if (detail?.ticker?.toUpperCase() !== ticker.toUpperCase()) {
+      detail = null;
+    }
     stockbit = null;
     forensic = null;
     calendar = null;
@@ -97,8 +115,11 @@
   }
 
   $effect(() => {
+    if (!store.hydrated) return;
     const t = store.selectedTicker;
     const tf = period;
+    void store.settings.baseUrl;
+    void store.settings.apiKey;
     void loadDetail(t, tf, false);
   });
 
@@ -133,7 +154,10 @@
     if (aiBrief || !detail) return;
     aiLoading = true;
     try {
-      aiBrief = await api.aiCompactBrief(cfg, detail, stockbit);
+      const enrichedDetail = tb && detail.levels && !detail.levels.tripleBarrier
+        ? { ...detail, levels: { ...detail.levels, tripleBarrier: tb } }
+        : detail;
+      aiBrief = await api.aiCompactBrief(cfg, enrichedDetail, stockbit);
     } finally {
       aiLoading = false;
     }

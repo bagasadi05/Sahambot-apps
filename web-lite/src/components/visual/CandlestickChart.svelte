@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import {
     createChart,
     CandlestickSeries,
@@ -28,10 +27,6 @@
     if (Number.isNaN(d.getTime())) return null;
     return Math.floor(d.getTime() / 1000) as UTCTimestamp;
   }
-
-  onMount(() => {
-    // Cleanup handled inside reactive $effect below
-  });
 
   $effect(() => {
     if (!container) return;
