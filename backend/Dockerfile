@@ -15,7 +15,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY cache.py idx_universe.py providers.py ohlcv_backup.py schemas.py main.py ./
-COPY fcm.py firebase_auth.py webpush.py ./
+COPY fcm.py firebase_auth.py webpush.py cron_runner.py ./
 COPY gemini_ai.py stockbit_parsers.py stockbit_session.py stockbit_provider.py ./
 COPY alpha/ ./alpha/
 COPY routers/ ./routers/

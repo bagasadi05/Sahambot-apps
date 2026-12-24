@@ -40,11 +40,12 @@ async function getSwRegistration(): Promise<ServiceWorkerRegistration | null> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
   try {
     const existing = await navigator.serviceWorker.getRegistration();
-    if (existing) return existing;
-    return await Promise.race([
+    if (existing?.active) return existing;
+    const ready = await Promise.race([
       navigator.serviceWorker.ready,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500))
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000))
     ]);
+    return ready ?? existing ?? null;
   } catch {
     return null;
   }

@@ -1230,8 +1230,12 @@ class TestFcmPushAndCronEndpoints(unittest.TestCase):
         self.assertEqual(c_res.status_code, 200)
         self.assertEqual(c_res.json()["sent"], 1)
         self.assertIn("Penutupan IHSG", c_res.json()["body"])
-        self.assertEqual(len(sent_requests), 2)
-        for _, _, payload in sent_requests:
+        brief_requests = [
+            req for req in sent_requests
+            if req[2]["message"].get("data", {}).get("type") in ("morning_brief", "closing_brief")
+        ]
+        self.assertEqual(len(brief_requests), 2)
+        for _, _, payload in brief_requests:
             self.assertEqual(
                 payload["message"]["android"]["notification"]["channel_id"],
                 "sahambot_scheduled_reports",
