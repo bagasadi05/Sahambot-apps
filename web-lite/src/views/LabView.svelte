@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { api } from '../lib/api';
   import { store } from '../lib/store.svelte';
   import ApiKeyPromptCard from '../components/visual/ApiKeyPromptCard.svelte';
@@ -36,7 +37,9 @@
     if (!store.hydrated) return;
     void store.settings.baseUrl;
     void store.settings.apiKey;
-    void loadLab();
+    untrack(() => {
+      void loadLab();
+    });
   });
 
   const sbCron = $derived(warehouse?.stockbit_cron_session ?? null);

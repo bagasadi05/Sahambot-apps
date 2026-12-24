@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { api } from '../lib/api';
   import {
     calcBeiLotSizing,
@@ -93,7 +94,7 @@
         }
       });
 
-    const pSb = api.stockbit(currentCfg, ticker).then((v) => {
+    const pSb = api.stockbit(currentCfg, ticker, force).then((v) => {
       if (seq === detailSeq) stockbit = v;
     });
     const pFn = api.forensic(currentCfg, ticker).then((v) => {
@@ -102,7 +103,7 @@
     const pCal = api.calendar(currentCfg, ticker).then((v) => {
       if (seq === detailSeq) calendar = v;
     });
-    const pMl = api.mlTicker(currentCfg, ticker).then((v) => {
+    const pMl = api.mlTicker(currentCfg, ticker, force).then((v) => {
       if (seq === detailSeq) mlTicker = v;
     });
 
@@ -120,7 +121,9 @@
     const tf = period;
     void store.settings.baseUrl;
     void store.settings.apiKey;
-    void loadDetail(t, tf, false);
+    untrack(() => {
+      void loadDetail(t, tf, false);
+    });
   });
 
   const lotPlan = $derived.by(() => {

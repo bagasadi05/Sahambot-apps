@@ -180,9 +180,15 @@ export const api = {
     );
   },
 
-  stockbit(cfg: ApiConfig, ticker: string): Promise<StockbitEnrichment | null> {
+  stockbit(cfg: ApiConfig, ticker: string, force = false): Promise<StockbitEnrichment | null> {
     const t = ticker.toUpperCase().trim().replace(/\.JK$/i, '');
-    return fetchJson<StockbitEnrichment>(cfg, `/api/stocks/${t}/stockbit`, {}, 12_000).catch(() => null);
+    return fetchSwr(
+      `stockbit_${t}`,
+      60_000,
+      () => fetchJson<StockbitEnrichment>(cfg, `/api/stocks/${t}/stockbit`, {}, 12_000),
+      undefined,
+      force
+    ).catch(() => null);
   },
 
   forensic(cfg: ApiConfig, ticker: string): Promise<ForensicFundamental | null> {
@@ -203,9 +209,15 @@ export const api = {
     ).catch(() => null);
   },
 
-  mlTicker(cfg: ApiConfig, ticker: string): Promise<MlShadowTickerResponse | null> {
+  mlTicker(cfg: ApiConfig, ticker: string, force = false): Promise<MlShadowTickerResponse | null> {
     const t = ticker.toUpperCase().trim().replace(/\.JK$/i, '');
-    return fetchJson<MlShadowTickerResponse>(cfg, `/api/ml-shadow/ticker/${t}`, {}, 10_000).catch(() => null);
+    return fetchSwr(
+      `ml_ticker_${t}`,
+      5 * 60_000,
+      () => fetchJson<MlShadowTickerResponse>(cfg, `/api/ml-shadow/ticker/${t}`, {}, 10_000),
+      undefined,
+      force
+    ).catch(() => null);
   },
 
   async labBundle(cfg: ApiConfig): Promise<{

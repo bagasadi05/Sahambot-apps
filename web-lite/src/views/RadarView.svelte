@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { api } from '../lib/api';
   import { formatPct, formatPrice, normalizeVerdict } from '../lib/bei';
   import { store } from '../lib/store.svelte';
@@ -72,8 +73,10 @@
     void store.settings.syariahOnly;
     void store.settings.baseUrl;
     void store.settings.apiKey;
-    selectedSector = null;
-    void loadRadar(false);
+    untrack(() => {
+      selectedSector = null;
+      void loadRadar(false);
+    });
   });
 
   let serverSearchItems = $state<typeof store.screenerItems>([]);
@@ -88,8 +91,8 @@
       searchingServer = false;
       return;
     }
-    const localExact = store.screenerItems.some(
-      (i) => (!syMode || i.isSyariah) && i.ticker.toUpperCase() === q
+    const localExact = untrack(() =>
+      store.screenerItems.some((i) => (!syMode || i.isSyariah) && i.ticker.toUpperCase() === q)
     );
     if (localExact) {
       serverSearchItems = [];
